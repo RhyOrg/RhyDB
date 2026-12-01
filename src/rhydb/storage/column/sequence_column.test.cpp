@@ -310,14 +310,9 @@ void appendChunk(SequenceColumn<Nucleotide>& column, const std::vector<std::stri
 std::vector<std::string> reconstruct(const SequenceColumn<Nucleotide>& column) {
    std::vector<std::string> sequences;
    for (const auto& chunk : column.chunks()) {
-      std::vector<std::string> texts(chunk->numRows(), std::string(chunk->sequenceLength(), '?'));
-      std::vector<char*> pointers;
-      pointers.reserve(texts.size());
-      for (auto& text : texts) {
-         pointers.push_back(text.data());
-      }
       const auto rows = RoaringContainer::ofRange(0, chunk->numRows());
-      rhydb::storage::sequence::reconstructSequences(*chunk, RoaringContainerView{rows}, pointers);
+      const auto texts =
+         rhydb::storage::sequence::reconstructSequences(*chunk, RoaringContainerView{rows});
       sequences.insert(sequences.end(), texts.begin(), texts.end());
    }
    return sequences;

@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <memory>
-#include <span>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -105,10 +104,8 @@ std::vector<typename SymbolType::Symbol> reconstructSequenceAtRow(
    const auto single_row = roaring_util::RoaringContainer::ofRange(
       row_id.row_in_chunk, uint32_t{row_id.row_in_chunk} + 1
    );
-   std::vector<std::string> sequences = {std::string(chunk.sequenceLength(), '\0')};
-   char* const text = sequences[0].data();
-   storage::sequence::reconstructSequences(
-      chunk, roaring_util::RoaringContainerView{single_row}, std::span<char* const>{&text, 1}
+   const auto sequences = storage::sequence::reconstructSequences(
+      chunk, roaring_util::RoaringContainerView{single_row}
    );
 
    std::vector<typename SymbolType::Symbol> profile;
