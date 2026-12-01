@@ -35,6 +35,12 @@ struct AlignedDelete {
 class Buffer {
   public:
    /// The alignment of the first byte: a cache line, enough for every scalar and SIMD type.
+   ///
+   /// The index blobs are read in place through typed views (`view<T>`), which need their data
+   /// aligned to `alignof(T)`, e.g. 8 for the `uint64_t` words of a bitset container. Blob sections
+   /// are aligned relative to the start of the buffer, so the buffer itself must be aligned at
+   /// least as strictly; 64 (a cache line) also lets the AVX-512 coverage scan read whole,
+   /// aligned 64-byte lines.
    static constexpr size_t ALIGNMENT = 64;
 
   private:
