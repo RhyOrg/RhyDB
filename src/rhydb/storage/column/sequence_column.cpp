@@ -4,6 +4,7 @@
 #include <expected>
 #include <optional>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -148,8 +149,10 @@ template <typename SymbolType>
 std::vector<std::shared_ptr<const sequence::SequenceReference<SymbolType>>> SequenceColumn<
    SymbolType>::chunkReferences() const {
    std::vector<std::shared_ptr<const Reference>> references;
+   // Identifies the references already collected; the chunks keep them alive meanwhile
+   std::unordered_set<const Reference*> collected;
    for (const auto& chunk : chunks_) {
-      if (std::ranges::find(references, chunk->sharedReference()) == references.end()) {
+      if (collected.insert(chunk->sharedReference().get()).second) {
          references.push_back(chunk->sharedReference());
       }
    }
