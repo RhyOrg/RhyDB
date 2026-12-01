@@ -460,6 +460,22 @@ TEST(SequenceChunk, rejectsPartsThatDoNotFitTogether) {
           .validate()),
       std::runtime_error
    );
+   // A symbol stored for row 2 of a chunk of rows 0 and 1
+   HorizontalCoverageIndexBuilder two_rows;
+   two_rows.addRow(0, 4, std::span<const uint32_t>{});
+   two_rows.addRow(0, 4, std::span<const uint32_t>{});
+   VerticalSequenceIndexBuilder mutations;
+   mutations.add(1, static_cast<uint8_t>(Nucleotide::Symbol::A), std::vector<uint16_t>{2});
+   EXPECT_THROW(
+      (SequenceChunk{
+         SequenceReference::create<Nucleotide>("ACGT"),
+         std::make_shared<const common::Buffer>(std::move(mutations).finish()),
+         std::make_shared<const common::Buffer>(std::move(two_rows).finish()),
+         std::make_shared<const RoaringContainer>(RoaringContainer::withCapacity(0)),
+      }
+          .validate()),
+      std::runtime_error
+   );
 }
 
 }  // namespace rhydb::storage::sequence

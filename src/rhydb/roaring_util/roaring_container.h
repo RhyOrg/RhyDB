@@ -444,6 +444,13 @@ class RoaringContainerView {
       return roaring::internal::container_contains(container.get(), value, typecode);
    }
 
+   /// The largest value held. The container must not be empty.
+   [[nodiscard]] uint16_t maximum() const {
+      RHYDB_ASSERT(!empty());
+      const detail::ContainerHeader container = header();
+      return roaring::internal::container_maximum(container.get(), typecode);
+   }
+
    [[nodiscard]] size_t sizeInBytes() const;
 
    /// A deep copy of the viewed container.

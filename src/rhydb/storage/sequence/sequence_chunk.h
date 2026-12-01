@@ -151,8 +151,9 @@ class SequenceChunk {
    );
 
    /// Checks the index blobs (`fromBuffer`) and that the parts fit together: the null rows are rows
-   /// of the chunk with an empty covered range, and every symbol stored lies within the reference
-   /// and its alphabet. Throws `std::runtime_error` otherwise. O(stored containers + rows).
+   /// of the chunk with an empty covered range, and every symbol stored is stored for rows of the
+   /// chunk and lies within the reference and its alphabet. Throws `std::runtime_error` otherwise.
+   /// O(stored containers + rows).
    void validate() const;
 
    [[nodiscard]] uint32_t numRows() const { return coverage().numRows(); }

@@ -140,7 +140,8 @@ void SequenceChunk::validate() const {
    auto fail = [](std::string_view reason) {
       throw std::runtime_error(fmt::format("invalid sequence chunk: {}", reason));
    };
-   const auto entries = VerticalSequenceIndex::fromBuffer(*mutations_buffer).entries();
+   const auto mutations = VerticalSequenceIndex::fromBuffer(*mutations_buffer);
+   const auto entries = mutations.entries();
    const auto coverage = HorizontalCoverageIndex::fromBuffer(*coverage_buffer);
    if (!entries.empty() && entries.back().position >= reference_->length()) {
       fail(
@@ -154,6 +155,18 @@ void SequenceChunk::validate() const {
    for (const auto& entry : entries) {
       if (entry.symbol >= reference_->numSymbols()) {
          fail(fmt::format("the symbol id {} is not a symbol of the alphabet", entry.symbol));
+      }
+      // Containers are not empty, so the largest row is one of the chunk's iff all of them are
+      const uint16_t max_row = mutations.container(entry).maximum();
+      if (max_row >= coverage.numRows()) {
+         fail(
+            fmt::format(
+               "the row {} storing a symbol at position {} is not a row of the {} rows",
+               max_row,
+               entry.position,
+               coverage.numRows()
+            )
+         );
       }
    }
    if (coverage.numRows() > 0 && coverage.maxEnd() > reference_->length()) {
