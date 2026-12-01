@@ -151,7 +151,7 @@ row indexes in the chunk (`RoaringContainerView`):
 | --- | --- |
 | `reconstructSequences(chunk, rows, texts)` | the texts of the selected rows (reference, then stored symbols via subset ranks, then the missing symbol outside the coverage) |
 | `symbolsAt(chunk, position, rows, symbols)` | the character at one position of each selected row, without reconstructing the texts |
-| `storedSymbolsAt(chunk, position)` | the stored `(symbol, rows)` containers at a position, as views into the chunk |
+| `storedSymbolsAt(chunk, position)` | returns `(symbol, rows)` where `rows` is a bitmap of all row ids that have `symbol` at `position` |
 | `rowsWithSymbolsAt(chunk, position, symbols, rows)` | the selected non-null rows whose text has one of `symbols` at the position (the reference and the missing symbol included) |
 | `coveredRows(chunk, position[, rows])` | the (selected) rows covering a position |
 | `addSymbolCounts(chunk, [rows,] counts)` | adds, per position and symbol, the number of (selected) rows covering the position with that symbol (mutation counting) |
