@@ -52,10 +52,11 @@ class SequenceReference {
    std::array<char, MAX_SYMBOLS> symbol_chars{};
    uint8_t num_symbols = 0;
    uint8_t missing_symbol = 0;
+   bool contains_missing_symbol = false;
 
   public:
    /// Throws `std::invalid_argument` if `text` holds a character that is not a symbol of
-   /// `alphabet`.
+   /// `alphabet`. The text is stored as its symbols are written (e.g. "acgu" as "ACGT").
    SequenceReference(SequenceAlphabet alphabet, std::string text);
 
    template <typename SymbolType>
@@ -65,7 +66,7 @@ class SequenceReference {
 
    [[nodiscard]] SequenceAlphabet alphabet() const { return alphabet_; }
 
-   /// The reference as text, one character per position.
+   /// The reference as text, one character per position: `symbolChar(symbolAt(position))`.
    [[nodiscard]] const std::string& text() const { return text_; }
 
    [[nodiscard]] size_t length() const { return text_.size(); }
@@ -82,6 +83,9 @@ class SequenceReference {
    [[nodiscard]] uint8_t missingSymbol() const { return missing_symbol; }
 
    [[nodiscard]] char missingChar() const { return symbol_chars[missing_symbol]; }
+
+   /// Whether some position of the reference has the missing symbol.
+   [[nodiscard]] bool containsMissingSymbol() const { return contains_missing_symbol; }
 
    /// A copy of this reference with the symbol at each `(position, symbol)` replaced.
    [[nodiscard]] std::shared_ptr<const SequenceReference> withSymbolsReplaced(

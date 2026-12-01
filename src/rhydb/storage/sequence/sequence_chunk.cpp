@@ -62,20 +62,20 @@ template <typename SymbolType>
 CoverageAndMutations<SymbolType> diffAgainst(
    std::string_view sequence,
    uint32_t offset,
-   const std::string& reference
+   const SequenceReference& reference
 ) {
-   if (sequence.size() + offset > reference.size()) {
+   if (sequence.size() + offset > reference.length()) {
       throw std::invalid_argument(
          fmt::format(
             "a sequence of length {} at offset {} does not fit into a reference of length {}",
             sequence.size(),
             offset,
-            reference.size()
+            reference.length()
          )
       );
    }
    auto result = extractCoverageAndMutationsFromSequence<SymbolType>(
-      sequence, offset, reference, referenceContainsMissingSymbol<SymbolType>(reference)
+      sequence, offset, reference.text(), reference.containsMissingSymbol()
    );
    if (!result.has_value()) {
       throw std::invalid_argument(result.error());
@@ -103,6 +103,12 @@ SequenceReference::SequenceReference(SequenceAlphabet alphabet, std::string text
       fillAlphabet<AminoAcid>(symbol_chars, num_symbols, missing_symbol);
       symbols_ = symbolsOf<AminoAcid>(text_);
    }
+   // Spell every symbol as it is written back (e.g. 'a' and 'U' as 'A' and 'T'), so that texts
+   // reconstructed from the reference agree with its symbols
+   for (size_t position = 0; position < symbols_.size(); ++position) {
+      text_[position] = symbol_chars[symbols_[position]];
+   }
+   contains_missing_symbol = std::ranges::find(symbols_, missing_symbol) != symbols_.end();
 }
 
 std::shared_ptr<const SequenceReference> SequenceReference::withSymbolsReplaced(
@@ -353,10 +359,10 @@ void SequenceChunkBuilder::addRow(
 
 void SequenceChunkBuilder::addText(std::string_view sequence, uint32_t offset) {
    if (reference->alphabet() == SequenceAlphabet::NUCLEOTIDE) {
-      const auto diff = diffAgainst<Nucleotide>(sequence, offset, reference->text());
+      const auto diff = diffAgainst<Nucleotide>(sequence, offset, *reference);
       addRow(diff.coverage, diff.mutations);
    } else {
-      const auto diff = diffAgainst<AminoAcid>(sequence, offset, reference->text());
+      const auto diff = diffAgainst<AminoAcid>(sequence, offset, *reference);
       addRow(diff.coverage, diff.mutations);
    }
 }

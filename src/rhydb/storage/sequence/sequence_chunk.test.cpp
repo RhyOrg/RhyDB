@@ -179,6 +179,30 @@ TEST(SequenceReference, mapsSymbolsAndRejectsIllegalCharacters) {
    EXPECT_EQ(reference->text(), "AC-N");
 }
 
+// A reference is spelled as its symbols are written, so reconstructed texts agree with
+// `symbolsAt`, and a lowercase missing symbol in the reference is recognized as such.
+TEST(SequenceReference, normalizesTheSpellingOfItsText) {
+   const auto reference = SequenceReference::create<Nucleotide>("acgun");
+   EXPECT_EQ(reference->text(), "ACGTN");
+   EXPECT_TRUE(reference->containsMissingSymbol());
+   EXPECT_FALSE(SequenceReference::create<Nucleotide>("ACGT")->containsMissingSymbol());
+   EXPECT_EQ(SequenceReference::create<AminoAcid>("mx")->text(), "MX");
+
+   SequenceChunkBuilder builder{reference};
+   builder.addText("acgun");
+   builder.addText("ACGTN");
+   const auto chunk = std::move(builder).finish();
+   EXPECT_EQ(reconstructAll(chunk), (std::vector<std::string>{"ACGTN", "ACGTN"}));
+   const auto all = containerOf(allRows(2));
+   for (uint32_t position = 0; position < 5; ++position) {
+      std::vector<char> symbols(2);
+      symbolsAt(chunk, position, RoaringContainerView{all}, symbols);
+      EXPECT_EQ(symbols, std::vector<char>(2, "ACGTN"[position]));
+   }
+   // The trailing 'n' is not covered
+   EXPECT_TRUE(coveredRows(chunk, 4).empty());
+}
+
 TEST(SequenceChunk, reconstructsTheTextsOfAllOrSelectedRows) {
    const auto rows = RandomRows::nucleotides(1, 300, 120);
    ASSERT_EQ(rows.chunk.numRows(), 300);
