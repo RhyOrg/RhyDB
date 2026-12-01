@@ -278,7 +278,7 @@ std::unique_ptr<filter::operators::Operator> compileSymbolInSet(
    if (some_chunk_includes_reference && some_chunk_excludes_reference) {
       return std::make_unique<filter::operators::Selection>(
          std::make_unique<filter::operators::HasSymbolInSet<SymbolType>>(
-            &sequence_column.chunks(), position_idx, symbol_set, with_null_rows
+            sequence_column.chunks(), position_idx, symbol_set, with_null_rows
          ),
          row_layout
       );
