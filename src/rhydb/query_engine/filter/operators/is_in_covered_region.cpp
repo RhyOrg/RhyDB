@@ -13,9 +13,11 @@
 
 namespace rhydb::query_engine::filter::operators {
 
+using storage::sequence::coveredRows;
+
 template <typename SymbolType>
 IsInCoveredRegion<SymbolType>::IsInCoveredRegion(
-   const Chunks* chunks,
+   Chunks chunks,
    uint32_t position_idx,
    Comparator comparator
 )
@@ -35,7 +37,7 @@ std::string IsInCoveredRegion<SymbolType>::toString() const {
 
 template <typename SymbolType>
 bool IsInCoveredRegion<SymbolType>::isCovered(storage::column::RowId row_id) const {
-   return chunks->at(row_id.chunk_id)->coverage().covers(row_id.row_in_chunk, position_idx);
+   return chunks[row_id.chunk_id]->coverage().covers(row_id.row_in_chunk, position_idx);
 }
 
 template <typename SymbolType>
@@ -49,7 +51,7 @@ roaring_util::RoaringContainer IsInCoveredRegion<SymbolType>::makeChunk(
    uint32_t chunk_size
 ) const {
    EVOBENCH_SCOPE("IsInCoveredRegion", "makeChunk");
-   auto covered_rows = storage::sequence::coveredRows(*chunks->at(chunk_id), position_idx);
+   auto covered_rows = coveredRows(*chunks[chunk_id], position_idx);
    if (comparator == Comparator::IS_NOT_COVERED) {
       return roaring_util::complement(roaring_util::RoaringContainerView{covered_rows}, chunk_size);
    }

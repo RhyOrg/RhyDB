@@ -254,10 +254,9 @@ TEST(OperatorSelection, bulkPredicateWithLargeChildReturnsCorrectValues) {
          rhydb::Coverage{.start = 0, .end = 5, .missing_positions = missing_positions}, {}
       );
    }
-   const IsInCoveredRegion::Chunks chunks{
-      std::make_shared<const rhydb::storage::sequence::SequenceChunk<rhydb::Nucleotide>>(
-         std::move(chunk_builder).finish()
-      ),
+   using Chunk = rhydb::storage::sequence::SequenceChunk<rhydb::Nucleotide>;
+   const std::vector<std::shared_ptr<const Chunk>> chunks{
+      std::make_shared<const Chunk>(std::move(chunk_builder).finish()),
    };
 
    std::vector<std::unique_ptr<Predicate>> predicates;
@@ -265,7 +264,7 @@ TEST(OperatorSelection, bulkPredicateWithLargeChildReturnsCorrectValues) {
       std::make_unique<CompareToValueSelection<Int32Column>>(test_column, Comparator::LESS, 50)
    );
    predicates.push_back(
-      std::make_unique<IsInCoveredRegion>(&chunks, 2, IsInCoveredRegion::Comparator::IS_COVERED)
+      std::make_unique<IsInCoveredRegion>(chunks, 2, IsInCoveredRegion::Comparator::IS_COVERED)
    );
 
    // IsInCoveredRegion evaluates chunks in bulk, so with a child this large Selection may

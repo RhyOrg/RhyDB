@@ -23,7 +23,7 @@ using SequenceReference = rhydb::storage::sequence::SequenceReference<rhydb::Nuc
 namespace {
 
 /// A single chunk of rows covering [0, 5), except for the given missing positions
-IsInCoveredRegion::Chunks chunkWithMissingPositions(
+std::vector<std::shared_ptr<const SequenceChunk>> chunkWithMissingPositions(
    const std::vector<std::vector<uint32_t>>& missing_positions_per_row
 ) {
    SequenceChunkBuilder builder{SequenceReference::create("AAAAA")};
@@ -51,7 +51,7 @@ const std::vector<std::vector<uint32_t>> MISSING_POSITIONS{
 TEST(IsInCoveredRegion, containsCheckShouldReturnCorrectValues) {
    const auto chunks = chunkWithMissingPositions(MISSING_POSITIONS);
    auto under_test = std::make_unique<Selection>(
-      std::make_unique<IsInCoveredRegion>(&chunks, 2, Comparator::IS_COVERED),
+      std::make_unique<IsInCoveredRegion>(chunks, 2, Comparator::IS_COVERED),
       RowLayout::of(chunks.at(0)->numRows())
    );
    ASSERT_EQ(under_test->evaluate().toRoaring(), roaring::Roaring({1, 3, 4, 5, 6}));
@@ -62,7 +62,7 @@ TEST(IsInCoveredRegion, containsCheckShouldReturnCorrectValues) {
 TEST(IsInCoveredRegion, notContainsCheckShouldReturnCorrectValues) {
    const auto chunks = chunkWithMissingPositions(MISSING_POSITIONS);
    auto under_test = std::make_unique<Selection>(
-      std::make_unique<IsInCoveredRegion>(&chunks, 2, Comparator::IS_NOT_COVERED),
+      std::make_unique<IsInCoveredRegion>(chunks, 2, Comparator::IS_NOT_COVERED),
       RowLayout::of(chunks.at(0)->numRows())
    );
    ASSERT_EQ(under_test->evaluate().toRoaring(), roaring::Roaring({0, 2, 7}));
@@ -72,7 +72,7 @@ TEST(IsInCoveredRegion, notContainsCheckShouldReturnCorrectValues) {
 
 TEST(IsInCoveredRegion, matchAgreesWithTheChunkEvaluation) {
    const auto chunks = chunkWithMissingPositions(MISSING_POSITIONS);
-   const IsInCoveredRegion covered{&chunks, 2, Comparator::IS_COVERED};
+   const IsInCoveredRegion covered{chunks, 2, Comparator::IS_COVERED};
    const roaring::Roaring expected{1, 3, 4, 5, 6};
    for (uint32_t row = 0; row < MISSING_POSITIONS.size(); ++row) {
       const auto row_in_chunk = static_cast<uint16_t>(row);

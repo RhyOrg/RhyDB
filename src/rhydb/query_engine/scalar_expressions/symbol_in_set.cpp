@@ -190,7 +190,7 @@ std::unique_ptr<filter::operators::Operator> compileWithMissingSymbol(
    operators_for_union.push_back(
       std::make_unique<filter::operators::Selection>(
          std::make_unique<filter::operators::IsInCoveredRegion<SymbolType>>(
-            &sequence_column.chunks(),
+            sequence_column.chunks(),
             position_idx,
             filter::operators::IsInCoveredRegion<SymbolType>::Comparator::IS_NOT_COVERED
          ),
@@ -218,7 +218,7 @@ std::unique_ptr<filter::operators::Operator> compileWithReference(
    return makeDifference(
       std::make_unique<filter::operators::Selection>(
          std::make_unique<filter::operators::IsInCoveredRegion<SymbolType>>(
-            &sequence_column.chunks(),
+            sequence_column.chunks(),
             position_idx,
             filter::operators::IsInCoveredRegion<SymbolType>::Comparator::IS_COVERED
          ),
