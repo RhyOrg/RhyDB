@@ -113,6 +113,10 @@ class SequenceReference {
 
   private:
    [[nodiscard]] Symbol symbolAtWithDifferences(uint32_t position) const;
+
+   /// Whether a reference differing from the base by `differences_from_base` has the missing
+   /// symbol somewhere
+   [[nodiscard]] bool hasMissingSymbolWith(std::span<const SymbolAt> differences_from_base) const;
 };
 
 /// A set of symbols of `SymbolType`.

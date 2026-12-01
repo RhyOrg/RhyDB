@@ -155,14 +155,21 @@ std::shared_ptr<const SequenceReference<SymbolType>> SequenceReference<
    }
    merged.insert(merged.end(), difference, differences.end());
    auto result = std::make_shared<SequenceReference>(*this);
+   result->contains_missing_symbol = hasMissingSymbolWith(merged);
+   result->differences = std::move(merged);
+   return result;
+}
+
+template <typename SymbolType>
+bool SequenceReference<SymbolType>::hasMissingSymbolWith(
+   std::span<const SymbolAt> differences_from_base
+) const {
    size_t num_missing = base->num_missing;
-   for (const auto& [position, symbol] : merged) {
+   for (const auto& [position, symbol] : differences_from_base) {
       num_missing -= base->symbols[position] == SymbolType::SYMBOL_MISSING ? 1 : 0;
       num_missing += symbol == SymbolType::SYMBOL_MISSING ? 1 : 0;
    }
-   result->contains_missing_symbol = num_missing > 0;
-   result->differences = std::move(merged);
-   return result;
+   return num_missing > 0;
 }
 
 template <typename SymbolType>
