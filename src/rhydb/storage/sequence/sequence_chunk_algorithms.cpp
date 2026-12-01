@@ -395,10 +395,13 @@ SymbolGroups groupRowsBySymbolAt(
          // ... but not null.
          group -= null_rows;
       } else {
-         // Covered and storing no other symbol
+         // Covered and storing no other symbol (the missing one included)
          group = CopyOnWriteContainer{
             RoaringContainerView{covered} - except_reference_and_missing.view(),
          };
+         if (stored_missing.has_value()) {
+            group -= *stored_missing;
+         }
       }
       if (!group.empty()) {
          result.groups.emplace_back(symbol, std::move(group));

@@ -1,6 +1,7 @@
 #include "rhydb/storage/sequence/sequence_chunk.h"
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <random>
@@ -340,6 +341,34 @@ TEST(SequenceChunk, symbolGroupsCollapseAChunkWhoseRowsAllCarryTheSameSymbol) {
       static_cast<uint8_t>(Nucleotide::Symbol::C)
    );
    EXPECT_FALSE(groupRowsBySymbolAt(chunk, 3, RoaringContainerView{all}).every_row_symbol);
+}
+
+// A covered row may store the missing symbol explicitly; it belongs to the missing symbol's group
+// only, not also to the reference symbol's.
+TEST(SequenceChunk, symbolGroupsPutACoveredRowStoringTheMissingSymbolIntoItsGroupOnly) {
+   const auto missing = static_cast<uint8_t>(Nucleotide::Symbol::N);
+   SequenceChunkBuilder builder{SequenceReference::create<Nucleotide>("AC")};
+   builder.addText("AC");
+   const std::vector<std::pair<uint32_t, uint8_t>> stores_missing{{0, missing}};
+   builder.addRow(0, 2, std::span<const MissingRange>{}, stores_missing);
+   builder.addText("C", 1);
+   builder.addNullRow();
+   const auto chunk = std::move(builder).finish();
+   ASSERT_EQ(reconstructAll(chunk), (std::vector<std::string>{"AC", "NC", "NC", "NN"}));
+
+   const auto all = containerOf(allRows(4));
+   const auto groups = groupRowsBySymbolAt(chunk, 0, RoaringContainerView{all});
+   std::map<uint8_t, std::vector<uint16_t>> actual;
+   for (const auto& [symbol, rows] : groups.groups) {
+      actual[symbol] = valuesOf(rows.view());
+   }
+   EXPECT_EQ(
+      actual,
+      (std::map<uint8_t, std::vector<uint16_t>>{
+         {static_cast<uint8_t>(Nucleotide::Symbol::A), {0}},
+         {missing, {1, 2}},
+      })
+   );
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
