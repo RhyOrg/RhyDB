@@ -210,7 +210,8 @@ void SequenceColumn<SymbolType>::adaptLocalReference() {
    std::vector<uint64_t> stored_counts(genome_length * SymbolType::COUNT, 0);
    for (const auto& chunk : chunks_) {
       for (const auto& entry : chunk->mutations().entries()) {
-         stored_counts[(entry.position * SymbolType::COUNT) + entry.symbol] += entry.cardinality;
+         stored_counts[(size_t{entry.position} * SymbolType::COUNT) + entry.symbol] +=
+            entry.cardinality;
       }
    }
 
@@ -218,7 +219,7 @@ void SequenceColumn<SymbolType>::adaptLocalReference() {
    for (uint32_t position = 0; position < genome_length; ++position) {
       const Symbol current_symbol = local_reference->symbolAt(position);
       const std::span<const uint64_t> counts{
-         stored_counts.data() + (position * SymbolType::COUNT),
+         stored_counts.data() + (size_t{position} * SymbolType::COUNT),
          SymbolType::COUNT,
       };
       uint64_t stored_total = 0;
