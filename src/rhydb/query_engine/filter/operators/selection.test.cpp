@@ -12,6 +12,7 @@
 #include "rhydb/storage/sequence/sequence_chunk.h"
 
 using rhydb::Bitmap;
+using rhydb::Nucleotide;
 using rhydb::query_engine::filter::operators::BitmapProducer;
 using rhydb::query_engine::filter::operators::Comparator;
 using rhydb::query_engine::filter::operators::CompareToValueSelection;
@@ -23,6 +24,9 @@ using rhydb::query_engine::filter::operators::Selection;
 using rhydb::storage::column::ColumnMetadata;
 using rhydb::storage::column::Int32Column;
 using rhydb::storage::column::RowLayout;
+using SequenceChunk = rhydb::storage::sequence::SequenceChunk<Nucleotide>;
+using SequenceChunkBuilder = rhydb::storage::sequence::SequenceChunkBuilder<Nucleotide>;
+using SequenceReference = rhydb::storage::sequence::SequenceReference<Nucleotide>;
 
 namespace {
 
@@ -242,9 +246,7 @@ TEST(OperatorSelection, bulkPredicateWithLargeChildReturnsCorrectValues) {
    const auto row_layout = RowLayout::of(100);
 
    // Position 2 is covered exactly in the even rows.
-   rhydb::storage::sequence::SequenceChunkBuilder<rhydb::Nucleotide> chunk_builder{
-      rhydb::storage::sequence::SequenceReference<rhydb::Nucleotide>::create("AAAAA")
-   };
+   SequenceChunkBuilder chunk_builder{SequenceReference::create("AAAAA")};
    for (uint32_t row = 0; row < 100; ++row) {
       std::vector<uint32_t> missing_positions;
       if (row % 2 == 1) {
@@ -254,9 +256,8 @@ TEST(OperatorSelection, bulkPredicateWithLargeChildReturnsCorrectValues) {
          rhydb::Coverage{.start = 0, .end = 5, .missing_positions = missing_positions}, {}
       );
    }
-   using Chunk = rhydb::storage::sequence::SequenceChunk<rhydb::Nucleotide>;
-   const std::vector<std::shared_ptr<const Chunk>> chunks{
-      std::make_shared<const Chunk>(std::move(chunk_builder).finish()),
+   const std::vector<std::shared_ptr<const SequenceChunk>> chunks{
+      std::make_shared<const SequenceChunk>(std::move(chunk_builder).finish()),
    };
 
    std::vector<std::unique_ptr<Predicate>> predicates;
