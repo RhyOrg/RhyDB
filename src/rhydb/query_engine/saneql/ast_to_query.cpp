@@ -93,6 +93,30 @@ namespace rhydb::query_engine::saneql {
 
 namespace {
 
+/// Returns `convert()`, the conversion of `ast`. If `ast` was expanded from the body of a
+/// definition, an error of the conversion names that definition and its call, as the body is not
+/// in the query. Nested nodes of the same body name it only once, and a definition used in the body
+/// of another is named before it.
+template <typename Convert>
+// NOLINTNEXTLINE(misc-no-recursion)
+auto withDefinitionInErrors(const ast::Expression& ast, const Convert& convert) {
+   if (ast.expanded_from.empty()) {
+      return convert();
+   }
+   try {
+      return convert();
+   } catch (const IllegalQueryException& exception) {
+      // The nodes of the body take the location of the call (see expandFunctionDefinitions)
+      const auto context =
+         fmt::format("in {}(...) at {}: ", ast.expanded_from, ast.location.toString());
+      const std::string_view message = exception.what();
+      if (message.starts_with(context)) {
+         throw;
+      }
+      throw IllegalQueryException(fmt::format("{}{}", context, message));
+   }
+}
+
 /// Resolves a column name against the input's output schema so that filter leaf
 /// expressions can carry the column's actual {name, type}.
 schema::ColumnIdentifier resolveColumn(
@@ -163,7 +187,7 @@ std::unique_ptr<ScalarExpression> convertTypeCast(
 /// `error_context` prefixes diagnostics so callers can describe where the expression appears
 /// (e.g. "map() field 'x'").
 // NOLINTNEXTLINE(misc-no-recursion)
-std::unique_ptr<ScalarExpression> convertToScalar(
+std::unique_ptr<ScalarExpression> convertToScalarWithoutDefinition(
    const ast::Expression& ast,
    const std::vector<schema::ColumnIdentifier>& schema,
    std::string_view error_context,
@@ -224,6 +248,19 @@ std::unique_ptr<ScalarExpression> convertToScalar(
       location.line,
       location.column
    );
+}
+
+// NOLINTNEXTLINE(misc-no-recursion)
+std::unique_ptr<ScalarExpression> convertToScalar(
+   const ast::Expression& ast,
+   const std::vector<schema::ColumnIdentifier>& schema,
+   std::string_view error_context,
+   const ScalarConversionContext& context
+) {
+   // NOLINTNEXTLINE(misc-no-recursion)
+   return withDefinitionInErrors(ast, [&] {
+      return convertToScalarWithoutDefinition(ast, schema, error_context, context);
+   });
 }
 
 /// The type a cast `expr::<name>` converts to: any type of a schema definition that holds plain
@@ -937,8 +974,10 @@ std::unique_ptr<ScalarExpression> convertToScalar(
    return convertToScalar(ast, schema, error_context, ScalarConversionContext{.tables = tables});
 }
 
+namespace {
+
 // NOLINTNEXTLINE(misc-no-recursion)
-std::unique_ptr<ScalarExpression> convertToFilter(
+ScalarExpressionPtr convertToFilterWithoutDefinition(
    const ast::Expression& ast,
    const std::vector<schema::ColumnIdentifier>& schema,
    const ScalarConversionContext& context
@@ -973,6 +1012,20 @@ std::unique_ptr<ScalarExpression> convertToFilter(
       },
       ast.value
    );
+}
+
+}  // namespace
+
+// NOLINTNEXTLINE(misc-no-recursion)
+std::unique_ptr<ScalarExpression> convertToFilter(
+   const ast::Expression& ast,
+   const std::vector<schema::ColumnIdentifier>& schema,
+   const ScalarConversionContext& context
+) {
+   // NOLINTNEXTLINE(misc-no-recursion)
+   return withDefinitionInErrors(ast, [&] {
+      return convertToFilterWithoutDefinition(ast, schema, context);
+   });
 }
 
 // ========================================================================
@@ -1900,8 +1953,10 @@ operators::QueryNodePtr handleTransitiveClosure(const BoundArguments& args, cons
 
 }  // namespace
 
+namespace {
+
 // NOLINTNEXTLINE(misc-no-recursion)
-operators::QueryNodePtr convertExpression(
+operators::QueryNodePtr convertExpressionWithoutDefinition(
    const ast::Expression& ast,
    const std::map<schema::TableName, std::shared_ptr<storage::Table>>& tables
 ) {
@@ -1930,6 +1985,19 @@ operators::QueryNodePtr convertExpression(
       call.function_name, entry->signature, call.positional_arguments, call.named_arguments
    );
    return entry->handler(bound, tables);
+}
+
+}  // namespace
+
+// NOLINTNEXTLINE(misc-no-recursion)
+operators::QueryNodePtr convertExpression(
+   const ast::Expression& ast,
+   const std::map<schema::TableName, std::shared_ptr<storage::Table>>& tables
+) {
+   // NOLINTNEXTLINE(misc-no-recursion)
+   return withDefinitionInErrors(ast, [&] {
+      return convertExpressionWithoutDefinition(ast, tables);
+   });
 }
 
 // ========================================================================

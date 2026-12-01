@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -14,6 +15,7 @@
 #include "rhydb/common/panic.h"
 #include "rhydb/query_engine/illegal_query_exception.h"
 #include "rhydb/query_engine/saneql/parser.h"
+#include "rhydb/query_engine/saneql/standard_library.h"
 
 namespace rhydb::query_engine::saneql {
 
@@ -144,6 +146,9 @@ struct Scope {
    /// Within a body, the location of the outermost call, which the nodes of the body take, so
    /// that errors point at the call site.
    std::optional<SourceLocation> location = std::nullopt;
+   /// The definition whose body is expanded, which the nodes of the body name as their origin;
+   /// empty outside of any body.
+   std::string definition;
 
    [[nodiscard]] std::optional<FunctionDefinitions::Lookup> find(const std::string& name) const {
       return definitions.find(name, count);
@@ -205,7 +210,8 @@ class Expander {
             }
             return field_name;
          },
-         location
+         location,
+         scope.definition
       );
    }
 
@@ -237,8 +243,13 @@ class Expander {
       ~NestedCall() { --expander.nested_calls_; }
    };
 
-   ast::ExpressionPtr make(ast::ExpressionVariant value, const SourceLocation& location) {
+   ast::ExpressionPtr make(
+      ast::ExpressionVariant value,
+      const SourceLocation& location,
+      const std::string& expanded_from
+   ) {
       auto expression = ast::makeExpr(std::move(value), location);
+      expression->expanded_from = expanded_from;
       if (nested_calls_ > 0) {
          ++created_nodes_;
          CHECK_RHYDB_QUERY(
@@ -258,14 +269,15 @@ class Expander {
    }
 
    /// A copy of `expression` with its children mapped through `child`, its record field names
-   /// through `field_name` and the given location.
+   /// through `field_name`, and the given location and origin (ast::Expression::expanded_from).
    template <typename Child, typename FieldName>
    // NOLINTNEXTLINE(misc-no-recursion)
    ast::ExpressionPtr rebuild(
       const ast::Expression& expression,
       const Child& child,
       const FieldName& field_name,
-      const SourceLocation& location
+      const SourceLocation& location,
+      const std::string& expanded_from
    ) {
       auto value = std::visit(
          // NOLINTNEXTLINE(misc-no-recursion)
@@ -332,7 +344,7 @@ class Expander {
          },
          expression.value
       );
-      return make(std::move(value), location);
+      return make(std::move(value), location, expanded_from);
    }
 
    // NOLINTNEXTLINE(misc-no-recursion)
@@ -342,7 +354,8 @@ class Expander {
          // NOLINTNEXTLINE(misc-no-recursion)
          [&](const ast::Expression& child) { return copy(child); },
          [](const std::string& field_name) { return field_name; },
-         expression.location
+         expression.location,
+         expression.expanded_from
       );
    }
 
@@ -398,6 +411,7 @@ class Expander {
          .count = lookup.index,
          .bindings = {},
          .location = call_location,
+         .definition = function_name,
       };
       for (const auto& parameter : definition.parameters) {
          auto argument = arguments.extract(parameter.name);
@@ -503,7 +517,8 @@ ast::ExpressionPtr expandFunctionDefinitions(
 
 ast::ExpressionPtr parseQuery(std::string_view query) {
    auto program = Parser(query).parseProgram();
-   FunctionDefinitions definitions;
+   // The query's own definitions shadow those of the standard library.
+   FunctionDefinitions definitions{&standardLibrary()};
    for (auto& definition : program.definitions) {
       definitions.add(std::move(definition));
    }

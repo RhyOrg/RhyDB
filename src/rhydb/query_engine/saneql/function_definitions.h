@@ -98,7 +98,7 @@ struct ExpansionLimits {
 );
 
 /// Parses a query, which may start with its own `let` definitions, and expands all calls to these
-/// and to the builtin definitions.
+/// and to the definitions of the standard library (see standard_library.h).
 [[nodiscard]] ast::ExpressionPtr parseQuery(std::string_view query);
 
 }  // namespace rhydb::query_engine::saneql

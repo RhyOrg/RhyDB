@@ -1,0 +1,7 @@
+-- Helpers for the built-in table `reference_genomes`.
+
+-- The reference sequence named `reference_name` of type `reference_type` ('nucleotide' or
+-- 'amino_acid'), as a table with the single column `sequence` and at most one row. The parameters
+-- are not called `name` and `type`, as they would replace the columns of these names in the body.
+let reference(reference_name scalar, reference_type scalar := 'nucleotide') :=
+   reference_genomes.filter(name = reference_name && type = reference_type).project({sequence}),
