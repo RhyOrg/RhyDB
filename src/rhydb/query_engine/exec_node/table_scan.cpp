@@ -17,37 +17,27 @@
 
 namespace rhydb::query_engine::exec_node {
 
-namespace {
+using roaring_util::RoaringContainer;
+using roaring_util::RoaringContainerView;
+using storage::Table;
+using storage::column::SequenceColumn;
+using storage::column::ZstdCompressedStringColumn;
+using storage::sequence::reconstructSequences;
+using storage::sequence::SequenceChunk;
 
-/// The texts of the non-null rows `non_null_rows` of `chunk`, in ascending row order
-template <typename SymbolType>
-std::vector<std::string> reconstructNonNullSequences(
-   const storage::sequence::SequenceChunk<SymbolType>& chunk,
-   roaring_util::RoaringContainerView non_null_rows
-) {
-   std::vector<std::string> sequences(
-      non_null_rows.getCardinality(), std::string(chunk.sequenceLength(), '\0')
-   );
-   std::vector<char*> texts;
-   texts.reserve(sequences.size());
-   for (auto& sequence : sequences) {
-      texts.push_back(sequence.data());
-   }
-   storage::sequence::reconstructSequences(chunk, non_null_rows, texts);
-   return sequences;
-}
+namespace {
 
 /// Appends the selected `rows` of `chunk`: null for a null row, else the compressed text
 template <typename SymbolType>
 arrow::Status appendChunkSequences(
-   const storage::sequence::SequenceChunk<SymbolType>& chunk,
-   roaring_util::RoaringContainerView rows,
+   const SequenceChunk<SymbolType>& chunk,
+   RoaringContainerView rows,
    rhydb::ZstdCompressor& compressor,
    arrow::LargeBinaryBuilder& output_array
 ) {
-   const roaring_util::RoaringContainer non_null_rows = rows - chunk.nullRows();
+   const RoaringContainer non_null_rows = rows - chunk.nullRows();
    const auto reconstructed_sequences =
-      reconstructNonNullSequences(chunk, roaring_util::RoaringContainerView{non_null_rows});
+      reconstructSequences(chunk, RoaringContainerView{non_null_rows});
    auto next_sequence = reconstructed_sequences.begin();
    for (const uint16_t row : rows) {
       if (chunk.isNull(row)) {
@@ -64,7 +54,7 @@ arrow::Status appendChunkSequences(
 
 template <typename SymbolType>
 arrow::Status appendSequences(
-   const storage::column::SequenceColumn<SymbolType>& sequence_column,
+   const SequenceColumn<SymbolType>& sequence_column,
    const Bitmap& row_ids,
    arrow::LargeBinaryBuilder& output_array
 ) {
@@ -88,56 +78,50 @@ class ColumnEntryAppender {
    arrow::Status operator()(
       ExecBatchBuilder& table_scan_node,
       const std::string& column_name,
-      const storage::Table& table,
+      const Table& table,
       const Bitmap& row_ids
    );
 };
 
 template <>
-arrow::Status ColumnEntryAppender::operator()<storage::column::SequenceColumn<Nucleotide>>(
+arrow::Status ColumnEntryAppender::operator()<SequenceColumn<Nucleotide>>(
    ExecBatchBuilder& table_scan_node,
    const std::string& column_name,
-   const storage::Table& table,
+   const Table& table,
    const Bitmap& row_ids
 ) {
    auto* array =
-      table_scan_node.getColumnTypeArrayBuilders<storage::column::SequenceColumn<Nucleotide>>().at(
-         column_name
-      );
+      table_scan_node.getColumnTypeArrayBuilders<SequenceColumn<Nucleotide>>().at(column_name);
    return appendSequences<Nucleotide>(
-      table.getColumn<storage::column::SequenceColumn<Nucleotide>>(column_name), row_ids, *array
+      table.getColumn<SequenceColumn<Nucleotide>>(column_name), row_ids, *array
    );
 }
 
 template <>
-arrow::Status ColumnEntryAppender::operator()<storage::column::SequenceColumn<AminoAcid>>(
+arrow::Status ColumnEntryAppender::operator()<SequenceColumn<AminoAcid>>(
    ExecBatchBuilder& table_scan_node,
    const std::string& column_name,
-   const storage::Table& table,
+   const Table& table,
    const Bitmap& row_ids
 ) {
    auto* array =
-      table_scan_node.getColumnTypeArrayBuilders<storage::column::SequenceColumn<AminoAcid>>().at(
-         column_name
-      );
+      table_scan_node.getColumnTypeArrayBuilders<SequenceColumn<AminoAcid>>().at(column_name);
    return appendSequences<AminoAcid>(
-      table.getColumn<storage::column::SequenceColumn<AminoAcid>>(column_name), row_ids, *array
+      table.getColumn<SequenceColumn<AminoAcid>>(column_name), row_ids, *array
    );
 }
 
 template <>
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
-arrow::Status ColumnEntryAppender::operator()<storage::column::ZstdCompressedStringColumn>(
+arrow::Status ColumnEntryAppender::operator()<ZstdCompressedStringColumn>(
    ExecBatchBuilder& table_scan_node,
    const std::string& column_name,
-   const storage::Table& table,
+   const Table& table,
    const Bitmap& row_ids
 ) {
    auto* array =
-      table_scan_node.getColumnTypeArrayBuilders<storage::column::ZstdCompressedStringColumn>().at(
-         column_name
-      );
-   const auto& column = table.getColumn<storage::column::ZstdCompressedStringColumn>(column_name);
+      table_scan_node.getColumnTypeArrayBuilders<ZstdCompressedStringColumn>().at(column_name);
+   const auto& column = table.getColumn<ZstdCompressedStringColumn>(column_name);
    for (const auto& [chunk_key, view] : row_ids) {
       const uint32_t base = static_cast<uint32_t>(chunk_key) << 16U;
       for (const uint16_t low_bits : view) {
@@ -157,7 +141,7 @@ template <storage::column::Column Column>
 arrow::Status ColumnEntryAppender::operator()(
    ExecBatchBuilder& table_scan_node,
    const std::string& column_name,
-   const storage::Table& table,
+   const Table& table,
    const Bitmap& row_ids
 ) {
    auto& column = table.getColumn<Column>(column_name);
@@ -196,7 +180,7 @@ ExecBatchBuilder::ExecBatchBuilder(std::vector<rhydb::schema::ColumnIdentifier> 
    }
 }
 
-arrow::Status ExecBatchBuilder::appendEntries(const storage::Table& table, const Bitmap& row_ids) {
+arrow::Status ExecBatchBuilder::appendEntries(const Table& table, const Bitmap& row_ids) {
    EVOBENCH_SCOPE("ExecBatchBuilder", "appendEntries");
    for (const auto& field : output_fields) {
       ARROW_RETURN_NOT_OK(
@@ -252,7 +236,7 @@ arrow::Result<arrow::acero::ExecNode*> makeTableScan(
    arrow::acero::ExecPlan* plan,
    const std::vector<rhydb::schema::ColumnIdentifier>& columns,
    std::shared_ptr<const operators::CompiledFilter> filter,
-   std::shared_ptr<const storage::Table> table,
+   std::shared_ptr<const Table> table,
    size_t batch_size_cutoff
 ) {
    const arrow::acero::SourceNodeOptions source_node_options{
