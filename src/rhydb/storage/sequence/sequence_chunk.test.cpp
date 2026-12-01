@@ -52,20 +52,13 @@ std::vector<uint16_t> allRows(uint32_t num_rows) {
    return rows;
 }
 
-/// The texts of `rows` of `chunk`, reconstructed in one call
+/// The texts of `rows` of `chunk`
 std::vector<std::string> reconstruct(
    const SequenceChunk& chunk,
    const std::vector<uint16_t>& rows
 ) {
-   std::vector<std::string> texts(rows.size(), std::string(chunk.sequenceLength(), '?'));
-   std::vector<char*> pointers;
-   pointers.reserve(texts.size());
-   for (auto& text : texts) {
-      pointers.push_back(text.data());
-   }
    const auto container = containerOf(rows);
-   reconstructSequences(chunk, RoaringContainerView{container}, pointers);
-   return texts;
+   return reconstructSequences(chunk, RoaringContainerView{container});
 }
 
 std::vector<std::string> reconstructAll(const SequenceChunk& chunk) {

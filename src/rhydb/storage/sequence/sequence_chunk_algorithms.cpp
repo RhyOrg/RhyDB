@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -77,6 +78,20 @@ void reconstructSequences(
          std::fill(text + begin, text + range_end, missing);
       }
    }
+}
+
+std::vector<std::string> reconstructSequences(
+   const SequenceChunk& chunk,
+   RoaringContainerView rows
+) {
+   std::vector<std::string> texts(rows.getCardinality(), std::string(chunk.sequenceLength(), '\0'));
+   std::vector<char*> pointers;
+   pointers.reserve(texts.size());
+   for (auto& text : texts) {
+      pointers.push_back(text.data());
+   }
+   reconstructSequences(chunk, rows, pointers);
+   return texts;
 }
 
 void symbolsAt(

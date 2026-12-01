@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -25,6 +26,14 @@ void reconstructSequences(
    const SequenceChunk& chunk,
    roaring_util::RoaringContainerView rows,
    std::span<char* const> texts
+);
+
+/// The texts of the selected `rows`, in ascending row order. Like
+/// `reconstructSequences(chunk, rows, texts)`, which writes them into memory the caller provides
+/// instead (e.g. one contiguous buffer).
+[[nodiscard]] std::vector<std::string> reconstructSequences(
+   const SequenceChunk& chunk,
+   roaring_util::RoaringContainerView rows
 );
 
 /// Writes the character at `position` (< `chunk.sequenceLength()`) of the text of each selected
