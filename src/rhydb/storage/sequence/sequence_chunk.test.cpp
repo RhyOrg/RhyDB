@@ -200,6 +200,14 @@ TEST(SequenceReference, normalizesTheSpellingOfItsText) {
    EXPECT_TRUE(reference->containsMissingSymbol());
    EXPECT_FALSE(SequenceReference<Nucleotide>::create("ACGT")->containsMissingSymbol());
    EXPECT_EQ(SequenceReference<AminoAcid>::create("mx")->text(), "MX");
+   // A derived reference knows whether it has the missing symbol, too
+   using SymbolAt = SequenceReference<Nucleotide>::SymbolAt;
+   const auto without_missing =
+      reference->withSymbolsReplaced(std::vector<SymbolAt>{{4, Symbol::A}});
+   EXPECT_FALSE(without_missing->containsMissingSymbol());
+   EXPECT_TRUE(without_missing->withSymbolsReplaced(
+                                 std::vector<SymbolAt>{{0, Symbol::N}}
+   )->containsMissingSymbol());
 
    SequenceChunkBuilder<Nucleotide> builder{reference};
    builder.addText("acgun");
