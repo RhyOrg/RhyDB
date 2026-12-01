@@ -194,3 +194,27 @@ TEST(VerticalSequenceIndex, findsTheEntriesOfEveryPositionOfAnUnevenlyFilledInde
          << "at position " << position;
    }
 }
+
+TEST(VerticalSequenceIndex, rejectsRunContainersWithMoreThanTwoToTheFifteenRuns) {
+   // 17 bitset payloads leave room for a payload of 2^15 + 1 runs.
+   VerticalSequenceIndexBuilder builder;
+   const auto bitset_rows = range(0, 20000, 3);
+   for (uint32_t position = 0; position < 17; ++position) {
+      builder.add(position, 0, bitset_rows);
+   }
+   const auto buffer = std::move(builder).finish();
+   const auto with_runs = [&](uint32_t num_runs) {
+      return copyOf(buffer, [&](auto bytes) {
+         auto* entry = entryOf(bytes, 0);
+         entry->type = ContainerType::RUN;
+         entry->payload_size = num_runs * 4;
+      });
+   };
+   const auto most_runs = with_runs(1U << 15);
+   EXPECT_NO_THROW(static_cast<void>(VerticalSequenceIndex::fromBuffer(most_runs)));
+   const auto too_many_runs = with_runs((1U << 15) + 1);
+   EXPECT_THAT(
+      [&]() { static_cast<void>(VerticalSequenceIndex::fromBuffer(too_many_runs)); },
+      ThrowsMessage<std::runtime_error>(HasSubstr("32769 runs"))
+   );
+}

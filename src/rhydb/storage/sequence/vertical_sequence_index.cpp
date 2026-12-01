@@ -23,6 +23,8 @@ constexpr size_t BITSET_PAYLOAD_SIZE = roaring_util::BITSET_CONTAINER_WORDS * si
 /// A run is a `{value, length - 1}` pair of `uint16_t`.
 constexpr size_t RUN_SIZE = 2 * sizeof(uint16_t);
 constexpr uint32_t MAX_CARDINALITY = 1U << 16;
+/// Runs are disjoint and not adjacent, so a container holds at most 2^15 of them.
+constexpr size_t MAX_RUNS = size_t{1} << 15;
 
 constexpr size_t alignUp(size_t value, size_t alignment) {
    return (value + alignment - 1) / alignment * alignment;
@@ -68,6 +70,9 @@ void checkEntry(const VerticalSequenceIndexEntry& entry, uint64_t payload_size, 
       case ContainerType::RUN:
          if (entry.payload_size == 0 || entry.payload_size % RUN_SIZE != 0) {
             fail("is a run container with a payload that is not a whole number of runs");
+         }
+         if (entry.payload_size / RUN_SIZE > MAX_RUNS) {
+            fail(fmt::format("is a run container with {} runs", entry.payload_size / RUN_SIZE));
          }
          break;
       default:
