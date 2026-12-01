@@ -16,7 +16,7 @@ namespace rhydb::query_engine::filter::operators {
 
 template <typename SymbolType>
 HasSymbolInSet<SymbolType>::HasSymbolInSet(
-   const Chunks* chunks,
+   Chunks chunks,
    uint32_t position_idx,
    storage::sequence::SymbolSet<SymbolType> symbols,
    bool with_null_rows
@@ -47,7 +47,7 @@ std::string HasSymbolInSet<SymbolType>::toString() const {
 
 template <typename SymbolType>
 bool HasSymbolInSet<SymbolType>::match(storage::column::RowId row_id) const {
-   const auto& chunk = *chunks->at(row_id.chunk_id);
+   const auto& chunk = *chunks[row_id.chunk_id];
    const uint16_t row = row_id.row_in_chunk;
    if (chunk.isNull(row)) {
       return with_null_rows;
@@ -71,7 +71,7 @@ roaring_util::RoaringContainer HasSymbolInSet<SymbolType>::makeChunk(
    uint32_t chunk_size
 ) const {
    EVOBENCH_SCOPE("HasSymbolInSet", "makeChunk");
-   const auto& chunk = *chunks->at(chunk_id);
+   const auto& chunk = *chunks[chunk_id];
    const auto all_rows = roaring_util::RoaringContainer::ofRange(0, chunk_size);
    auto result = storage::sequence::rowsWithSymbolsAt(
       chunk, position_idx, symbols, roaring_util::RoaringContainerView{all_rows}
