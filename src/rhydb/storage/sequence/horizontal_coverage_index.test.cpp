@@ -1,6 +1,7 @@
 #include "rhydb/storage/sequence/horizontal_coverage_index.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -317,7 +318,7 @@ TEST(HorizontalCoverageIndex, rejectsMalformedBytes) {
 // coverageScan: the scalar and AVX-512 kernels against the specification
 namespace {
 
-constexpr size_t BITSET_WORDS = 1024;  // 2^16 bits, one per row of a chunk
+constexpr size_t BITSET_WORDS = roaring_util::BITSET_CONTAINER_WORDS;  // One bit per row
 constexpr uint32_t SCAN_LENGTH = 512;
 
 /// Random `(starts, ends)` for row counts around the AVX-512 kernel's 16-row stride and the
@@ -353,7 +354,8 @@ std::vector<std::pair<std::vector<uint32_t>, std::vector<uint32_t>>> scanInputs(
    return inputs;
 }
 
-using ScanKernel = uint32_t (*)(const uint32_t*, const uint32_t*, size_t, uint32_t, uint64_t*);
+using ScanKernel =
+   uint32_t (*)(std::span<const uint32_t>, std::span<const uint32_t>, uint32_t, detail::RowBitset);
 
 /// Runs `kernel` at every position and compares it with the specification: bit `row` (word
 /// `row / 64`, bit `row % 64`) iff `starts[row] <= position < ends[row]`.
@@ -361,7 +363,7 @@ using ScanKernel = uint32_t (*)(const uint32_t*, const uint32_t*, size_t, uint32
 void expectKernelMatchesSpecification(ScanKernel kernel) {
    for (const auto& [starts, ends] : scanInputs()) {
       for (uint32_t position = 0; position <= SCAN_LENGTH; ++position) {
-         std::vector<uint64_t> expected(BITSET_WORDS, 0);
+         std::array<uint64_t, BITSET_WORDS> expected{};
          uint32_t expected_cardinality = 0;
          for (size_t row = 0; row < starts.size(); ++row) {
             if (starts[row] <= position && position < ends[row]) {
@@ -369,9 +371,8 @@ void expectKernelMatchesSpecification(ScanKernel kernel) {
                ++expected_cardinality;
             }
          }
-         std::vector<uint64_t> bitset(BITSET_WORDS, 0);
-         const uint32_t cardinality =
-            kernel(starts.data(), ends.data(), starts.size(), position, bitset.data());
+         std::array<uint64_t, BITSET_WORDS> bitset{};
+         const uint32_t cardinality = kernel(starts, ends, position, bitset);
          ASSERT_EQ(cardinality, expected_cardinality) << starts.size() << " rows at " << position;
          ASSERT_EQ(bitset, expected) << starts.size() << " rows at " << position;
       }

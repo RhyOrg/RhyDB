@@ -25,16 +25,25 @@ namespace rhydb::storage::sequence {
 
 namespace detail {
 
+namespace {
+
+void assertScanInput(std::span<const uint32_t> starts, std::span<const uint32_t> ends) {
+   RHYDB_ASSERT_EQ(starts.size(), ends.size());
+   RHYDB_ASSERT_LE(starts.size(), roaring_util::BITSET_CONTAINER_WORDS * 64);
+}
+
+}  // namespace
+
 // non-simd implementation of "coverageScan"
 uint32_t coverageScanScalar(
-   const uint32_t* starts,
-   const uint32_t* ends,
-   size_t num_rows,
+   std::span<const uint32_t> starts,
+   std::span<const uint32_t> ends,
    uint32_t position,
-   uint64_t* bitset
+   RowBitset bitset
 ) {
+   assertScanInput(starts, ends);
    uint32_t cardinality = 0;
-   for (size_t row = 0; row < num_rows; ++row) {
+   for (size_t row = 0; row < starts.size(); ++row) {
       if (starts[row] <= position && position < ends[row]) {
          bitset[row >> 6U] |= (uint64_t{1} << (row & 63U));
          ++cardinality;
@@ -47,18 +56,20 @@ uint32_t coverageScanScalar(
 /// AVX-512 version: 16 rows per iteration. Each 16-bit compare mask lands inside one 64-bit
 /// bitset word (row indices step by 16, so the bit offset is one of 0/16/32/48)
 __attribute__((target("avx512f,avx512bw"))) uint32_t coverageScanAvx512(
-   const uint32_t* starts,
-   const uint32_t* ends,
-   size_t num_rows,
+   std::span<const uint32_t> starts,
+   std::span<const uint32_t> ends,
    uint32_t position,
-   uint64_t* bitset
+   RowBitset bitset
 ) {
+   assertScanInput(starts, ends);
+   const size_t num_rows = starts.size();
    const __m512i position_vec = _mm512_set1_epi32(static_cast<int>(position));
    uint32_t cardinality = 0;
    size_t row = 0;
    for (; row + 16 <= num_rows; row += 16) {
-      const __m512i starts_vec = _mm512_loadu_si512(static_cast<const void*>(starts + row));
-      const __m512i ends_vec = _mm512_loadu_si512(static_cast<const void*>(ends + row));
+      // The loads need raw pointers; `row + 16 <= num_rows` keeps them in bounds
+      const __m512i starts_vec = _mm512_loadu_si512(static_cast<const void*>(&starts[row]));
+      const __m512i ends_vec = _mm512_loadu_si512(static_cast<const void*>(&ends[row]));
       const __mmask16 start_le = _mm512_cmp_epu32_mask(starts_vec, position_vec, _MM_CMPINT_LE);
       const __mmask16 end_gt = _mm512_cmp_epu32_mask(ends_vec, position_vec, _MM_CMPINT_NLE);
       const __mmask16 covered = start_le & end_gt;
@@ -117,22 +128,20 @@ struct Layout {
          size(missing_ranges + (num_missing_ranges * sizeof(MissingRange))) {}
 };
 
-/// This method can compute a `bitset` that shows which rows in the index could cover `position`.
 /// Sets bit `row` of `bitset` for every row where `starts[row] <= position < ends[row]`, returning
-/// the number of such rows. `bitset` must be a zeroed 2^16-bit (1024-word) buffer.
+/// the number of such rows, with the fastest kernel the CPU supports. `bitset` must be zeroed.
 uint32_t coverageScan(
-   const uint32_t* starts,
-   const uint32_t* ends,
-   size_t num_rows,
+   std::span<const uint32_t> starts,
+   std::span<const uint32_t> ends,
    uint32_t position,
-   uint64_t* bitset
+   detail::RowBitset bitset
 ) {
 #ifdef RHYDB_HAS_X86_SIMD
    if (detail::cpuHasAvx512()) {
-      return detail::coverageScanAvx512(starts, ends, num_rows, position, bitset);
+      return detail::coverageScanAvx512(starts, ends, position, bitset);
    }
 #endif
-   return detail::coverageScanScalar(starts, ends, num_rows, position, bitset);
+   return detail::coverageScanScalar(starts, ends, position, bitset);
 }
 
 bool rangesContain(std::span<const MissingRange> ranges, uint32_t position) {
@@ -301,8 +310,8 @@ roaring_util::RoaringContainer HorizontalCoverageIndex::coveredRows(uint32_t pos
       return roaring_util::RoaringContainer::ofRange(0, header.num_rows);
    }
 
-   auto result = roaring_util::RoaringContainer::bitsetFilledBy([&](std::span<uint64_t> words) {
-      coverageScan(starts_.data(), ends_.data(), header.num_rows, position, words.data());
+   auto result = roaring_util::RoaringContainer::bitsetFilledBy([&](detail::RowBitset words) {
+      coverageScan(starts_, ends_, position, words);
 
       // Remove this chunk's in-region N positions: a row whose covered range includes `position`
       // but records an N there is not covered at `position` (it belongs to the missing symbol

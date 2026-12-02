@@ -208,15 +208,17 @@ class HorizontalCoverageIndexBuilder {
 /// anything.
 namespace detail {
 
+/// The bitset of a roaring container: one bit per row of a 2^16-row chunk.
+using RowBitset = std::span<uint64_t, roaring_util::BITSET_CONTAINER_WORDS>;
+
 /// Sets bit `row` of `bitset` for every row where `starts[row] <= position < ends[row]`, returning
-/// the number of such rows. `bitset` must be a zeroed 1024-word (2^16-bit) buffer, and `starts`
-/// and `ends` must each hold `num_rows` entries.
+/// the number of such rows. `bitset` must be zeroed, and `starts` and `ends` must have the same
+/// size, at most 2^16.
 uint32_t coverageScanScalar(
-   const uint32_t* starts,
-   const uint32_t* ends,
-   size_t num_rows,
+   std::span<const uint32_t> starts,
+   std::span<const uint32_t> ends,
    uint32_t position,
-   uint64_t* bitset
+   RowBitset bitset
 );
 
 /// Whether the running CPU has the AVX-512 subsets `coverageScanAvx512` needs. Always false where
@@ -227,11 +229,10 @@ bool cpuHasAvx512();
 /// Same contract as `coverageScanScalar`, 16 rows per iteration. Calling this requires
 /// `cpuHasAvx512()`; it faults on a CPU without those subsets.
 uint32_t coverageScanAvx512(
-   const uint32_t* starts,
-   const uint32_t* ends,
-   size_t num_rows,
+   std::span<const uint32_t> starts,
+   std::span<const uint32_t> ends,
    uint32_t position,
-   uint64_t* bitset
+   RowBitset bitset
 );
 #endif
 
