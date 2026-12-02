@@ -41,16 +41,15 @@ Code outside `roaring_util` never touches roaring's raw containers.
 ```
 SequenceChunk (immutable value; copying it copies reference counts)
 ├── shared_ptr<const SequenceReference>   local reference text and symbols, shared by all chunks
-├── shared_ptr<const Buffer>              the vertical index blob
-│   └── VerticalSequenceIndex             a view of that blob, held next to it
-├── shared_ptr<const Buffer>              the horizontal coverage index blob
-│   └── HorizontalCoverageIndex           a view of that blob, held next to it
-└── shared_ptr<const RoaringContainer>    the chunk's null rows
+├── shared_ptr<const Buffer>              the vertical index blob (VerticalSequenceIndex)
+└── shared_ptr<const Buffer>              the horizontal coverage index blob
+                                          (HorizontalCoverageIndex, including the null rows)
 ```
 
 The text of a non-null row is the reference, with every symbol the vertical index stores for the
 row written over it, and with the missing symbol written over every position the row does not
-cover. A null row is stored with an empty covered range and is listed in the null rows.
+cover. A null row is stored with an empty covered range and is listed in the null rows of the
+coverage index.
 
 Invariants:
 
@@ -58,11 +57,11 @@ Invariants:
   coverage and a list of `(position, symbol)` mutations, from coverage ranges, or by diffing a
   text against the reference with `addText`); changed chunks are new chunk objects that share the
   unchanged buffers (`withMutations`, `rebasedOnto`, `compacted`).
-- The vertical index never stores a row under the reference symbol of its position, and only stores
-  non-empty containers. A stored symbol may be the missing symbol (after reference adaptation, when
-  the old reference symbol was the missing symbol).
+- The vertical index never stores a row under the reference symbol of its position (not even where
+  that is the missing symbol), and only stores non-empty containers. A stored symbol may be the
+  missing symbol (after reference adaptation, when the old reference symbol was the missing symbol).
 - Positions and covered ranges lie within the reference; the null rows are rows of the chunk with an
-  empty covered range (checked when a chunk is constructed).
+  empty covered range (checked by `validate`, see below).
 - `SequenceReference`, `SequenceChunk`, `SequenceChunkBuilder` and the algorithms are templated on
   `SymbolType` and take and return `SymbolType::Symbol`. The vertical index stores a symbol as its
   id, the `uint8_t` value of the symbol (`symbolId` / `symbolOfId` convert).
@@ -91,9 +90,11 @@ Ownership is explicit at the chunk: it holds each blob as a `std::shared_ptr<con
 a view (and anything viewed through it) is valid as long as the buffer lives. Keeping no views in
 the chunk prepares it for a buffer manager that evicts a blob and reloads it elsewhere.
 
-Viewing is separate from validation. `fromBuffer(buffer)` checks a blob in O(entries) and
-`SequenceChunk::validate()` checks that the parts of a chunk fit together (stored positions and
-symbols within the reference and its alphabet, null rows with an empty covered range). Blobs that
+Viewing is separate from validation. `fromBuffer(buffer)` checks a blob in O(size of the blob),
+down to the content of every container payload (`RoaringContainerView::fromUntrustedPayload`), which
+roaring trusts, and `SequenceChunk::validate()` checks that the parts of a chunk fit together
+(stored positions and symbols for rows of the chunk, within the reference, symbols of `SymbolType`
+and not the reference symbol). Blobs that
 come from outside are validated once, when `SequenceChunk::load` reads them. Blobs built in this
 process (by the index builders, `withPositionsReplaced`, rebasing or compaction) are trusted, and
 only validated in debug builds, when a builder finishes and when a chunk is constructed. Both
@@ -117,8 +118,9 @@ bitset container, the sorted `uint16_t` values of an array container, or the run
 each bitset 64-byte aligned and every other payload 8-byte aligned, in native byte order.
 `VerticalSequenceIndex::container(entry)` views a container in place; `entriesAtPosition(position)`
 finds a position's entries by binary search. `VerticalSequenceIndex::fromBuffer` validates a blob
-(header, every entry's bounds, container type, payload size and alignment, sorting) without
-touching the payloads. `VerticalSequenceIndexBuilder` writes a blob from containers added in
+(header, sorting, every entry's bounds, container type, payload size and alignment, and the payload
+content: a bitset's number of set bits is its cardinality, array values are strictly ascending, runs
+are ascending, apart and end within 2^16). `VerticalSequenceIndexBuilder` writes a blob from containers added in
 `(position, symbol)` order; `withPositionsReplaced` writes a copy with the containers of some
 positions replaced.
 
@@ -127,29 +129,33 @@ positions replaced.
 The coverage index of a chunk is one immutable, position-independent blob:
 
 ```
-HorizontalCoverageIndexHeader     magic "RHCI", version, num_rows, envelope (min/max start/end)
+HorizontalCoverageIndexHeader     magic "RHCI", version, num_rows, envelope (min/max start/end),
+                                  null rows container type, cardinality and payload size
 starts                            uint32_t[num_rows]
 ends                              uint32_t[num_rows]
 rows_with_missing                 uint32_t[num_rows_with_missing]      ascending row indexes
 missing_range_offsets             uint32_t[num_rows_with_missing + 1]  into missing_ranges
 missing_ranges                    MissingRange[num_missing_ranges]     ascending, disjoint per row
+null_rows                         a roaring container payload          the null rows
 ```
 
 Each section starts at a 64-byte aligned offset. A row covers a position iff the position lies in
 the row's `[start, end)` and in none of its missing ranges. `coveredRows(position)` scans the
 starts and ends (with an AVX-512 kernel where available) unless the envelope shows that no row
-(`noRowCovers`) or every row (`everyRowCovers`) covers the position. `fromBuffer` validates the
-section lengths, the envelope and the missing ranges.
+(`noRowCovers`) or every row (`everyRowCovers`) covers the position. The null rows are stored in
+whichever container representation is the most compact and viewed in place (`nullRows()`).
+`fromBuffer` validates the section lengths, the envelope, the missing ranges and the null rows (a
+valid container of rows with an empty covered range).
 
 ## Per-Chunk Algorithms
 
 `storage/sequence/sequence_chunk_algorithms.h` holds the algorithms on the rows of one chunk. Each
 takes the chunk and, where it works on a selection, the selected rows as a roaring container of
-row indexes in the chunk (`RoaringContainerView`):
+row indexes in the chunk (`RoaringContainerView`), which must be rows of the chunk (asserted):
 
 | Function | Result |
 | --- | --- |
-| `reconstructSequences(chunk, rows, texts)` | the texts of the selected rows (reference, then stored symbols via subset ranks, then the missing symbol outside the coverage) |
+| `reconstructSequences(chunk, rows[, texts])` | the texts of the selected rows, as strings or into one contiguous buffer (reference, then stored symbols via subset ranks, then the missing symbol outside the coverage) |
 | `symbolsAt(chunk, position, rows, symbols)` | the character at one position of each selected row, without reconstructing the texts |
 | `storedSymbolsAt(chunk, position)` | returns `(symbol, rows)` where `rows` is a bitmap of all row ids that have `symbol` at `position` |
 | `rowsWithSymbolsAt(chunk, position, symbols, rows)` | the selected non-null rows whose text has one of `symbols` at the position (the reference and the missing symbol included) |
@@ -182,14 +188,14 @@ stored against and the insertion index.
   the adapted `SequenceReference` and replaces every chunk by `chunk.rebasedOnto(reference)`: at the
   changed positions, the rows that carried the old reference symbol (covered and storing nothing)
   come to store it, and the rows storing the new reference symbol no longer do. Chunks keep their
-  coverage and null rows buffers, and their vertical index buffer if none of their positions change.
+  coverage buffer (which holds the null rows), and their vertical index buffer if none of their
+  positions change.
 - **Deleting rows** (`deleteRows`, see `RowCompaction`): a chunk that loses all rows is dropped, a
   chunk that loses some is rebuilt through the builders without them (`SequenceChunk::compacted`),
   and every other chunk is kept as it is (the same object).
 - **Serialization**: the local reference text is written once, then per chunk the two index blobs as
-  their size followed by their raw bytes (as `Buffer`s), and the null rows. Loading reads each blob
-  into a new 64-byte aligned `Buffer` and validates the chunk once (`SequenceChunk::validate`);
-  nothing is rebuilt. The
+  their size followed by their raw bytes (as `Buffer`s). Loading reads each blob into a new 64-byte
+  aligned `Buffer` and validates the chunk once (`SequenceChunk::validate`); nothing is rebuilt. The
   loaded chunks share the loaded local reference.
 
 ## Reading Sequences in Queries
