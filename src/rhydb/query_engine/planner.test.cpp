@@ -112,9 +112,9 @@ TEST(PlannerOptimize, projectOrderByLimitDecompressesAfterTheLimit) {
 
    ASSERT_EQ(optimized->kind(), operators::NodeKind::PROJECT);
    const auto& project = dynamic_cast<const operators::ProjectNode&>(*optimized);
-   ASSERT_EQ(project.child->kind(), operators::NodeKind::MAP);
-   const auto& map = dynamic_cast<const operators::MapNode&>(*project.child);
-   EXPECT_EQ(map.child->kind(), operators::NodeKind::ORDER_BY_WITH_LIMIT);
+   ASSERT_EQ(project.child().kind(), operators::NodeKind::MAP);
+   const auto& map = dynamic_cast<const operators::MapNode&>(project.child());
+   EXPECT_EQ(map.child().kind(), operators::NodeKind::ORDER_BY_WITH_LIMIT);
 }
 
 // An unsorted limit after the projection must likewise sit below the decompression map.
@@ -128,9 +128,9 @@ TEST(PlannerOptimize, projectLimitDecompressesAfterTheLimit) {
 
    ASSERT_EQ(optimized->kind(), operators::NodeKind::PROJECT);
    const auto& project = dynamic_cast<const operators::ProjectNode&>(*optimized);
-   ASSERT_EQ(project.child->kind(), operators::NodeKind::MAP);
-   const auto& map = dynamic_cast<const operators::MapNode&>(*project.child);
-   EXPECT_EQ(map.child->kind(), operators::NodeKind::FETCH);
+   ASSERT_EQ(project.child().kind(), operators::NodeKind::MAP);
+   const auto& map = dynamic_cast<const operators::MapNode&>(project.child());
+   EXPECT_EQ(map.child().kind(), operators::NodeKind::FETCH);
 }
 
 }  // namespace

@@ -159,12 +159,14 @@ operators::QueryNodePtr makeMapWithFieldRef(
 /// sequence-position key next to whatever the map already computes.
 operators::QueryNodePtr withSequencePosition(operators::QueryNodePtr map) {
    auto& map_node = dynamic_cast<operators::MapNode&>(*map);
-   map_node.assignments.push_back({
+   auto assignments = map_node.releaseAssignments();
+   assignments.push_back({
       .output_column = {.name = "s", .type = DataType::STRING},
       .expression = std::make_unique<scalar_expressions::At>(
          std::make_unique<scalar_expressions::FieldRef>(NUC_COLUMN), 1
       ),
    });
+   map_node.setAssignments(std::move(assignments));
    return map;
 }
 

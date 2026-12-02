@@ -16,17 +16,16 @@
 namespace rhydb::query_engine::operators {
 
 /// Sorts output rows by the specified fields.
-class OrderByNode final : public QueryNode {
+class OrderByNode final : public UnaryNode {
   public:
-   QueryNodePtr child;
-   std::vector<OrderByField> fields;
-   std::optional<uint32_t> randomize_seed;
-
    OrderByNode(
       QueryNodePtr child,
       std::vector<OrderByField> fields,
       std::optional<uint32_t> randomize_seed
    );
+
+   [[nodiscard]] const std::vector<OrderByField>& fields() const { return fields_; }
+   [[nodiscard]] std::optional<uint32_t> randomizeSeed() const { return randomize_seed_; }
 
    [[nodiscard]] std::vector<schema::ColumnIdentifier> getOutputSchema() const override;
 
@@ -39,6 +38,10 @@ class OrderByNode final : public QueryNode {
    [[nodiscard]] NodeKind kind() const override { return NodeKind::ORDER_BY; }
 
    [[nodiscard]] nlohmann::json toJson() const override;
+
+  private:
+   std::vector<OrderByField> fields_;
+   std::optional<uint32_t> randomize_seed_;
 };
 
 }  // namespace rhydb::query_engine::operators

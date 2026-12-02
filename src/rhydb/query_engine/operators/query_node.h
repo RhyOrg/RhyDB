@@ -69,6 +69,55 @@ class QueryNode {
 
 using QueryNodePtr = std::unique_ptr<QueryNode>;
 
+/// A node reading the output of one child. Its data is private: the child is only readable, and a
+/// node is edited only through its own methods, so that each edit is explicit.
+class UnaryNode : public QueryNode {
+  public:
+   [[nodiscard]] const QueryNode& child() const { return *child_; }
+
+   /// Takes the child out of this node, e.g. to transform it and put it back with `setChild`. Until
+   /// then, this node has no child: it may only be given one or be destroyed.
+   [[nodiscard]] QueryNodePtr releaseChild() { return std::move(child_); }
+
+   void setChild(QueryNodePtr child) { child_ = std::move(child); }
+
+  protected:
+   explicit UnaryNode(QueryNodePtr child)
+       : child_(std::move(child)) {}
+
+  private:
+   QueryNodePtr child_;
+};
+
+/// A node reading the outputs of two children, see UnaryNode.
+class BinaryNode : public QueryNode {
+  public:
+   [[nodiscard]] const QueryNode& left() const { return *left_; }
+
+   [[nodiscard]] const QueryNode& right() const { return *right_; }
+
+   /// Takes the left child out of this node, see `UnaryNode::releaseChild`
+   [[nodiscard]] QueryNodePtr releaseLeft() { return std::move(left_); }
+
+   /// Takes the right child out of this node, see `UnaryNode::releaseChild`
+   [[nodiscard]] QueryNodePtr releaseRight() { return std::move(right_); }
+
+   /// Replaces both children at once, as they are often only consistent with each other together
+   void setChildren(QueryNodePtr left, QueryNodePtr right) {
+      left_ = std::move(left);
+      right_ = std::move(right);
+   }
+
+  protected:
+   BinaryNode(QueryNodePtr left, QueryNodePtr right)
+       : left_(std::move(left)),
+         right_(std::move(right)) {}
+
+  private:
+   QueryNodePtr left_;
+   QueryNodePtr right_;
+};
+
 [[nodiscard]] std::string_view nodeKindToString(NodeKind kind);
 
 [[nodiscard]] nlohmann::json columnToJson(const schema::ColumnIdentifier& column);

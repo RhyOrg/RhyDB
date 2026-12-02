@@ -25,35 +25,35 @@ operators::QueryNodePtr ColumnNarrowingPass::operator()(operators::FilterNode& n
    // A filter needs every column its predicate references from its child, in addition to the
    // columns the parent requires. Keeping them required prevents a node below the filter that
    // produces such a column (e.g. a map) from being pruned away while the filter still needs it.
-   for (const auto& column : node.filter->freeIUs()) {
+   for (const auto& column : node.filter().freeIUs()) {
       if (std::ranges::find(required, column) == required.end()) {
          required.push_back(column);
       }
    }
-   propagateToNode(node.child);
+   propagateToChild(node);
    return nullptr;
 }
 
 // NOLINTNEXTLINE(readability-convert-member-functions-to-static,misc-no-recursion)
 operators::QueryNodePtr ColumnNarrowingPass::operator()(operators::TableScanNode& node) {
    std::vector<schema::ColumnIdentifier> pruned;
-   for (const auto& col : node.fields) {
+   for (const auto& col : node.fields()) {
       if (std::ranges::find(required, col) != required.end()) {
          pruned.push_back(col);
       }
    }
-   node.fields = std::move(pruned);
+   node.setFields(std::move(pruned));
    return nullptr;
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
 operators::QueryNodePtr ColumnNarrowingPass::operator()(operators::AggregateNode& node) {
    std::vector<schema::ColumnIdentifier> child_required;
-   child_required.reserve(node.group_by_fields.size());
-   for (const auto& field : node.group_by_fields) {
+   child_required.reserve(node.groupByFields().size());
+   for (const auto& field : node.groupByFields()) {
       child_required.push_back(field);
    }
-   for (const auto& agg : node.aggregates) {
+   for (const auto& agg : node.aggregates()) {
       if (agg.source_column.has_value()) {
          child_required.push_back(agg.source_column.value());
       }
@@ -63,24 +63,24 @@ operators::QueryNodePtr ColumnNarrowingPass::operator()(operators::AggregateNode
    // bitmap and emits zero-column batches (see ExecBatchBuilder::finishBatch), so leave `required`
    // empty here instead of forcing a column to be materialized.
    required = std::move(child_required);
-   propagateToNode(node.child);
+   propagateToChild(node);
    return nullptr;
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
 operators::QueryNodePtr ColumnNarrowingPass::operator()(operators::ProjectNode& node) {
    std::vector<schema::ColumnIdentifier> narrowed_fields;
-   for (const auto& field : node.fields) {
+   for (const auto& field : node.fields()) {
       if (std::ranges::find(required, field) != required.end()) {
          narrowed_fields.push_back(field);
       }
    }
-   node.fields = std::move(narrowed_fields);
+   node.setFields(std::move(narrowed_fields));
 
-   required = node.fields;
-   propagateToNode(node.child);
-   if (node.child->getOutputSchema() == node.fields) {
-      return std::move(node.child);
+   required = node.fields();
+   propagateToChild(node);
+   if (node.child().getOutputSchema() == node.fields()) {
+      return node.releaseChild();
    }
    return nullptr;
 }
@@ -118,7 +118,7 @@ operators::QueryNodePtr ColumnNarrowingPass::operator()(operators::MapNode& node
    // appends newly-added columns in assignment order, so reordering would change the
    // projection's output column order.
    std::vector<operators::MapNode::Assignment> kept_assignments;
-   for (auto& assignment : node.assignments) {
+   for (auto& assignment : node.releaseAssignments()) {
       if (!is_required_output(assignment)) {
          continue;
       }
@@ -142,25 +142,25 @@ operators::QueryNodePtr ColumnNarrowingPass::operator()(operators::MapNode& node
       }
    }
 
-   node.assignments = std::move(kept_assignments);
+   node.setAssignments(std::move(kept_assignments));
 
    required = std::move(child_required);
-   propagateToNode(node.child);
+   propagateToChild(node);
 
-   if (node.assignments.empty()) {
-      return std::move(node.child);
+   if (node.assignments().empty()) {
+      return node.releaseChild();
    }
    return nullptr;
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
 operators::QueryNodePtr ColumnNarrowingPass::operator()(operators::OrderByNode& node) {
-   for (const auto& field : node.fields) {
+   for (const auto& field : node.fields()) {
       if (std::ranges::find(required, field.field) == required.end()) {
          required.push_back(field.field);
       }
    }
-   propagateToNode(node.child);
+   propagateToChild(node);
    return nullptr;
 }
 
@@ -172,19 +172,19 @@ operators::QueryNodePtr ColumnNarrowingPass::operator()(operators::SchemaNode& n
    // reported schema). We still recurse with a fresh pass seeded with the child's complete
    // output schema as "required": this keeps every column while still allowing the pass's
    // structural simplifications to run.
-   ColumnNarrowingPass child_pass{node.child->getOutputSchema()};
-   child_pass.propagateToNode(node.child);
+   ColumnNarrowingPass child_pass{node.child().getOutputSchema()};
+   child_pass.propagateToChild(node);
    return nullptr;
 }
 
 // NOLINTNEXTLINE(misc-no-recursion,readability-make-member-function-const)
 operators::QueryNodePtr ColumnNarrowingPass::operator()(operators::TransitiveClosureNode& node) {
-   auto child_required = node.child->getOutputSchema();
+   auto child_required = node.child().getOutputSchema();
    std::erase_if(child_required, [&node](const auto& column) {
-      return column.name != node.from_column && column.name != node.to_column;
+      return column.name != node.fromColumn() && column.name != node.toColumn();
    });
    ColumnNarrowingPass child_pass{std::move(child_required)};
-   child_pass.propagateToNode(node.child);
+   child_pass.propagateToChild(node);
    return nullptr;
 }
 
@@ -195,9 +195,9 @@ operators::QueryNodePtr ColumnNarrowingPass::operator()(operators::JoinNode& nod
    // keys are needed. Both inputs are narrowed with a pass of their own, as `required` differs.
    using arrow::acero::JoinType;
    const bool left_output_dropped =
-      node.join_type == JoinType::RIGHT_SEMI || node.join_type == JoinType::RIGHT_ANTI;
+      node.joinType() == JoinType::RIGHT_SEMI || node.joinType() == JoinType::RIGHT_ANTI;
    const bool right_output_dropped =
-      node.join_type == JoinType::LEFT_SEMI || node.join_type == JoinType::LEFT_ANTI;
+      node.joinType() == JoinType::LEFT_SEMI || node.joinType() == JoinType::LEFT_ANTI;
    const auto input_required = [&](
                                   const operators::QueryNode& input,
                                   const std::vector<schema::ColumnIdentifier>& keys,
@@ -217,12 +217,15 @@ operators::QueryNodePtr ColumnNarrowingPass::operator()(operators::JoinNode& nod
       }
       return columns;
    };
-   ColumnNarrowingPass left_pass{input_required(*node.left, node.left_keys, left_output_dropped)};
+   ColumnNarrowingPass left_pass{input_required(node.left(), node.leftKeys(), left_output_dropped)};
    ColumnNarrowingPass right_pass{
-      input_required(*node.right, node.right_keys, right_output_dropped)
+      input_required(node.right(), node.rightKeys(), right_output_dropped)
    };
-   left_pass.propagateToNode(node.left);
-   right_pass.propagateToNode(node.right);
+   auto left = node.releaseLeft();
+   auto right = node.releaseRight();
+   left_pass.propagateToNode(left);
+   right_pass.propagateToNode(right);
+   node.setChildren(std::move(left), std::move(right));
    return nullptr;
 }
 
@@ -231,10 +234,13 @@ operators::QueryNodePtr ColumnNarrowingPass::operator()(operators::UnionAllNode&
    // Narrow columns in each child independently using the same required set. Each branch needs
    // its own pass instance because `required` is mutated while walking, so the base default
    // (which shares a single instance across both branches) is not correct here.
+   auto left = node.releaseLeft();
+   auto right = node.releaseRight();
    ColumnNarrowingPass left_pass(required);
-   left_pass.propagateToNode(node.left);
+   left_pass.propagateToNode(left);
    ColumnNarrowingPass right_pass(required);
-   right_pass.propagateToNode(node.right);
+   right_pass.propagateToNode(right);
+   node.setChildren(std::move(left), std::move(right));
    return nullptr;
 }
 

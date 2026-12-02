@@ -18,17 +18,23 @@ namespace rhydb::query_engine::operators {
 /// assigned a scalar expression (e.g. `x := 3`). All of the child's columns are
 /// passed through unchanged; an assignment whose output name matches an
 /// existing column replaces that column in place.
-class MapNode final : public QueryNode {
+class MapNode final : public UnaryNode {
   public:
    struct Assignment {
       schema::ColumnIdentifier output_column;
       std::unique_ptr<scalar_expressions::ScalarExpression> expression;
    };
 
-   QueryNodePtr child;
-   std::vector<Assignment> assignments;
-
    MapNode(QueryNodePtr child, std::vector<Assignment> assignments);
+
+   [[nodiscard]] const std::vector<Assignment>& assignments() const { return assignments_; }
+
+   void setAssignments(std::vector<Assignment> assignments) {
+      assignments_ = std::move(assignments);
+   }
+
+   /// Takes the assignments out of this node, which may then only be destroyed
+   [[nodiscard]] std::vector<Assignment> releaseAssignments() { return std::move(assignments_); }
 
    [[nodiscard]] std::vector<schema::ColumnIdentifier> getOutputSchema() const override;
 
@@ -43,6 +49,8 @@ class MapNode final : public QueryNode {
    [[nodiscard]] nlohmann::json toJson() const override;
 
   private:
+   std::vector<Assignment> assignments_;
+
    [[nodiscard]] arrow::Result<arrow::acero::ExecNode*> addProjection(
       arrow::acero::ExecPlan& plan,
       arrow::acero::ExecNode* input_node,

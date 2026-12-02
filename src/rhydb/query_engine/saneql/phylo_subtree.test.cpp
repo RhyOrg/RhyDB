@@ -40,7 +40,7 @@ TEST(PhyloSubtree, contractUnaryNodesDefaultsToTrue) {
    auto node = parseAndConvertToQueryTree("data.phyloSubtree(column:='id')", tables);
    const auto* phylo = dynamic_cast<const operators::UnresolvedPhyloSubtreeNode*>(node.get());
    ASSERT_NE(phylo, nullptr);
-   EXPECT_TRUE(phylo->contract_unary_nodes);
+   EXPECT_TRUE(phylo->contractUnaryNodes());
 }
 
 TEST(PhyloSubtree, contractUnaryNodesCanBeSetToFalse) {
@@ -50,7 +50,7 @@ TEST(PhyloSubtree, contractUnaryNodesCanBeSetToFalse) {
    );
    const auto* phylo = dynamic_cast<const operators::UnresolvedPhyloSubtreeNode*>(node.get());
    ASSERT_NE(phylo, nullptr);
-   EXPECT_FALSE(phylo->contract_unary_nodes);
+   EXPECT_FALSE(phylo->contractUnaryNodes());
 }
 
 }  // namespace

@@ -9,25 +9,24 @@
 namespace rhydb::query_engine::operators {
 
 /// Placeholder for mostRecentCommonAncestor action, resolved during pushdown.
-class UnresolvedMostRecentCommonAncestorNode final : public QueryNode {
+class UnresolvedMostRecentCommonAncestorNode final : public UnaryNode {
   public:
-   QueryNodePtr child;
-   std::string column_name;
-   bool print_nodes_not_in_tree;
-
    UnresolvedMostRecentCommonAncestorNode(
       QueryNodePtr child,
       std::string column_name,
       bool print_nodes_not_in_tree
    )
-       : child(std::move(child)),
-         column_name(std::move(column_name)),
-         print_nodes_not_in_tree(print_nodes_not_in_tree) {}
+       : UnaryNode(std::move(child)),
+         column_name_(std::move(column_name)),
+         print_nodes_not_in_tree_(print_nodes_not_in_tree) {}
+
+   [[nodiscard]] const std::string& columnName() const { return column_name_; }
+   [[nodiscard]] bool printNodesNotInTree() const { return print_nodes_not_in_tree_; }
 
    [[nodiscard]] std::vector<schema::ColumnIdentifier> getOutputSchema() const override {
       std::vector<schema::ColumnIdentifier> output_fields;
       output_fields.emplace_back("missingNodeCount", schema::DataType::INT32);
-      if (print_nodes_not_in_tree) {
+      if (print_nodes_not_in_tree_) {
          output_fields.emplace_back("missingFromTree", schema::DataType::STRING);
       }
       output_fields.emplace_back("mrcaNode", schema::DataType::STRING);
@@ -53,11 +52,15 @@ class UnresolvedMostRecentCommonAncestorNode final : public QueryNode {
    [[nodiscard]] nlohmann::json toJson() const override {
       return {
          {"type", nodeKindToString(kind())},
-         {"columnName", column_name},
-         {"printNodesNotInTree", print_nodes_not_in_tree},
-         {"child", child->toJson()},
+         {"columnName", column_name_},
+         {"printNodesNotInTree", print_nodes_not_in_tree_},
+         {"child", child().toJson()},
       };
    }
+
+  private:
+   std::string column_name_;
+   bool print_nodes_not_in_tree_;
 };
 
 }  // namespace rhydb::query_engine::operators

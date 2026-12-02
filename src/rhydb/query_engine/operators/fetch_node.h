@@ -14,13 +14,12 @@
 
 namespace rhydb::query_engine::operators {
 
-class FetchNode final : public QueryNode {
+class FetchNode final : public UnaryNode {
   public:
-   QueryNodePtr child;
-   std::optional<uint32_t> count;
-   std::optional<uint32_t> offset;
-
    FetchNode(QueryNodePtr child, std::optional<uint32_t> count, std::optional<uint32_t> offset);
+
+   [[nodiscard]] std::optional<uint32_t> count() const { return count_; }
+   [[nodiscard]] std::optional<uint32_t> offset() const { return offset_; }
 
    [[nodiscard]] std::vector<schema::ColumnIdentifier> getOutputSchema() const override;
 
@@ -33,6 +32,10 @@ class FetchNode final : public QueryNode {
    [[nodiscard]] NodeKind kind() const override { return NodeKind::FETCH; }
 
    [[nodiscard]] nlohmann::json toJson() const override;
+
+  private:
+   std::optional<uint32_t> count_;
+   std::optional<uint32_t> offset_;
 };
 
 }  // namespace rhydb::query_engine::operators

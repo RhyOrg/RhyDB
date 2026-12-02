@@ -179,35 +179,35 @@ BitmapAggregationNode::BitmapAggregationNode(
    std::vector<GroupingDimension> dimensions,
    std::string count_field_name
 )
-    : table(std::move(table)),
-      filter(std::move(filter)),
-      dimensions(std::move(dimensions)),
-      count_field_name(std::move(count_field_name)) {}
+    : table_(std::move(table)),
+      filter_(std::move(filter)),
+      dimensions_(std::move(dimensions)),
+      count_field_name_(std::move(count_field_name)) {}
 
 std::vector<schema::ColumnIdentifier> BitmapAggregationNode::getOutputSchema() const {
    std::vector<schema::ColumnIdentifier> output_fields;
-   output_fields.reserve(dimensions.size() + 1);
-   for (const auto& dimension : dimensions) {
+   output_fields.reserve(dimensions_.size() + 1);
+   for (const auto& dimension : dimensions_) {
       output_fields.emplace_back(
          std::visit([](const auto& dim) { return dim.outputColumn(); }, dimension)
       );
    }
-   output_fields.emplace_back(count_field_name, schema::DataType::INT64);
+   output_fields.emplace_back(count_field_name_, schema::DataType::INT64);
    return output_fields;
 }
 
 nlohmann::json BitmapAggregationNode::toJson() const {
    nlohmann::json dimensions_json = nlohmann::json::array();
-   for (const auto& dimension : dimensions) {
+   for (const auto& dimension : dimensions_) {
       dimensions_json.push_back(
          std::visit([](const auto& dim) { return dim.toJson(); }, dimension)
       );
    }
    return {
       {"type", nodeKindToString(kind())},
-      {"filter", filter->toString()},
+      {"filter", filter_->toString()},
       {"dimensions", std::move(dimensions_json)},
-      {"countFieldName", count_field_name},
+      {"countFieldName", count_field_name_},
    };
 }
 
@@ -216,16 +216,16 @@ arrow::Result<arrow::acero::ExecNode*> BitmapAggregationNode::addToExecPlan(
    const std::map<schema::TableName, std::shared_ptr<storage::Table>>& /*tables*/,
    const config::QueryOptions& query_options
 ) const {
-   auto compiled_filter = compileFilter(filter, table);
+   auto compiled_filter = compileFilter(filter_, table_);
 
    // Resolve each dimension against the table into the form the exec node groups by. This also
    // validates it (e.g. a sequence position out of range throws here), so invalid queries are
    // rejected while planning rather than mid-execution.
    std::vector<exec_node::ResolvedGroupingDimension> resolved_dimensions;
-   resolved_dimensions.reserve(dimensions.size());
-   for (const auto& dimension : dimensions) {
+   resolved_dimensions.reserve(dimensions_.size());
+   for (const auto& dimension : dimensions_) {
       resolved_dimensions.push_back(
-         std::visit([&](const auto& dim) { return resolveDimension(dim, *table); }, dimension)
+         std::visit([&](const auto& dim) { return resolveDimension(dim, *table_); }, dimension)
       );
    }
 
@@ -233,7 +233,7 @@ arrow::Result<arrow::acero::ExecNode*> BitmapAggregationNode::addToExecPlan(
    // table scan) uses, so this output is sized the same way.
    return exec_node::addBitmapAggregationNode(
       plan,
-      table,
+      table_,
       compiled_filter,
       std::move(resolved_dimensions),
       exec_node::columnsToArrowSchema(getOutputSchema()),

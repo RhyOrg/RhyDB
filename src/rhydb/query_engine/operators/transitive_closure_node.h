@@ -37,16 +37,10 @@ namespace rhydb::query_engine::operators {
 /// that do not occur in the relation contribute no rows, not even a reflexive pair. The vertices
 /// are given as constant string-valued scalar expressions (e.g. string literals), which are
 /// evaluated once when the node is added to the plan; null values name no vertex.
-class TransitiveClosureNode final : public QueryNode {
+class TransitiveClosureNode final : public UnaryNode {
   public:
    static constexpr std::string_view FROM_COLUMN = "from";
    static constexpr std::string_view TO_COLUMN = "to";
-
-   QueryNodePtr child;
-   std::string from_column;
-   std::string to_column;
-   bool include_vertices;
-   std::optional<std::vector<std::unique_ptr<scalar_expressions::ScalarExpression>>> starting_from;
 
    TransitiveClosureNode(
       QueryNodePtr child,
@@ -56,6 +50,15 @@ class TransitiveClosureNode final : public QueryNode {
       std::optional<std::vector<std::unique_ptr<scalar_expressions::ScalarExpression>>>
          starting_from = std::nullopt
    );
+
+   [[nodiscard]] const std::string& fromColumn() const { return from_column_; }
+   [[nodiscard]] const std::string& toColumn() const { return to_column_; }
+   [[nodiscard]] bool includeVertices() const { return include_vertices_; }
+   [[nodiscard]] const std::optional<
+      std::vector<std::unique_ptr<scalar_expressions::ScalarExpression>>>&
+   startingFrom() const {
+      return starting_from_;
+   }
 
    [[nodiscard]] std::vector<schema::ColumnIdentifier> getOutputSchema() const override;
 
@@ -68,6 +71,12 @@ class TransitiveClosureNode final : public QueryNode {
    [[nodiscard]] NodeKind kind() const override { return NodeKind::TRANSITIVE_CLOSURE; }
 
    [[nodiscard]] nlohmann::json toJson() const override;
+
+  private:
+   std::string from_column_;
+   std::string to_column_;
+   bool include_vertices_;
+   std::optional<std::vector<std::unique_ptr<scalar_expressions::ScalarExpression>>> starting_from_;
 };
 
 }  // namespace rhydb::query_engine::operators

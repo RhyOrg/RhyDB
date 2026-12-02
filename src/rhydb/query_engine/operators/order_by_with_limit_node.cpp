@@ -27,14 +27,14 @@ OrderByWithLimitNode::OrderByWithLimitNode(
    std::optional<uint32_t> offset,
    std::optional<uint32_t> randomize_seed
 )
-    : child(std::move(child)),
-      fields(std::move(fields)),
-      limit(limit),
-      offset(offset),
-      randomize_seed(randomize_seed) {}
+    : UnaryNode(std::move(child)),
+      fields_(std::move(fields)),
+      limit_(limit),
+      offset_(offset),
+      randomize_seed_(randomize_seed) {}
 
 std::vector<schema::ColumnIdentifier> OrderByWithLimitNode::getOutputSchema() const {
-   return child->getOutputSchema();
+   return child().getOutputSchema();
 }
 
 namespace {
@@ -75,23 +75,23 @@ arrow::Result<arrow::acero::ExecNode*> OrderByWithLimitNode::addToExecPlan(
 ) const {
    // The rewrite pass only produces this node when there is something to order by: sort fields, a
    // randomize seed, or both.
-   RHYDB_ASSERT(!fields.empty() || randomize_seed.has_value());
+   RHYDB_ASSERT(!fields_.empty() || randomize_seed_.has_value());
 
-   ARROW_ASSIGN_OR_RAISE(auto* top_node, child->addToExecPlan(plan, tables, query_options));
+   ARROW_ASSIGN_OR_RAISE(auto* top_node, child().addToExecPlan(plan, tables, query_options));
 
-   const arrow::Ordering ordering{buildSortKeys(fields, randomize_seed.has_value())};
+   const arrow::Ordering ordering{buildSortKeys(fields_, randomize_seed_.has_value())};
 
-   if (randomize_seed.has_value()) {
-      ARROW_ASSIGN_OR_RAISE(top_node, addRandomizeColumn(plan, top_node, randomize_seed.value()));
+   if (randomize_seed_.has_value()) {
+      ARROW_ASSIGN_OR_RAISE(top_node, addRandomizeColumn(plan, top_node, randomize_seed_.value()));
    }
 
    // The top-k stage preserves its input columns, so when randomizing its output still carries the
    // random-hash column; `removeRandomizeColumn` projects it back out afterwards.
    ARROW_ASSIGN_OR_RAISE(
-      top_node, exec_node::addSelectKNode(plan, top_node, ordering, offset.value_or(0), limit)
+      top_node, exec_node::addSelectKNode(plan, top_node, ordering, offset_.value_or(0), limit_)
    );
 
-   if (randomize_seed.has_value()) {
+   if (randomize_seed_.has_value()) {
       ARROW_ASSIGN_OR_RAISE(top_node, removeRandomizeColumn(plan, top_node));
    }
 
@@ -100,7 +100,7 @@ arrow::Result<arrow::acero::ExecNode*> OrderByWithLimitNode::addToExecPlan(
 
 nlohmann::json OrderByWithLimitNode::toJson() const {
    nlohmann::json fields_json = nlohmann::json::array();
-   for (const auto& order_by_field : fields) {
+   for (const auto& order_by_field : fields_) {
       fields_json.push_back({
          {"field", columnToJson(order_by_field.field)},
          {"ascending", order_by_field.ascending},
@@ -109,14 +109,14 @@ nlohmann::json OrderByWithLimitNode::toJson() const {
    nlohmann::json result{
       {"type", nodeKindToString(kind())},
       {"fields", std::move(fields_json)},
-      {"limit", limit},
-      {"child", child->toJson()},
+      {"limit", limit_},
+      {"child", child().toJson()},
    };
-   if (offset.has_value()) {
-      result["offset"] = offset.value();
+   if (offset_.has_value()) {
+      result["offset"] = offset_.value();
    }
-   if (randomize_seed.has_value()) {
-      result["randomizeSeed"] = randomize_seed.value();
+   if (randomize_seed_.has_value()) {
+      result["randomizeSeed"] = randomize_seed_.value();
    }
    return result;
 }
