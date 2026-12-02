@@ -138,11 +138,11 @@ class SymbolSet {
 /// covered range.
 ///
 /// Each index is a pointer-free blob in an immutable `common::Buffer`, which the chunk holds by
-/// `std::shared_ptr` next to the index (a view of the buffer). Copying a chunk thus only copies
-/// reference counts (and the views, which still point into the same buffers): the stored chunks of
-/// a column can be shared with their readers without copying their buffers. Nothing mutates a
-/// finished chunk; `SequenceChunkBuilder` creates new ones, and the `with...` functions return
-/// changed copies that share the unchanged buffers.
+/// `std::shared_ptr`; `mutations()` and `coverage()` view a blob in O(1) on demand. A chunk thus
+/// consists of three `std::shared_ptr`s (the reference and the two buffers), and copying it only
+/// copies reference counts: the stored chunks of a column can be shared with their readers without
+/// copying their buffers. Nothing mutates a finished chunk; `SequenceChunkBuilder` creates new
+/// ones, and the `with...` functions return changed copies that share the unchanged buffers.
 class SequenceChunk {
    std::shared_ptr<const SequenceReference> reference_;
    std::shared_ptr<const common::Buffer> mutations_buffer;
