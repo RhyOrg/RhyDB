@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <iterator>
 #include <span>
 #include <stdexcept>
@@ -417,6 +418,21 @@ class RoaringContainerView {
    /// The payload must outlive the view and must not be mutated while it exists. Panics if the
    /// payload size or alignment does not match the type.
    [[nodiscard]] static RoaringContainerView fromPayload(
+      ContainerType type,
+      uint32_t cardinality,
+      std::span<const std::byte> payload
+   );
+
+   /// Like `fromPayload`, for a payload from outside (e.g. read from disk) that may be malformed.
+   /// Checks, in one pass over it, that `payload` is a valid container of `type` holding
+   /// `cardinality` values: its size and alignment as `fromPayload` describes them, and its
+   /// content, which roaring trusts and which could otherwise make it read or write out of bounds:
+   /// - bitset: the number of set bits is `cardinality`;
+   /// - array: the values are strictly ascending;
+   /// - run: the runs are strictly ascending, neither overlap nor touch, end at 2^16 at the latest
+   ///   and hold `cardinality` values together.
+   /// Returns a description of the first problem found instead of a view if it is not valid.
+   [[nodiscard]] static std::expected<RoaringContainerView, std::string> fromUntrustedPayload(
       ContainerType type,
       uint32_t cardinality,
       std::span<const std::byte> payload

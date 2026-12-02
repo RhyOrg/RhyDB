@@ -1,11 +1,17 @@
 #include "rhydb/roaring_util/roaring_container.h"
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <expected>
 #include <span>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <variant>
+
+#include <fmt/format.h>
 
 #include "rhydb/common/panic.h"
 #include "rhydb/roaring_util/container_access.h"
@@ -137,6 +143,135 @@ RoaringContainerView RoaringContainerView::fromPayload(
       cardinality
    );
    return view;
+}
+
+namespace {
+
+/// The `index`-th value of type `T` of a payload, copied out so that reading it needs no cast.
+template <typename T>
+T loadAt(std::span<const std::byte> payload, size_t index) {
+   T value;
+   std::memcpy(&value, payload.data() + (index * sizeof(T)), sizeof(T));
+   return value;
+}
+
+/// Checks the content of a payload of the right size, see `fromUntrustedPayload`.
+std::expected<void, std::string> checkPayloadContent(
+   uint8_t typecode,
+   uint32_t cardinality,
+   std::span<const std::byte> payload
+) {
+   switch (typecode) {
+      case BITSET_CONTAINER_TYPE: {
+         uint32_t set_bits = 0;
+         for (size_t word = 0; word < BITSET_CONTAINER_WORDS; ++word) {
+            set_bits += static_cast<uint32_t>(std::popcount(loadAt<uint64_t>(payload, word)));
+         }
+         if (set_bits != cardinality) {
+            return std::unexpected{
+               fmt::format(
+                  "a bitset with {} set bits has the cardinality {}", set_bits, cardinality
+               ),
+            };
+         }
+         return {};
+      }
+      case ARRAY_CONTAINER_TYPE:
+         for (size_t index = 1; index < cardinality; ++index) {
+            if (loadAt<uint16_t>(payload, index - 1) >= loadAt<uint16_t>(payload, index)) {
+               return std::unexpected{
+                  fmt::format("the array values are not strictly ascending at {}", index),
+               };
+            }
+         }
+         return {};
+      case RUN_CONTAINER_TYPE: {
+         const size_t n_runs = payload.size() / sizeof(roaring::internal::rle16_t);
+         uint32_t values = 0;
+         // One past the last value of the previous run, plus one so the next run cannot touch it
+         uint32_t next_free = 0;
+         for (size_t run = 0; run < n_runs; ++run) {
+            const auto [value, length] = loadAt<roaring::internal::rle16_t>(payload, run);
+            if (uint32_t{value} + length >= (uint32_t{1} << 16)) {
+               return std::unexpected{
+                  fmt::format(
+                     "the run {} of {} values from {} ends beyond 2^16", run, length + 1U, value
+                  ),
+               };
+            }
+            if (value < next_free) {
+               return std::unexpected{
+                  fmt::format(
+                     "the run {} from {} is not ascending, disjoint and apart", run, value
+                  ),
+               };
+            }
+            values += length + 1U;
+            next_free = uint32_t{value} + length + 2;
+         }
+         if (values != cardinality) {
+            return std::unexpected{
+               fmt::format("runs of {} values have the cardinality {}", values, cardinality),
+            };
+         }
+         return {};
+      }
+      default:
+         RHYDB_PANIC("unknown roaring container typecode {}", typecode);
+   }
+}
+
+}  // namespace
+
+std::expected<RoaringContainerView, std::string> RoaringContainerView::fromUntrustedPayload(
+   ContainerType type,
+   uint32_t cardinality,
+   std::span<const std::byte> payload
+) {
+   const uint8_t typecode = detail::toTypecode(type);
+   if (cardinality > (uint32_t{1} << 16)) {
+      return std::unexpected{fmt::format("the cardinality {} exceeds 2^16", cardinality)};
+   }
+   size_t expected_size = 0;
+   size_t alignment = alignof(uint16_t);
+   switch (typecode) {
+      case BITSET_CONTAINER_TYPE:
+         expected_size = BITSET_CONTAINER_WORDS * sizeof(uint64_t);
+         alignment = alignof(uint64_t);
+         break;
+      case ARRAY_CONTAINER_TYPE:
+         expected_size = size_t{cardinality} * sizeof(uint16_t);
+         break;
+      case RUN_CONTAINER_TYPE: {
+         const size_t n_runs = payload.size() / sizeof(roaring::internal::rle16_t);
+         // Runs are disjoint and not adjacent, so a container holds at most 2^15 of them.
+         if (n_runs > (size_t{1} << 15)) {
+            return std::unexpected{fmt::format("a run container of {} runs", n_runs)};
+         }
+         expected_size = n_runs * sizeof(roaring::internal::rle16_t);
+         alignment = alignof(roaring::internal::rle16_t);
+         break;
+      }
+      default:
+         return std::unexpected{fmt::format("the unknown container type {}", typecode)};
+   }
+   if (payload.size() != expected_size) {
+      return std::unexpected{
+         fmt::format(
+            "a payload of {} bytes does not match its type {} and cardinality {}",
+            payload.size(),
+            typecode,
+            cardinality
+         ),
+      };
+   }
+   if (reinterpret_cast<std::uintptr_t>(payload.data()) % alignment != 0) {
+      return std::unexpected{std::string{"a misaligned payload"}};
+   }
+   if (auto content = checkPayloadContent(typecode, cardinality, payload); !content.has_value()) {
+      return std::unexpected{std::move(content).error()};
+   }
+   return fromPayload(type, cardinality, payload);
 }
 
 std::span<const std::byte> RoaringContainerView::payload() const {

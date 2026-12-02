@@ -53,8 +53,9 @@ static_assert(sizeof(VerticalSequenceIndexHeader) == 32);
 /// 8-byte aligned. Values are in native byte order.
 ///
 /// Since nothing in the blob is a pointer, loading an index is a plain read of its bytes into an
-/// aligned `common::Buffer` (or, later, a memory mapping of them), checked once with `fromBuffer`;
-/// after that, `viewTrusted` views it in O(1). The containers are viewed in place through
+/// aligned `common::Buffer` (or, later, a memory mapping of them), checked once with `fromBuffer`
+/// (down to the content of every container payload, which roaring trusts); after that,
+/// `viewTrusted` views it in O(1). The containers are viewed in place through
 /// `RoaringContainerView::fromPayload` and never materialized. Symbols are stored as their
 /// `uint8_t` value; the index does not know the alphabet.
 ///
@@ -75,9 +76,10 @@ class VerticalSequenceIndex {
   public:
    static constexpr size_t ALIGNMENT = common::Buffer::ALIGNMENT;
 
-   /// Views `buffer` as an index. Checks the header, that every entry lies within the blob with a
-   /// well-formed, aligned payload, and that the entries are sorted; it never touches the payload
-   /// itself. Throws `std::runtime_error` if `buffer` does not hold a valid index.
+   /// Views `buffer` as an index. Checks the header, that the entries are sorted, and that every
+   /// entry's payload lies aligned within the blob and is a valid container of its type and
+   /// cardinality (`RoaringContainerView::fromUntrustedPayload`), which reads every payload once:
+   /// O(size of the blob). Throws `std::runtime_error` if `buffer` does not hold a valid index.
    [[nodiscard]] static VerticalSequenceIndex fromBuffer(const common::Buffer& buffer);
 
    /// A view must not outlive its buffer.

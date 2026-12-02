@@ -103,6 +103,20 @@ VerticalSequenceIndexEntry* entryOf(std::span<std::byte> bytes, size_t index) {
    );
 }
 
+/// The payload bytes of the `index`-th entry.
+std::span<std::byte> payloadOf(std::span<std::byte> bytes, size_t index) {
+   VerticalSequenceIndexHeader header;
+   std::memcpy(&header, bytes.data(), sizeof(header));
+   const auto* entry = entryOf(bytes, index);
+   return bytes.subspan(header.payload_offset + entry->payload_offset, entry->payload_size);
+}
+
+/// Writes `values` of type `T` over the start of `bytes`.
+template <typename T>
+void writeValues(std::span<std::byte> bytes, const std::vector<T>& values) {
+   std::memcpy(bytes.data(), values.data(), values.size() * sizeof(T));
+}
+
 }  // namespace
 
 TEST(VerticalSequenceIndex, emptyIndexIsRereadable) {
@@ -146,9 +160,20 @@ TEST(VerticalSequenceIndex, rejectsMalformedBytes) {
       },
       {[](auto bytes) { entryOf(bytes, 2)->payload_offset += 8; }, "outside the payload section"},
       {[](auto bytes) { entryOf(bytes, 0)->payload_offset += 1; }, "misaligned payload"},
-      {[](auto bytes) { entryOf(bytes, 0)->cardinality = 5; }, "does not match its cardinality"},
+      {[](auto bytes) { entryOf(bytes, 0)->cardinality = 5; }, "does not match its type"},
       {[](auto bytes) { entryOf(bytes, 1)->type = static_cast<ContainerType>(9); }, "unknown"},
       {[](auto bytes) { entryOf(bytes, 1)->symbol = 1; }, "not strictly sorted"},
+      // Well-sized payloads whose content does not match: see `fromUntrustedPayload`'s test for
+      // the other cases
+      {[](auto bytes) { entryOf(bytes, 2)->cardinality -= 1; }, "set bits"},
+      {
+         [](auto bytes) { writeValues<uint16_t>(payloadOf(bytes, 0), {9, 3, 27}); },
+         "not strictly ascending",
+      },
+      {
+         [](auto bytes) { writeValues<uint16_t>(payloadOf(bytes, 3), {65000, 4899}); },
+         "beyond 2^16",
+      },
    };
    const auto buffer = exampleBuffer();
    for (const auto& [corrupt, message] : cases) {
@@ -196,18 +221,31 @@ TEST(VerticalSequenceIndex, findsTheEntriesOfEveryPositionOfAnUnevenlyFilledInde
 }
 
 TEST(VerticalSequenceIndex, rejectsRunContainersWithMoreThanTwoToTheFifteenRuns) {
-   // 17 bitset payloads leave room for a payload of 2^15 + 1 runs.
+   // 17 bitset payloads leave room for a payload of 2^15 + 1 runs
    VerticalSequenceIndexBuilder builder;
    const auto bitset_rows = range(0, 20000, 3);
    for (uint32_t position = 0; position < 17; ++position) {
       builder.add(position, 0, bitset_rows);
    }
    const auto buffer = std::move(builder).finish();
+   // The first entry turned into the runs {0}, {2}, {4}, ... (as many as fit into 2^16 values
+   // without touching each other) over the payloads of the others, which are dropped
    const auto with_runs = [&](uint32_t num_runs) {
       return copyOf(buffer, [&](auto bytes) {
+         VerticalSequenceIndexHeader header;
+         std::memcpy(&header, bytes.data(), sizeof(header));
+         header.num_entries = 1;
+         std::memcpy(bytes.data(), &header, sizeof(header));
          auto* entry = entryOf(bytes, 0);
          entry->type = ContainerType::RUN;
+         entry->cardinality = num_runs;
          entry->payload_size = num_runs * 4;
+         std::vector<uint16_t> runs;
+         for (uint32_t run = 0; run < num_runs; ++run) {
+            runs.push_back(static_cast<uint16_t>(2 * run));
+            runs.push_back(0);
+         }
+         writeValues(payloadOf(bytes, 0), runs);
       });
    };
    const auto most_runs = with_runs(1U << 15);

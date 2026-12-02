@@ -19,12 +19,7 @@ namespace {
 
 using roaring_util::ContainerType;
 
-constexpr size_t BITSET_PAYLOAD_SIZE = roaring_util::BITSET_CONTAINER_WORDS * sizeof(uint64_t);
-/// A run is a `{value, length - 1}` pair of `uint16_t`.
-constexpr size_t RUN_SIZE = 2 * sizeof(uint16_t);
 constexpr uint32_t MAX_CARDINALITY = 1U << 16;
-/// Runs are disjoint and not adjacent, so a container holds at most 2^15 of them.
-constexpr size_t MAX_RUNS = size_t{1} << 15;
 
 constexpr size_t alignUp(size_t value, size_t alignment) {
    return (value + alignment - 1) / alignment * alignment;
@@ -35,7 +30,12 @@ constexpr size_t payloadAlignment(ContainerType type) {
    return type == ContainerType::BITSET ? VerticalSequenceIndex::ALIGNMENT : 8;
 }
 
-void checkEntry(const VerticalSequenceIndexEntry& entry, uint64_t payload_size, size_t index) {
+/// Checks that `entry` is a valid container of the payload section `payload`.
+void checkEntry(
+   const VerticalSequenceIndexEntry& entry,
+   std::span<const std::byte> payload,
+   size_t index
+) {
    auto fail = [&](std::string_view reason) {
       throw std::runtime_error(
          fmt::format(
@@ -51,35 +51,21 @@ void checkEntry(const VerticalSequenceIndexEntry& entry, uint64_t payload_size, 
       fail(fmt::format("has cardinality {}", entry.cardinality));
    }
    if (
-      entry.payload_offset > payload_size ||
-      entry.payload_size > payload_size - entry.payload_offset
+      entry.payload_offset > payload.size() ||
+      entry.payload_size > payload.size() - entry.payload_offset
    ) {
       fail("has a payload outside the payload section");
    }
-   switch (entry.type) {
-      case ContainerType::BITSET:
-         if (entry.payload_size != BITSET_PAYLOAD_SIZE) {
-            fail("is a bitset container with a payload of the wrong size");
-         }
-         break;
-      case ContainerType::ARRAY:
-         if (entry.payload_size != entry.cardinality * sizeof(uint16_t)) {
-            fail("is an array container whose payload size does not match its cardinality");
-         }
-         break;
-      case ContainerType::RUN:
-         if (entry.payload_size == 0 || entry.payload_size % RUN_SIZE != 0) {
-            fail("is a run container with a payload that is not a whole number of runs");
-         }
-         if (entry.payload_size / RUN_SIZE > MAX_RUNS) {
-            fail(fmt::format("is a run container with {} runs", entry.payload_size / RUN_SIZE));
-         }
-         break;
-      default:
-         fail(fmt::format("has the unknown container type {}", static_cast<uint32_t>(entry.type)));
-   }
    if (entry.payload_offset % payloadAlignment(entry.type) != 0) {
       fail("has a misaligned payload");
+   }
+   const auto container = roaring_util::RoaringContainerView::fromUntrustedPayload(
+      entry.type,
+      entry.cardinality,
+      payload.subspan(static_cast<size_t>(entry.payload_offset), entry.payload_size)
+   );
+   if (!container.has_value()) {
+      fail(fmt::format("is not a valid container: {}", container.error()));
    }
 }
 
@@ -128,8 +114,9 @@ VerticalSequenceIndex VerticalSequenceIndex::fromBuffer(const common::Buffer& bu
    }
 
    const auto entries = buffer.view<VerticalSequenceIndexEntry>(sizeof(header), num_entries);
+   const auto payload = bytes.subspan(static_cast<size_t>(header.payload_offset));
    for (size_t index = 0; index < entries.size(); ++index) {
-      checkEntry(entries[index], header.payload_size, index);
+      checkEntry(entries[index], payload, index);
       if (
          index > 0 && std::tie(entries[index - 1].position, entries[index - 1].symbol) >=
                          std::tie(entries[index].position, entries[index].symbol)
