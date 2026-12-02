@@ -253,6 +253,7 @@ Currently supported aggregate functions:
 | `count(column)` | The number of rows in the group whose value in `column` is not null (an `int64`). |
 | `sum(column)` | The sum of a numeric column over the rows in the group. Sums of `int32` and `int64` columns are `int64`, sums of `float` columns are `float`. Null values are skipped; a group with no non-null value (or no rows at all, when there are no `by` columns) sums to null. |
 | `min(column)` / `max(column)` | The smallest / largest value of a numeric, date, string or boolean column over the rows in the group, of the column's type. Null values are skipped; a group with no non-null value is null. |
+| `any(column)` | Any non-null value of a numeric, date, string, boolean or binary column in the group, of the column's type, without any guarantee which; a group with no non-null value is null. |
 
 ```
 data.group(by:={}, aggs:={count:=count()})

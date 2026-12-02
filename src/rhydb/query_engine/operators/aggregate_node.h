@@ -15,7 +15,7 @@
 namespace rhydb::query_engine::operators {
 
 // TODO(#1231) extend with avg
-enum class AggregateFunction : uint8_t { COUNT, SUM, MIN, MAX };
+enum class AggregateFunction : uint8_t { COUNT, SUM, MIN, MAX, ANY };
 
 std::string_view displayName(AggregateFunction aggregate);
 

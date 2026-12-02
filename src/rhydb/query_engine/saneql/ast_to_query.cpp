@@ -1047,8 +1047,11 @@ operators::AggregateFunction parseAggregateFunctionName(const std::string& funct
    if (function_name == "max") {
       return operators::AggregateFunction::MAX;
    }
+   if (function_name == "any") {
+      return operators::AggregateFunction::ANY;
+   }
    throw IllegalQueryException(
-      "unknown aggregate function '{}'. Valid functions: count, sum, min, max", function_name
+      "unknown aggregate function '{}'. Valid functions: count, sum, min, max, any", function_name
    );
 }
 
@@ -1118,6 +1121,32 @@ void validateMinMaxArguments(
    );
 }
 
+/// Checks the arguments of `any(column)`: exactly one source column, holding a
+/// single value per row (i.e. not a sequence)
+void validateAnyArguments(
+   const ast::RecordField& field,
+   const ast::FunctionCall& func,
+   const std::optional<schema::ColumnIdentifier>& source_column
+) {
+   CHECK_RHYDB_QUERY(
+      func.positional_arguments.size() == 1 && func.named_arguments.empty(),
+      "aggregate '{}': {} expects exactly one column argument, e.g. {}(age)",
+      field.name,
+      func.function_name,
+      func.function_name
+   );
+   CHECK_RHYDB_QUERY(
+      isOrderedColumnType(source_column->type) ||
+         source_column->type->getPlainType() == DataType::BINARY,
+      "aggregate '{}': {} requires a numeric, date, string, boolean or binary column, but '{}' "
+      "has type {}",
+      field.name,
+      func.function_name,
+      source_column->name,
+      dataTypeToString(source_column->type)
+   );
+}
+
 struct GroupByArgs {
    std::vector<operators::MapNode::Assignment> group_by_fields;
    std::vector<operators::AggregateDefinition> aggregates;
@@ -1157,6 +1186,9 @@ operators::AggregateDefinition parseAggregateDefinition(
       agg_func == operators::AggregateFunction::MIN || agg_func == operators::AggregateFunction::MAX
    ) {
       validateMinMaxArguments(field, func, source_column);
+   }
+   if (agg_func == operators::AggregateFunction::ANY) {
+      validateAnyArguments(field, func, source_column);
    }
    return {
       .output_name = field.name,

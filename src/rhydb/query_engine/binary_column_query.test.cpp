@@ -246,3 +246,20 @@ TEST(BinaryColumnQuery, canBeOrderedAndGroupedByArrow) {
       ])")
    );
 }
+
+TEST(BinaryColumnQuery, canBeAggregatedWithAny) {
+   auto database = makeDatabaseWithBinaryTable();
+   EXPECT_EQ(
+      executeQuery(database, "blobs.group(by:={key}, aggs:={any:=any(payload)}).order(by:={key})"),
+      nlohmann::json::parse(R"([
+         {"key": "a", "any": "AP8="},
+         {"key": "b", "any": "Zm9v"},
+         {"key": "c", "any": null},
+         {"key": "d", "any": ""}
+      ])")
+   );
+   // any() picks one of the non-null values
+   const auto result = executeQuery(database, "blobs.group(by:={}, aggs:={any:=any(payload)})");
+   ASSERT_EQ(result.size(), 1);
+   EXPECT_THAT(result[0]["any"].get<std::string>(), ::testing::AnyOf("AP8=", "Zm9v", ""));
+}

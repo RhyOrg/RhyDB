@@ -30,6 +30,9 @@ std::string_view arrowFunctionName(const AggregateDefinition& agg, bool has_grou
          return has_groups ? "hash_min" : "min";
       case AggregateFunction::MAX:
          return has_groups ? "hash_max" : "max";
+      case AggregateFunction::ANY:
+         // Arrow has no ungrouped counterpart of hash_one; min is an equally cheap pick of a value
+         return has_groups ? "hash_one" : "min";
    }
    RHYDB_UNREACHABLE();
 }
@@ -65,7 +68,8 @@ arrow::acero::AggregateNodeOptions buildAggregateOptions(
          }
          case AggregateFunction::SUM:
          case AggregateFunction::MIN:
-         case AggregateFunction::MAX: {
+         case AggregateFunction::MAX:
+         case AggregateFunction::ANY: {
             RHYDB_ASSERT(agg.source_column.has_value());
             source_refs.emplace_back(agg.source_column->name);
             options = std::make_shared<arrow::compute::ScalarAggregateOptions>();
@@ -118,8 +122,9 @@ DataTypePtr getType(const AggregateDefinition& aggregate_definition) {
          }
       case AggregateFunction::MIN:
       case AggregateFunction::MAX:
+      case AggregateFunction::ANY:
          RHYDB_ASSERT(aggregate_definition.source_column.has_value());
-         // The extremum is a plain value, not a column with a dictionary index
+         // The result is a plain value, not a column with a dictionary index
          return aggregate_definition.source_column->type->getPlainType();
    }
    RHYDB_UNREACHABLE();
@@ -139,6 +144,8 @@ std::string_view displayName(AggregateFunction aggregate) {
          return "MIN";
       case AggregateFunction::MAX:
          return "MAX";
+      case AggregateFunction::ANY:
+         return "ANY";
    }
    RHYDB_UNREACHABLE();
 }

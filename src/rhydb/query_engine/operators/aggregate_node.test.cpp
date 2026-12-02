@@ -13,9 +13,9 @@ const nlohmann::json MAIN_SEQUENCE = {
 };
 
 // Per country: Switzerland has two complete rows, Germany one complete row and one row that is null
-// in every numeric and boolean column, France only such a null row, and one row has no country at
-// all. `reads` exceeds the int32 range, and the float values are exactly representable so their
-// sums print without rounding ambiguity.
+// in every numeric, boolean and date column, France only such a null row, and one row has no
+// country at all. `reads` exceeds the int32 range, and the float values are exactly representable
+// so their sums print without rounding ambiguity.
 const std::vector<nlohmann::json> DATA = {
    {
       {"primaryKey", "id_0"},
@@ -24,6 +24,7 @@ const std::vector<nlohmann::json> DATA = {
       {"reads", 3000000000},
       {"coverage", 0.5},
       {"vaccinated", true},
+      {"date", "2021-03-01"},
       {"main", MAIN_SEQUENCE},
    },
    {
@@ -33,6 +34,7 @@ const std::vector<nlohmann::json> DATA = {
       {"reads", 3000000000},
       {"coverage", 1.25},
       {"vaccinated", false},
+      {"date", "2021-01-01"},
       {"main", MAIN_SEQUENCE},
    },
    {
@@ -42,6 +44,7 @@ const std::vector<nlohmann::json> DATA = {
       {"reads", nullptr},
       {"coverage", nullptr},
       {"vaccinated", nullptr},
+      {"date", nullptr},
       {"main", MAIN_SEQUENCE},
    },
    {
@@ -51,6 +54,7 @@ const std::vector<nlohmann::json> DATA = {
       {"reads", 1},
       {"coverage", 2.0},
       {"vaccinated", true},
+      {"date", "2021-02-01"},
       {"main", MAIN_SEQUENCE},
    },
    {
@@ -60,6 +64,7 @@ const std::vector<nlohmann::json> DATA = {
       {"reads", 2},
       {"coverage", 0.25},
       {"vaccinated", false},
+      {"date", "2021-04-01"},
       {"main", MAIN_SEQUENCE},
    },
    {
@@ -69,6 +74,7 @@ const std::vector<nlohmann::json> DATA = {
       {"reads", nullptr},
       {"coverage", nullptr},
       {"vaccinated", nullptr},
+      {"date", nullptr},
       {"main", MAIN_SEQUENCE},
    },
 };
@@ -90,6 +96,8 @@ schema:
       type: "float"
     - name: "vaccinated"
       type: "boolean"
+    - name: "date"
+      type: "date"
   primaryKey: "primaryKey"
 )";
 
@@ -313,7 +321,71 @@ const QueryTestScenario MAX_WITHOUT_COLUMN = {
       "aggregate 'oldest': max expects exactly one column argument, e.g. max(age)",
 };
 
+// Without id_1, every group has at most one non-null value per column, so any() has only one value
+// to pick. Null values are skipped.
+const QueryTestScenario ANY_PER_GROUP = {
+   .name = "ANY_PER_GROUP",
+   .query =
+      "data.filter(primaryKey <> 'id_1').group(by:={country}, aggs:={age:=any(age), "
+      "reads:=any(reads), coverage:=any(coverage), vaccinated:=any(vaccinated), "
+      "date:=any(date)}).order(by:={country})",
+   .expected_query_result = nlohmann::json::parse(R"([
+      {"country": null, "age": 1, "reads": 2, "coverage": 0.25, "vaccinated": false, "date": "2021-04-01"},
+      {"country": "France", "age": null, "reads": null, "coverage": null, "vaccinated": null, "date": null},
+      {"country": "Germany", "age": 10, "reads": 1, "coverage": 2.0, "vaccinated": true, "date": "2021-02-01"},
+      {"country": "Switzerland", "age": 5, "reads": 3000000000, "coverage": 0.5, "vaccinated": true, "date": "2021-03-01"}
+   ])"),
+};
+
+const QueryTestScenario ANY_OF_STRING_PER_GROUP = {
+   .name = "ANY_OF_STRING_PER_GROUP",
+   .query =
+      "data.filter(primaryKey <> 'id_1' && primaryKey <> 'id_3')"
+      ".group(by:={country}, aggs:={key:=any(primaryKey)}).order(by:={country})",
+   .expected_query_result = nlohmann::json::parse(R"([
+      {"country": null, "key": "id_4"},
+      {"country": "France", "key": "id_5"},
+      {"country": "Germany", "key": "id_2"},
+      {"country": "Switzerland", "key": "id_0"}
+   ])"),
+};
+
+const QueryTestScenario ANY_WITHOUT_GROUPS = {
+   .name = "ANY_WITHOUT_GROUPS",
+   .query =
+      "data.filter(country = 'Germany').group(by:={}, aggs:={country:=any(country), "
+      "age:=any(age), coverage:=any(coverage), vaccinated:=any(vaccinated), date:=any(date)})",
+   .expected_query_result = nlohmann::json::parse(
+      R"([{"country": "Germany", "age": 10, "coverage": 2.0, "vaccinated": true, "date": "2021-02-01"}])"
+   ),
+};
+
+const QueryTestScenario ANY_OVER_NO_ROWS = {
+   .name = "ANY_OVER_NO_ROWS",
+   .query = "data.filter(country = 'Italy').group(by:={}, aggs:={count:=count(), age:=any(age)})",
+   .expected_query_result = nlohmann::json::parse(R"([{"count": 0, "age": null}])"),
+};
+
+const QueryTestScenario ANY_OF_TWO_COLUMNS = {
+   .name = "ANY_OF_TWO_COLUMNS",
+   .query = "data.group(by:={}, aggs:={a:=any(age, reads)})",
+   .expected_error_message =
+      "aggregate 'a': any expects exactly one column argument, e.g. any(age)",
+};
+
 }  // namespace
+
+QUERY_TEST(
+   AggregateAny,
+   TEST_DATA,
+   ::testing::Values(
+      ANY_PER_GROUP,
+      ANY_OF_STRING_PER_GROUP,
+      ANY_WITHOUT_GROUPS,
+      ANY_OVER_NO_ROWS,
+      ANY_OF_TWO_COLUMNS
+   )
+);
 
 QUERY_TEST(
    AggregateMinMax,
