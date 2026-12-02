@@ -201,7 +201,24 @@ TEST(SequenceChunk, reconstructsTheTextsOfAllOrSelectedRows) {
    const auto rows = RandomRows::nucleotides(1, 300, 120);
    ASSERT_EQ(rows.chunk.numRows(), 300);
    for (const auto& selected : {allRows(300), someRows(300), std::vector<uint16_t>{}}) {
-      EXPECT_EQ(reconstruct(rows.chunk, selected), rows.expectedTexts(selected));
+      const auto expected = rows.expectedTexts(selected);
+      EXPECT_EQ(reconstruct(rows.chunk, selected), expected);
+
+      // Into one contiguous buffer
+      const auto container = containerOf(selected);
+      std::string contiguous(selected.size() * 120, '\0');
+      reconstructSequences(rows.chunk, RoaringContainerView{container}, contiguous);
+      std::string expected_contiguous;
+      for (const auto& text : expected) {
+         expected_contiguous += text;
+      }
+      EXPECT_EQ(contiguous, expected_contiguous);
+      EXPECT_THROW(
+         reconstructSequences(
+            rows.chunk, RoaringContainerView{container}, std::span{contiguous.data(), 1}
+         ),
+         std::runtime_error
+      );
    }
 }
 

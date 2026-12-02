@@ -48,20 +48,17 @@ RoaringContainer containerOf(const std::vector<uint16_t>& sorted_rows) {
 
 }  // namespace
 
-void reconstructSequences(
-   const SequenceChunk& chunk,
-   RoaringContainerView rows,
-   std::span<char* const> texts
-) {
-   RHYDB_ASSERT_EQ(texts.size(), rows.getCardinality());
+namespace {
+
+/// Writes the texts of the selected `rows`, the `i`-th row's to the `chunk.sequenceLength()`
+/// characters at `text_of(i)`.
+template <typename TextOf>
+void reconstructInto(const SequenceChunk& chunk, RoaringContainerView rows, const TextOf& text_of) {
    assertRowsOfChunk(chunk, rows);
-   if (texts.empty()) {
-      return;
-   }
    const SequenceReference& reference = chunk.reference();
    const size_t length = reference.length();
-   for (char* text : texts) {
-      std::copy_n(reference.text().data(), length, text);
+   for (size_t index = 0; index < rows.getCardinality(); ++index) {
+      std::copy_n(reference.text().data(), length, text_of(index));
    }
 
    const auto& mutations = chunk.mutations();
@@ -69,7 +66,7 @@ void reconstructSequences(
       const char symbol = reference.symbolChar(entry.symbol);
       const uint32_t position = entry.position;
       forEachRankIn(rows, mutations.container(entry), [&](size_t index) {
-         texts[index][position] = symbol;
+         text_of(index)[position] = symbol;
       });
    }
 
@@ -77,7 +74,7 @@ void reconstructSequences(
    const auto& coverage = chunk.coverage();
    size_t index = 0;
    for (const uint16_t row : rows) {
-      char* text = texts[index++];
+      char* text = text_of(index++);
       const auto [start, end] = coverage.coverageRange(row);
       std::fill(text, text + start, missing);
       std::fill(text + end, text + length, missing);
@@ -87,17 +84,24 @@ void reconstructSequences(
    }
 }
 
+}  // namespace
+
+void reconstructSequences(
+   const SequenceChunk& chunk,
+   RoaringContainerView rows,
+   std::span<char> texts
+) {
+   const size_t length = chunk.sequenceLength();
+   RHYDB_ASSERT_EQ(texts.size(), size_t{rows.getCardinality()} * length);
+   reconstructInto(chunk, rows, [&](size_t index) { return texts.subspan(index * length).data(); });
+}
+
 std::vector<std::string> reconstructSequences(
    const SequenceChunk& chunk,
    RoaringContainerView rows
 ) {
    std::vector<std::string> texts(rows.getCardinality(), std::string(chunk.sequenceLength(), '\0'));
-   std::vector<char*> pointers;
-   pointers.reserve(texts.size());
-   for (auto& text : texts) {
-      pointers.push_back(text.data());
-   }
-   reconstructSequences(chunk, rows, pointers);
+   reconstructInto(chunk, rows, [&](size_t index) { return texts[index].data(); });
    return texts;
 }
 

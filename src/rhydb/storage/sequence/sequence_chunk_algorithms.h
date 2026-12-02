@@ -21,17 +21,19 @@
 /// consult `SequenceChunk::nullRows()`.
 namespace rhydb::storage::sequence {
 
-/// Writes the texts of the selected `rows`: `texts[i]` points to `chunk.sequenceLength()`
-/// characters for the `i`-th row of `rows` (in ascending order).
+/// Writes the texts of the selected `rows` one after the other into `texts`, which holds
+/// `rows.getCardinality() * chunk.sequenceLength()` characters: the text of the `i`-th row of
+/// `rows` (in ascending order) to the `chunk.sequenceLength()` characters at offset
+/// `i * chunk.sequenceLength()`.
 void reconstructSequences(
    const SequenceChunk& chunk,
    roaring_util::RoaringContainerView rows,
-   std::span<char* const> texts
+   std::span<char> texts
 );
 
 /// The texts of the selected `rows`, in ascending row order. Like
-/// `reconstructSequences(chunk, rows, texts)`, which writes them into memory the caller provides
-/// instead (e.g. one contiguous buffer).
+/// `reconstructSequences(chunk, rows, texts)`, which writes them into one contiguous buffer the
+/// caller provides instead.
 [[nodiscard]] std::vector<std::string> reconstructSequences(
    const SequenceChunk& chunk,
    roaring_util::RoaringContainerView rows
