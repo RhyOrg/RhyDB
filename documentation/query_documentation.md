@@ -211,43 +211,23 @@ position of the call.
 The expansion of a query may be nested at most 200 levels deep, nest at most 100 calls of
 definitions in each other, and create at most 1,000,000 expressions.
 
-If an error occurs in an expression that the expansion took from the body of a definition, the
-error names the definition and the position of its call, e.g.
+An error inside an expanded definition names it, e.g.
 `in reference(...) at 1:1: table 'reference_genomes' not found in database`.
 
 ### Standard Library
 
-RhyDB ships with a standard library of definitions that are available in every query, as if each
-query started with them. They are written in SaneQL with `let`, like the definitions of a query, and
-are the same on every instance. A definition of a query shadows a library definition of the same
-name, and a library definition shadows a builtin function of the same name. The body of a library
-definition sees only the library definitions before it, not the definitions of the query.
+These definitions are available in every query. A query's own definition of the same name takes
+precedence.
 
-Library definitions refer only to their arguments and to the built-in tables (e.g.
-`reference_genomes`), so anything specific to an instance, such as a table or a column, is passed
-as an argument. Every library definition has parameters, so a bare name in a query never refers to a
-library definition.
-
-| Definition                                                               | Result                                                                                                                                      |
-|--------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------|
-| `reference(reference_name scalar, reference_type scalar := 'nucleotide')` | The reference sequence `reference_name` of type `reference_type` (`'nucleotide'` or `'amino_acid'`) from the built-in table `reference_genomes`: a table with the single column `sequence` and one row, or none if there is no such sequence |
-
-`reference(...)` is a table with a single column, so it can be used where a subquery is accepted as a
-value, e.g. in `in(column, subquery)`:
+| Definition                                                    | Result                                                                                    |
+|---------------------------------------------------------------|-------------------------------------------------------------------------------------------|
+| `reference(reference_name, reference_type := 'nucleotide')`   | The sequence of `reference_genomes` with this name and type, as a one-column table `sequence` |
 
 ```
-reference('main')
-reference('S', reference_type := 'amino_acid')
 data.filter(sequence_text.in(reference('main')))
 ```
 
-It is a shorthand for
-`reference_genomes.filter(name = 'main' && type = 'nucleotide').project({sequence})`.
-
-The library is defined in the files `src/rhydb/query_engine/saneql/stdlib/*.saneql` of the
-repository, which contain only `let` definitions, each followed by a comma, and `--` comments. A
-change to a library definition is a change of the query language like a change to a builtin
-function.
+The library is defined in `src/rhydb/query_engine/saneql/stdlib/*.saneql`.
 
 ---
 
