@@ -1,0 +1,43 @@
+-- The edges of a lineage hierarchy, as a table with the columns `edge_from` and `edge_to`, from the
+-- lineage relation table `lineages` (columns `lineage`, `parent`, `is_recombinant_edge`, and for
+-- lineageEdgesWithContainedRecombinants also `recombinant_clade_ancestor`) and the alias table
+-- `aliases` (columns `lineage`, `alias`). Besides the parent edges, each lineage has an edge to
+-- itself and edges to and from each of its aliases. The variants differ in which parent edges of
+-- recombinant lineages they contain.
+
+-- Only the non-recombinant parent edges
+let lineageEdges(lineages table, aliases table) :=
+   lineages.filter(is_recombinant_edge = false)
+      .map({edge_from := parent, edge_to := lineage})
+      .project({edge_from, edge_to})
+      .unionall(lineages.map({edge_from := lineage, edge_to := lineage}).project({edge_from, edge_to}))
+      .unionall(aliases.map({edge_from := lineage, edge_to := alias}).project({edge_from, edge_to}))
+      .unionall(aliases.map({edge_from := alias, edge_to := lineage}).project({edge_from, edge_to})),
+
+-- All parent edges, so a recombinant belongs to the clade of each of its parents
+let lineageEdgesWithRecombinants(lineages table, aliases table) :=
+   lineages.map({edge_from := parent, edge_to := lineage})
+      .project({edge_from, edge_to})
+      .unionall(lineages.map({edge_from := lineage, edge_to := lineage}).project({edge_from, edge_to}))
+      .unionall(aliases.map({edge_from := lineage, edge_to := alias}).project({edge_from, edge_to}))
+      .unionall(aliases.map({edge_from := alias, edge_to := lineage}).project({edge_from, edge_to})),
+
+-- The non-recombinant parent edges, and an edge from the clade ancestor of each recombinant (the
+-- closest lineage whose clade contains all its parents) to the recombinant
+let lineageEdgesWithContainedRecombinants(lineages table, aliases table) :=
+   lineages.filter(is_recombinant_edge = false)
+      .map({edge_from := parent, edge_to := lineage})
+      .project({edge_from, edge_to})
+      .unionall(
+         lineages.filter(is_recombinant_edge = true)
+            .map({edge_from := recombinant_clade_ancestor, edge_to := lineage})
+            .project({edge_from, edge_to})
+      )
+      .unionall(lineages.map({edge_from := lineage, edge_to := lineage}).project({edge_from, edge_to}))
+      .unionall(aliases.map({edge_from := lineage, edge_to := alias}).project({edge_from, edge_to}))
+      .unionall(aliases.map({edge_from := alias, edge_to := lineage}).project({edge_from, edge_to})),
+
+-- The clade of `lineageName`: every vertex reachable from it along `edges` (columns `edge_from`,
+-- `edge_to`), as a table with the single column `to`
+let cladeOf(edges table, lineageName scalar) :=
+   edges.transitiveClosure(edge_from, edge_to, startingFrom := {lineageName}).project({to}),

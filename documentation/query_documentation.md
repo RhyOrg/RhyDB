@@ -222,6 +222,7 @@ precedence.
 | Definition                                                    | Result                                                                                    |
 |---------------------------------------------------------------|-------------------------------------------------------------------------------------------|
 | `reference(reference_name, reference_type := 'nucleotide')`   | The sequence of `reference_genomes` with this name and type, as a one-column table `sequence` |
+| `cladeOf(edges, lineageName)`, `lineageEdges(lineages, aliases)` and variants | See [`cladeOf`](#cladeofedges-lineagename-and-lineage-edges) |
 
 ```
 data.filter(sequence_text.in(reference('main')))
@@ -1082,6 +1083,26 @@ which compute the result when the query runs.
 for every lineage in the input data. But they can also be manually maintained. `lineages` stores the hierarchical lineage
 relation and requires the columns `lineage` and `parent`. `aliases` stores the alias relation and requires the columns
 `lineage` and `alias`.
+
+### `cladeOf(edges, lineageName)` and lineage edges
+
+[Standard library](#standard-library) helpers that replace `lineage(...)` and
+`lineageFromTables(...)` with `includeSublineages:=true` (#1865).
+
+`cladeOf(edges, lineageName)` is every vertex reachable from `lineageName` along `edges` (columns
+`edge_from`, `edge_to`), as a one-column table for `column.in(...)`. The edges are built from a
+lineage table and its alias table (see `lineageFromTables`), one helper per recombinant mode:
+
+| Edges                                                      | Same as `recombinantFollowingMode` |
+|------------------------------------------------------------|------------------------------------|
+| `lineageEdges(lineages, aliases)`                          | `'doNotFollow'`                    |
+| `lineageEdgesWithRecombinants(lineages, aliases)`          | `'alwaysFollow'`                   |
+| `lineageEdgesWithContainedRecombinants(lineages, aliases)` | `'followIfFullyContainedInClade'`  |
+
+```
+let pango := lineageEdges(pango_lineage, pango_lineage_aliases),
+data.filter(pango_lineage.in(pango.cladeOf('B.1.1.7')))
+```
 
 ### `phyloDescendantOf(column, node)`
 
