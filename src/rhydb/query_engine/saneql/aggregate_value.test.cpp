@@ -6,7 +6,6 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
-#include "rhydb/config/runtime_config.h"
 #include "rhydb/database.h"
 #include "rhydb/query_engine/planner.h"
 #include "rhydb/query_engine/saneql/ast_to_query.h"
