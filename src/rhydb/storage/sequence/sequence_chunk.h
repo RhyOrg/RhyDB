@@ -267,6 +267,9 @@ class SequenceChunkBuilder {
    /// Per position, `symbol << 16 | row` of every stored symbol, in row order. Sized lazily.
    std::vector<std::vector<uint32_t>> mutations_by_position;
 
+   /// Records the `(position, symbol)` `mutations` of the row `row`, as `addRow` takes them.
+   void addMutations(uint32_t row, std::span<const std::pair<uint32_t, uint8_t>> mutations);
+
   public:
    explicit SequenceChunkBuilder(std::shared_ptr<const SequenceReference> reference);
 

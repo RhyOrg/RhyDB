@@ -323,18 +323,7 @@ void SequenceChunkBuilder::addRow(
 ) {
    const uint32_t row = numRows();
    this->coverage.addRow(coverage);
-   if (mutations.empty()) {
-      return;
-   }
-   if (mutations_by_position.empty()) {
-      mutations_by_position.resize(reference->length());
-   }
-   for (const auto& [position, symbol] : mutations) {
-      RHYDB_ASSERT_LT(position, reference->length());
-      RHYDB_ASSERT_LT(symbol, reference->numSymbols());
-      RHYDB_ASSERT(symbol != reference->symbolAt(position));
-      mutations_by_position[position].push_back((uint32_t{symbol} << 16U) | row);
-   }
+   addMutations(row, mutations);
 }
 
 void SequenceChunkBuilder::addRow(
@@ -345,6 +334,13 @@ void SequenceChunkBuilder::addRow(
 ) {
    const uint32_t row = numRows();
    coverage.addRow(start, end, missing_ranges);
+   addMutations(row, mutations);
+}
+
+void SequenceChunkBuilder::addMutations(
+   uint32_t row,
+   std::span<const std::pair<uint32_t, uint8_t>> mutations
+) {
    if (mutations.empty()) {
       return;
    }
@@ -354,6 +350,7 @@ void SequenceChunkBuilder::addRow(
    for (const auto& [position, symbol] : mutations) {
       RHYDB_ASSERT_LT(position, reference->length());
       RHYDB_ASSERT_LT(symbol, reference->numSymbols());
+      RHYDB_ASSERT(symbol != reference->symbolAt(position));
       mutations_by_position[position].push_back((uint32_t{symbol} << 16U) | row);
    }
 }
