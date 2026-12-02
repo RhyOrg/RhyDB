@@ -25,22 +25,8 @@ namespace rhydb::storage::sequence {
 namespace {
 
 template <typename SymbolType>
-void fillAlphabet(
-   std::array<char, SequenceReference::MAX_SYMBOLS>& symbol_chars,
-   uint8_t& num_symbols,
-   uint8_t& missing_symbol
-) {
-   static_assert(SymbolType::COUNT <= SequenceReference::MAX_SYMBOLS);
-   num_symbols = static_cast<uint8_t>(SymbolType::COUNT);
-   for (const auto symbol : SymbolType::SYMBOLS) {
-      symbol_chars.at(static_cast<uint8_t>(symbol)) = SymbolType::symbolToChar(symbol);
-   }
-   missing_symbol = static_cast<uint8_t>(SymbolType::SYMBOL_MISSING);
-}
-
-template <typename SymbolType>
-std::vector<uint8_t> symbolsOf(std::string_view text) {
-   std::vector<uint8_t> symbols;
+std::vector<typename SymbolType::Symbol> symbolsOf(std::string_view text) {
+   std::vector<typename SymbolType::Symbol> symbols;
    symbols.reserve(text.size());
    for (const char character : text) {
       const auto symbol = SymbolType::charToSymbol(character);
@@ -53,7 +39,7 @@ std::vector<uint8_t> symbolsOf(std::string_view text) {
             )
          );
       }
-      symbols.push_back(static_cast<uint8_t>(*symbol));
+      symbols.push_back(*symbol);
    }
    return symbols;
 }
@@ -62,7 +48,7 @@ template <typename SymbolType>
 CoverageAndMutations<SymbolType> diffAgainst(
    std::string_view sequence,
    uint32_t offset,
-   const SequenceReference& reference
+   const SequenceReference<SymbolType>& reference
 ) {
    if (sequence.size() + offset > reference.length()) {
       throw std::invalid_argument(
@@ -93,37 +79,32 @@ std::shared_ptr<const common::Buffer> share(common::Buffer buffer) {
 
 }  // namespace
 
-SequenceReference::SequenceReference(SequenceAlphabet alphabet, std::string text)
-    : alphabet_(alphabet),
-      text_(std::move(text)) {
-   if (alphabet == SequenceAlphabet::NUCLEOTIDE) {
-      fillAlphabet<Nucleotide>(symbol_chars, num_symbols, missing_symbol);
-      symbols_ = symbolsOf<Nucleotide>(text_);
-   } else {
-      fillAlphabet<AminoAcid>(symbol_chars, num_symbols, missing_symbol);
-      symbols_ = symbolsOf<AminoAcid>(text_);
-   }
+template <typename SymbolType>
+SequenceReference<SymbolType>::SequenceReference(std::string text)
+    : text_(std::move(text)),
+      symbols_(symbolsOf<SymbolType>(text_)) {
    // Spell every symbol as it is written back (e.g. 'a' and 'U' as 'A' and 'T'), so that texts
    // reconstructed from the reference agree with its symbols
    for (size_t position = 0; position < symbols_.size(); ++position) {
-      text_[position] = symbol_chars[symbols_[position]];
+      text_[position] = SymbolType::symbolToChar(symbols_[position]);
    }
-   contains_missing_symbol = std::ranges::find(symbols_, missing_symbol) != symbols_.end();
+   contains_missing_symbol =
+      std::ranges::find(symbols_, SymbolType::SYMBOL_MISSING) != symbols_.end();
 }
 
-std::shared_ptr<const SequenceReference> SequenceReference::withSymbolsReplaced(
-   std::span<const std::pair<uint32_t, uint8_t>> replacements
-) const {
+template <typename SymbolType>
+std::shared_ptr<const SequenceReference<SymbolType>> SequenceReference<SymbolType>::
+   withSymbolsReplaced(std::span<const std::pair<uint32_t, Symbol>> replacements) const {
    std::string text = text_;
    for (const auto& [position, symbol] : replacements) {
-      RHYDB_ASSERT_LT(symbol, num_symbols);
-      text.at(position) = symbol_chars[symbol];
+      text.at(position) = SymbolType::symbolToChar(symbol);
    }
-   return std::make_shared<const SequenceReference>(alphabet_, std::move(text));
+   return create(std::move(text));
 }
 
-SequenceChunk::SequenceChunk(
-   std::shared_ptr<const SequenceReference> reference,
+template <typename SymbolType>
+SequenceChunk<SymbolType>::SequenceChunk(
+   std::shared_ptr<const Reference> reference,
    std::shared_ptr<const common::Buffer> mutations,
    std::shared_ptr<const common::Buffer> coverage
 )
@@ -138,8 +119,9 @@ SequenceChunk::SequenceChunk(
    }
 }
 
+template <typename SymbolType>
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
-void SequenceChunk::validate() const {
+void SequenceChunk<SymbolType>::validate() const {
    auto fail = [](std::string_view reason) {
       throw std::runtime_error(fmt::format("invalid sequence chunk: {}", reason));
    };
@@ -156,14 +138,20 @@ void SequenceChunk::validate() const {
       );
    }
    for (const auto& entry : entries) {
-      if (entry.symbol >= reference_->numSymbols()) {
-         fail(fmt::format("the symbol id {} is not a symbol of the alphabet", entry.symbol));
+      if (entry.symbol >= SymbolType::COUNT) {
+         fail(
+            fmt::format(
+               "the symbol id {} is not a {} symbol",
+               entry.symbol,
+               SymbolType::SYMBOL_NAME_LOWER_CASE
+            )
+         );
       }
       // A row storing nothing at a position carries the reference symbol there, which is thus
       // never stored (the algorithms rely on it). Not even where the reference symbol is the
       // missing symbol: the builder records a missing symbol as a position the row does not cover,
       // and `rebasedOnto` drops the stored new reference symbol.
-      if (entry.symbol == reference_->symbolAt(entry.position)) {
+      if (symbolOfId<SymbolType>(entry.symbol) == reference_->symbolAt(entry.position)) {
          fail(
             fmt::format(
                "the reference symbol {} is stored at position {}", entry.symbol, entry.position
@@ -194,20 +182,23 @@ void SequenceChunk::validate() const {
    }
 }
 
-SequenceChunk SequenceChunk::withMutations(
-   std::shared_ptr<const SequenceReference> reference,
+template <typename SymbolType>
+SequenceChunk<SymbolType> SequenceChunk<SymbolType>::withMutations(
+   std::shared_ptr<const Reference> reference,
    std::shared_ptr<const common::Buffer> mutations
 ) const {
    return SequenceChunk{std::move(reference), std::move(mutations), coverage_buffer};
 }
 
+template <typename SymbolType>
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
-SequenceChunk SequenceChunk::rebasedOnto(std::shared_ptr<const SequenceReference> reference) const {
+SequenceChunk<SymbolType> SequenceChunk<SymbolType>::rebasedOnto(
+   std::shared_ptr<const Reference> reference
+) const {
    RHYDB_ASSERT(reference != nullptr);
    if (reference == reference_) {
       return *this;
    }
-   RHYDB_ASSERT(reference->alphabet() == reference_->alphabet());
    RHYDB_ASSERT_EQ(reference->length(), reference_->length());
 
    const auto mutations = this->mutations();
@@ -216,8 +207,8 @@ SequenceChunk SequenceChunk::rebasedOnto(std::shared_ptr<const SequenceReference
    // Owns the containers the replacements view
    std::deque<roaring_util::RoaringContainer> old_reference_rows;
    for (uint32_t position = 0; position < reference->length(); ++position) {
-      const uint8_t old_symbol = reference_->symbolAt(position);
-      const uint8_t new_symbol = reference->symbolAt(position);
+      const uint8_t old_symbol = symbolId<SymbolType>(reference_->symbolAt(position));
+      const uint8_t new_symbol = symbolId<SymbolType>(reference->symbolAt(position));
       if (old_symbol == new_symbol) {
          continue;
       }
@@ -265,7 +256,8 @@ SequenceChunk SequenceChunk::rebasedOnto(std::shared_ptr<const SequenceReference
    return withMutations(std::move(reference), share(mutations.withPositionsReplaced(replacements)));
 }
 
-SequenceChunk SequenceChunk::compacted(
+template <typename SymbolType>
+SequenceChunk<SymbolType> SequenceChunk<SymbolType>::compacted(
    const column::RowCompaction& compaction,
    uint16_t chunk_id
 ) const {
@@ -304,42 +296,50 @@ SequenceChunk SequenceChunk::compacted(
    };
 }
 
-size_t SequenceChunk::mutationsSizeInBytes() const {
+template <typename SymbolType>
+size_t SequenceChunk<SymbolType>::mutationsSizeInBytes() const {
    return mutations().containersSizeInBytes();
 }
 
-size_t SequenceChunk::missingSizeInBytes() const {
+template <typename SymbolType>
+size_t SequenceChunk<SymbolType>::missingSizeInBytes() const {
    return coverage().missingSizeInBytes();
 }
 
-SequenceChunkBuilder::SequenceChunkBuilder(std::shared_ptr<const SequenceReference> reference)
+template <typename SymbolType>
+SequenceChunkBuilder<SymbolType>::SequenceChunkBuilder(
+   std::shared_ptr<const SequenceReference<SymbolType>> reference
+)
     : reference(std::move(reference)) {
    RHYDB_ASSERT(this->reference != nullptr);
 }
 
-void SequenceChunkBuilder::addRow(
+template <typename SymbolType>
+void SequenceChunkBuilder<SymbolType>::addRow(
    const Coverage& coverage,
-   std::span<const std::pair<uint32_t, uint8_t>> mutations
+   std::span<const std::pair<uint32_t, Symbol>> mutations
 ) {
    const uint32_t row = numRows();
    this->coverage.addRow(coverage);
    addMutations(row, mutations);
 }
 
-void SequenceChunkBuilder::addRow(
+template <typename SymbolType>
+void SequenceChunkBuilder<SymbolType>::addRow(
    uint32_t start,
    uint32_t end,
    std::span<const MissingRange> missing_ranges,
-   std::span<const std::pair<uint32_t, uint8_t>> mutations
+   std::span<const std::pair<uint32_t, Symbol>> mutations
 ) {
    const uint32_t row = numRows();
    coverage.addRow(start, end, missing_ranges);
    addMutations(row, mutations);
 }
 
-void SequenceChunkBuilder::addMutations(
+template <typename SymbolType>
+void SequenceChunkBuilder<SymbolType>::addMutations(
    uint32_t row,
-   std::span<const std::pair<uint32_t, uint8_t>> mutations
+   std::span<const std::pair<uint32_t, Symbol>> mutations
 ) {
    if (mutations.empty()) {
       return;
@@ -349,27 +349,26 @@ void SequenceChunkBuilder::addMutations(
    }
    for (const auto& [position, symbol] : mutations) {
       RHYDB_ASSERT_LT(position, reference->length());
-      RHYDB_ASSERT_LT(symbol, reference->numSymbols());
       RHYDB_ASSERT(symbol != reference->symbolAt(position));
-      mutations_by_position[position].push_back((uint32_t{symbol} << 16U) | row);
+      mutations_by_position[position].push_back(
+         (uint32_t{symbolId<SymbolType>(symbol)} << 16U) | row
+      );
    }
 }
 
-void SequenceChunkBuilder::addText(std::string_view sequence, uint32_t offset) {
-   if (reference->alphabet() == SequenceAlphabet::NUCLEOTIDE) {
-      const auto diff = diffAgainst<Nucleotide>(sequence, offset, *reference);
-      addRow(diff.coverage, diff.mutations);
-   } else {
-      const auto diff = diffAgainst<AminoAcid>(sequence, offset, *reference);
-      addRow(diff.coverage, diff.mutations);
-   }
+template <typename SymbolType>
+void SequenceChunkBuilder<SymbolType>::addText(std::string_view sequence, uint32_t offset) {
+   const auto diff = diffAgainst(sequence, offset, *reference);
+   addRow(diff.coverage, diff.mutations.mutations);
 }
 
-void SequenceChunkBuilder::addNullRow() {
+template <typename SymbolType>
+void SequenceChunkBuilder<SymbolType>::addNullRow() {
    coverage.addNullRow();
 }
 
-SequenceChunk SequenceChunkBuilder::finish() && {
+template <typename SymbolType>
+SequenceChunk<SymbolType> SequenceChunkBuilder<SymbolType>::finish() && {
    VerticalSequenceIndexBuilder mutations_builder;
    std::vector<uint16_t> rows;
    for (uint32_t position = 0; position < mutations_by_position.size(); ++position) {
@@ -393,11 +392,18 @@ SequenceChunk SequenceChunkBuilder::finish() && {
       std::vector<uint32_t>{}.swap(symbols_and_rows);
    }
 
-   return SequenceChunk{
+   return SequenceChunk<SymbolType>{
       std::move(reference),
       share(std::move(mutations_builder).finish()),
       share(std::move(coverage).finish()),
    };
 }
+
+template class SequenceReference<Nucleotide>;
+template class SequenceReference<AminoAcid>;
+template class SequenceChunk<Nucleotide>;
+template class SequenceChunk<AminoAcid>;
+template class SequenceChunkBuilder<Nucleotide>;
+template class SequenceChunkBuilder<AminoAcid>;
 
 }  // namespace rhydb::storage::sequence

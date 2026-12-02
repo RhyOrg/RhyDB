@@ -9,6 +9,8 @@
 #include <utility>
 #include <vector>
 
+#include "rhydb/common/aa_symbols.h"
+#include "rhydb/common/nucleotide_symbols.h"
 #include "rhydb/common/panic.h"
 #include "rhydb/roaring_util/roaring_container.h"
 #include "rhydb/roaring_util/subset_ranks.h"
@@ -33,7 +35,8 @@ void forEachRankIn(RoaringContainerView rows, RoaringContainerView stored, const
 
 /// Asserts that the selected `rows` are rows of `chunk`, which the algorithms index the chunk's
 /// coverage by. O(1).
-void assertRowsOfChunk(const SequenceChunk& chunk, RoaringContainerView rows) {
+template <typename SymbolType>
+void assertRowsOfChunk(const SequenceChunk<SymbolType>& chunk, RoaringContainerView rows) {
    RHYDB_ASSERT(rows.empty() || rows.maximum() < chunk.numRows());
 }
 
@@ -52,10 +55,14 @@ namespace {
 
 /// Writes the texts of the selected `rows`, the `i`-th row's to the `chunk.sequenceLength()`
 /// characters at `text_of(i)`.
-template <typename TextOf>
-void reconstructInto(const SequenceChunk& chunk, RoaringContainerView rows, const TextOf& text_of) {
+template <typename SymbolType, typename TextOf>
+void reconstructInto(
+   const SequenceChunk<SymbolType>& chunk,
+   RoaringContainerView rows,
+   const TextOf& text_of
+) {
    assertRowsOfChunk(chunk, rows);
-   const SequenceReference& reference = chunk.reference();
+   const auto& reference = chunk.reference();
    const size_t length = reference.length();
    for (size_t index = 0; index < rows.getCardinality(); ++index) {
       std::copy_n(reference.text().data(), length, text_of(index));
@@ -63,14 +70,14 @@ void reconstructInto(const SequenceChunk& chunk, RoaringContainerView rows, cons
 
    const auto& mutations = chunk.mutations();
    for (const auto& entry : mutations.entries()) {
-      const char symbol = reference.symbolChar(entry.symbol);
+      const char symbol = SymbolType::symbolToChar(symbolOfId<SymbolType>(entry.symbol));
       const uint32_t position = entry.position;
       forEachRankIn(rows, mutations.container(entry), [&](size_t index) {
          text_of(index)[position] = symbol;
       });
    }
 
-   const char missing = reference.missingChar();
+   const char missing = SymbolType::symbolToChar(SymbolType::SYMBOL_MISSING);
    const auto& coverage = chunk.coverage();
    size_t index = 0;
    for (const uint16_t row : rows) {
@@ -86,8 +93,9 @@ void reconstructInto(const SequenceChunk& chunk, RoaringContainerView rows, cons
 
 }  // namespace
 
+template <typename SymbolType>
 void reconstructSequences(
-   const SequenceChunk& chunk,
+   const SequenceChunk<SymbolType>& chunk,
    RoaringContainerView rows,
    std::span<char> texts
 ) {
@@ -96,8 +104,9 @@ void reconstructSequences(
    reconstructInto(chunk, rows, [&](size_t index) { return texts.subspan(index * length).data(); });
 }
 
+template <typename SymbolType>
 std::vector<std::string> reconstructSequences(
-   const SequenceChunk& chunk,
+   const SequenceChunk<SymbolType>& chunk,
    RoaringContainerView rows
 ) {
    std::vector<std::string> texts(rows.getCardinality(), std::string(chunk.sequenceLength(), '\0'));
@@ -105,8 +114,9 @@ std::vector<std::string> reconstructSequences(
    return texts;
 }
 
+template <typename SymbolType>
 void symbolsAt(
-   const SequenceChunk& chunk,
+   const SequenceChunk<SymbolType>& chunk,
    uint32_t position,
    RoaringContainerView rows,
    std::span<char> symbols
@@ -114,17 +124,17 @@ void symbolsAt(
    RHYDB_ASSERT_EQ(symbols.size(), rows.getCardinality());
    RHYDB_ASSERT_LT(position, chunk.sequenceLength());
    assertRowsOfChunk(chunk, rows);
-   const SequenceReference& reference = chunk.reference();
+   const char missing = SymbolType::symbolToChar(SymbolType::SYMBOL_MISSING);
    const auto& coverage = chunk.coverage();
    if (coverage.noRowCovers(position)) {
-      std::ranges::fill(symbols, reference.missingChar());
+      std::ranges::fill(symbols, missing);
       return;
    }
-   std::ranges::fill(symbols, reference.symbolChar(reference.symbolAt(position)));
+   std::ranges::fill(symbols, SymbolType::symbolToChar(chunk.reference().symbolAt(position)));
 
    const auto& mutations = chunk.mutations();
    for (const auto& entry : mutations.entriesAtPosition(position)) {
-      const char symbol = reference.symbolChar(entry.symbol);
+      const char symbol = SymbolType::symbolToChar(symbolOfId<SymbolType>(entry.symbol));
       forEachRankIn(rows, mutations.container(entry), [&](size_t index) {
          symbols[index] = symbol;
       });
@@ -133,7 +143,6 @@ void symbolsAt(
    if (coverage.everyRowCovers(position)) {
       return;
    }
-   const char missing = reference.missingChar();
    size_t index = 0;
    for (const uint16_t row : rows) {
       if (!coverage.covers(row, position)) {
@@ -143,26 +152,29 @@ void symbolsAt(
    }
 }
 
-std::vector<std::pair<uint8_t, RoaringContainerView>> storedSymbolsAt(
-   const SequenceChunk& chunk,
+template <typename SymbolType>
+std::vector<std::pair<typename SymbolType::Symbol, RoaringContainerView>> storedSymbolsAt(
+   const SequenceChunk<SymbolType>& chunk,
    uint32_t position
 ) {
    const auto& mutations = chunk.mutations();
    const auto entries = mutations.entriesAtPosition(position);
-   std::vector<std::pair<uint8_t, RoaringContainerView>> result;
+   std::vector<std::pair<typename SymbolType::Symbol, RoaringContainerView>> result;
    result.reserve(entries.size());
    for (const auto& entry : entries) {
-      result.emplace_back(entry.symbol, mutations.container(entry));
+      result.emplace_back(symbolOfId<SymbolType>(entry.symbol), mutations.container(entry));
    }
    return result;
 }
 
-RoaringContainer coveredRows(const SequenceChunk& chunk, uint32_t position) {
+template <typename SymbolType>
+RoaringContainer coveredRows(const SequenceChunk<SymbolType>& chunk, uint32_t position) {
    return chunk.coverage().coveredRows(position);
 }
 
+template <typename SymbolType>
 RoaringContainer coveredRows(
-   const SequenceChunk& chunk,
+   const SequenceChunk<SymbolType>& chunk,
    uint32_t position,
    RoaringContainerView rows
 ) {
@@ -189,15 +201,15 @@ RoaringContainer coveredRows(
    return RoaringContainerView{all_covered} & rows;
 }
 
+template <typename SymbolType>
 RoaringContainer rowsWithSymbolsAt(
-   const SequenceChunk& chunk,
+   const SequenceChunk<SymbolType>& chunk,
    uint32_t position,
-   SymbolSet symbols,
+   SymbolSet<SymbolType> symbols,
    RoaringContainerView rows
 ) {
    RHYDB_ASSERT_LT(position, chunk.sequenceLength());
    assertRowsOfChunk(chunk, rows);
-   const SequenceReference& reference = chunk.reference();
    const auto stored = storedSymbolsAt(chunk, position);
 
    std::vector<RoaringContainerView> stored_in_set;
@@ -211,8 +223,8 @@ RoaringContainer rowsWithSymbolsAt(
    const RoaringContainer stored_union = roaring_util::fastUnion(stored_in_set);
    RoaringContainer result = RoaringContainerView{stored_union} & rows;
 
-   const bool includes_reference = symbols.contains(reference.symbolAt(position));
-   const bool includes_missing = symbols.contains(reference.missingSymbol());
+   const bool includes_reference = symbols.contains(chunk.reference().symbolAt(position));
+   const bool includes_missing = symbols.contains(SymbolType::SYMBOL_MISSING);
    if (!includes_reference && !includes_missing) {
       return result;
    }
@@ -253,14 +265,14 @@ void addCoverageChanges(
 
 /// Adds the counts of the stored symbols, counted with `count_stored(entry, container)`, and of
 /// the reference symbol, the covered rows (as `coverage_changes` gives them) storing no symbol.
-template <typename CountStored>
+template <typename SymbolType, typename CountStored>
 void addCountsFromCoverageChanges(
-   const SequenceChunk& chunk,
+   const SequenceChunk<SymbolType>& chunk,
    std::span<const int64_t> coverage_changes,
    const CountStored& count_stored,
-   SymbolCounts& counts
+   SymbolCounts<SymbolType>& counts
 ) {
-   const SequenceReference& reference = chunk.reference();
+   const auto& reference = chunk.reference();
    const auto& mutations = chunk.mutations();
    const auto entries = mutations.entries();
    size_t entry_idx = 0;
@@ -271,7 +283,7 @@ void addCountsFromCoverageChanges(
       for (; entry_idx < entries.size() && entries[entry_idx].position == position; ++entry_idx) {
          const auto& entry = entries[entry_idx];
          const uint32_t count = count_stored(entry, mutations.container(entry));
-         counts.at(entry.symbol, position) += count;
+         counts.at(symbolOfId<SymbolType>(entry.symbol), position) += count;
          reference_count -= count;
       }
       RHYDB_ASSERT_GE(reference_count, int64_t{0});
@@ -281,12 +293,12 @@ void addCountsFromCoverageChanges(
 
 }  // namespace
 
-void addSymbolCounts(const SequenceChunk& chunk, SymbolCounts& counts) {
-   const SequenceReference& reference = chunk.reference();
-   RHYDB_ASSERT_EQ(counts.sequenceLength(), reference.length());
-   RHYDB_ASSERT_EQ(counts.numSymbols(), reference.numSymbols());
+template <typename SymbolType>
+void addSymbolCounts(const SequenceChunk<SymbolType>& chunk, SymbolCounts<SymbolType>& counts) {
+   const size_t length = chunk.sequenceLength();
+   RHYDB_ASSERT_EQ(counts.sequenceLength(), length);
    const auto& coverage = chunk.coverage();
-   std::vector<int64_t> coverage_changes(reference.length() + 1, 0);
+   std::vector<int64_t> coverage_changes(length + 1, 0);
    const auto starts = coverage.starts();
    const auto ends = coverage.ends();
    for (size_t row = 0; row < starts.size(); ++row) {
@@ -309,20 +321,24 @@ void addSymbolCounts(const SequenceChunk& chunk, SymbolCounts& counts) {
    );
 }
 
-void addSymbolCounts(const SequenceChunk& chunk, RoaringContainerView rows, SymbolCounts& counts) {
+template <typename SymbolType>
+void addSymbolCounts(
+   const SequenceChunk<SymbolType>& chunk,
+   RoaringContainerView rows,
+   SymbolCounts<SymbolType>& counts
+) {
    assertRowsOfChunk(chunk, rows);
    if (rows.getCardinality() == chunk.numRows()) {
       addSymbolCounts(chunk, counts);
       return;
    }
-   const SequenceReference& reference = chunk.reference();
-   RHYDB_ASSERT_EQ(counts.sequenceLength(), reference.length());
-   RHYDB_ASSERT_EQ(counts.numSymbols(), reference.numSymbols());
+   const size_t length = chunk.sequenceLength();
+   RHYDB_ASSERT_EQ(counts.sequenceLength(), length);
    if (rows.empty()) {
       return;
    }
    const auto& coverage = chunk.coverage();
-   std::vector<int64_t> coverage_changes(reference.length() + 1, 0);
+   std::vector<int64_t> coverage_changes(length + 1, 0);
    for (const uint16_t row : rows) {
       addCoverageChanges(coverage, row, coverage_changes);
    }
@@ -336,18 +352,19 @@ void addSymbolCounts(const SequenceChunk& chunk, RoaringContainerView rows, Symb
    );
 }
 
+template <typename SymbolType>
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
-SymbolGroups groupRowsBySymbolAt(
-   const SequenceChunk& chunk,
+SymbolGroups<SymbolType> groupRowsBySymbolAt(
+   const SequenceChunk<SymbolType>& chunk,
    uint32_t position,
    RoaringContainerView rows
 ) {
+   using Symbol = SymbolType::Symbol;
    RHYDB_ASSERT_LT(position, chunk.sequenceLength());
    assertRowsOfChunk(chunk, rows);
-   const SequenceReference& reference = chunk.reference();
    const auto& coverage = chunk.coverage();
-   const uint8_t reference_symbol = reference.symbolAt(position);
-   const uint8_t missing_symbol = reference.missingSymbol();
+   const Symbol reference_symbol = chunk.reference().symbolAt(position);
+   const Symbol missing_symbol = SymbolType::SYMBOL_MISSING;
    const RoaringContainerView null_rows = chunk.nullRows();
    const auto stored = storedSymbolsAt(chunk, position);
 
@@ -355,16 +372,16 @@ SymbolGroups groupRowsBySymbolAt(
       // No row covers the position -> every row is missing. A null row forms its own group, so
       // only collapse when the chunk has no null rows.
       if (null_rows.empty() && coverage.noRowCovers(position)) {
-         return SymbolGroups{.every_row_symbol = missing_symbol};
+         return SymbolGroups<SymbolType>{.every_row_symbol = missing_symbol};
       }
       // Every row covers the position -> every row has the reference symbol. (A null row empties
       // the covered envelope, so this never holds with null rows.)
       if (coverage.everyRowCovers(position)) {
-         return SymbolGroups{.every_row_symbol = reference_symbol};
+         return SymbolGroups<SymbolType>{.every_row_symbol = reference_symbol};
       }
    }
 
-   SymbolGroups result;
+   SymbolGroups<SymbolType> result;
    if (!null_rows.empty()) {
       result.null_rows = null_rows;
    }
@@ -387,16 +404,17 @@ SymbolGroups groupRowsBySymbolAt(
 
    const RoaringContainer covered = coveredRows(chunk, position, rows);
 
-   auto stored_rows_of = [&](uint8_t symbol) -> std::optional<RoaringContainerView> {
+   auto stored_rows_of = [&](Symbol symbol) -> std::optional<RoaringContainerView> {
       const auto found =
-         std::ranges::find(stored, symbol, &std::pair<uint8_t, RoaringContainerView>::first);
+         std::ranges::find(stored, symbol, &std::pair<Symbol, RoaringContainerView>::first);
       if (found == stored.end()) {
          return std::nullopt;
       }
       return found->second;
    };
 
-   for (uint8_t symbol = 0; symbol < reference.numSymbols(); ++symbol) {
+   // `SymbolType::SYMBOLS` is in ascending order
+   for (const Symbol symbol : SymbolType::SYMBOLS) {
       const bool is_reference = symbol == reference_symbol;
       const bool is_missing = symbol == missing_symbol;
 
@@ -440,5 +458,97 @@ SymbolGroups groupRowsBySymbolAt(
    }
    return result;
 }
+
+template void reconstructSequences(
+   const SequenceChunk<Nucleotide>& chunk,
+   RoaringContainerView rows,
+   std::span<char> texts
+);
+template std::vector<std::string> reconstructSequences(
+   const SequenceChunk<Nucleotide>& chunk,
+   RoaringContainerView rows
+);
+template void symbolsAt(
+   const SequenceChunk<Nucleotide>& chunk,
+   uint32_t position,
+   RoaringContainerView rows,
+   std::span<char> symbols
+);
+template std::vector<std::pair<Nucleotide::Symbol, RoaringContainerView>> storedSymbolsAt(
+   const SequenceChunk<Nucleotide>& chunk,
+   uint32_t position
+);
+template RoaringContainer rowsWithSymbolsAt(
+   const SequenceChunk<Nucleotide>& chunk,
+   uint32_t position,
+   SymbolSet<Nucleotide> symbols,
+   RoaringContainerView rows
+);
+template RoaringContainer coveredRows(const SequenceChunk<Nucleotide>& chunk, uint32_t position);
+template RoaringContainer coveredRows(
+   const SequenceChunk<Nucleotide>& chunk,
+   uint32_t position,
+   RoaringContainerView rows
+);
+template void addSymbolCounts(
+   const SequenceChunk<Nucleotide>& chunk,
+   SymbolCounts<Nucleotide>& counts
+);
+template void addSymbolCounts(
+   const SequenceChunk<Nucleotide>& chunk,
+   RoaringContainerView rows,
+   SymbolCounts<Nucleotide>& counts
+);
+template SymbolGroups<Nucleotide> groupRowsBySymbolAt(
+   const SequenceChunk<Nucleotide>& chunk,
+   uint32_t position,
+   RoaringContainerView rows
+);
+
+template void reconstructSequences(
+   const SequenceChunk<AminoAcid>& chunk,
+   RoaringContainerView rows,
+   std::span<char> texts
+);
+template std::vector<std::string> reconstructSequences(
+   const SequenceChunk<AminoAcid>& chunk,
+   RoaringContainerView rows
+);
+template void symbolsAt(
+   const SequenceChunk<AminoAcid>& chunk,
+   uint32_t position,
+   RoaringContainerView rows,
+   std::span<char> symbols
+);
+template std::vector<std::pair<AminoAcid::Symbol, RoaringContainerView>> storedSymbolsAt(
+   const SequenceChunk<AminoAcid>& chunk,
+   uint32_t position
+);
+template RoaringContainer rowsWithSymbolsAt(
+   const SequenceChunk<AminoAcid>& chunk,
+   uint32_t position,
+   SymbolSet<AminoAcid> symbols,
+   RoaringContainerView rows
+);
+template RoaringContainer coveredRows(const SequenceChunk<AminoAcid>& chunk, uint32_t position);
+template RoaringContainer coveredRows(
+   const SequenceChunk<AminoAcid>& chunk,
+   uint32_t position,
+   RoaringContainerView rows
+);
+template void addSymbolCounts(
+   const SequenceChunk<AminoAcid>& chunk,
+   SymbolCounts<AminoAcid>& counts
+);
+template void addSymbolCounts(
+   const SequenceChunk<AminoAcid>& chunk,
+   RoaringContainerView rows,
+   SymbolCounts<AminoAcid>& counts
+);
+template SymbolGroups<AminoAcid> groupRowsBySymbolAt(
+   const SequenceChunk<AminoAcid>& chunk,
+   uint32_t position,
+   RoaringContainerView rows
+);
 
 }  // namespace rhydb::storage::sequence

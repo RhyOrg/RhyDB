@@ -1,28 +1,19 @@
 #pragma once
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "rhydb/common/aligned_sequence.h"
 #include "rhydb/common/buffer.h"
-#include "rhydb/common/panic.h"
 #include "rhydb/roaring_util/roaring_container.h"
 #include "rhydb/storage/sequence/horizontal_coverage_index.h"
 #include "rhydb/storage/sequence/vertical_sequence_index.h"
-
-namespace rhydb {
-class Nucleotide;
-class AminoAcid;
-}  // namespace rhydb
 
 namespace rhydb::storage::column {
 class RowCompaction;
@@ -30,94 +21,78 @@ class RowCompaction;
 
 namespace rhydb::storage::sequence {
 
-/// The alphabet of a sequence column; selects the `SymbolType` (`Nucleotide` or `AminoAcid`)
-/// whose `Symbol` values a sequence chunk stores as `uint8_t`.
-enum class SequenceAlphabet : uint8_t { NUCLEOTIDE, AMINO_ACID };
-
+/// The `uint8_t` id a `VerticalSequenceIndex` stores `symbol` as: its value. Together with
+/// `symbolOfId`, the only conversion between the symbols of `SymbolType` and the stored ids.
 template <typename SymbolType>
-[[nodiscard]] constexpr SequenceAlphabet alphabetOf();
+[[nodiscard]] constexpr uint8_t symbolId(typename SymbolType::Symbol symbol) {
+   return static_cast<uint8_t>(symbol);
+}
+
+/// The symbol of the stored id `symbol_id`, which must be `< SymbolType::COUNT`.
+template <typename SymbolType>
+[[nodiscard]] constexpr SymbolType::Symbol symbolOfId(uint8_t symbol_id) {
+   return static_cast<SymbolType::Symbol>(symbol_id);
+}
 
 /// The local reference the rows of sequence chunks are stored against: a row stores only where its
 /// text differs from this reference. It is immutable and shared (via `std::shared_ptr`) by all
 /// chunks stored against it, e.g. by all chunks of a sequence column.
-///
-/// Symbols are addressed by their id, the `uint8_t` value of `SymbolType::Symbol`.
+template <typename SymbolType>
 class SequenceReference {
-  public:
-   static constexpr size_t MAX_SYMBOLS = 32;
+   using Symbol = SymbolType::Symbol;
 
-  private:
-   SequenceAlphabet alphabet_;
    std::string text_;
-   std::vector<uint8_t> symbols_;
-   std::array<char, MAX_SYMBOLS> symbol_chars{};
-   uint8_t num_symbols = 0;
-   uint8_t missing_symbol = 0;
+   std::vector<Symbol> symbols_;
    bool contains_missing_symbol = false;
 
   public:
    /// Throws `std::invalid_argument` if `text` holds a character that is not a symbol of
-   /// `alphabet`. The text is stored as its symbols are written (e.g. "acgu" as "ACGT").
-   SequenceReference(SequenceAlphabet alphabet, std::string text);
+   /// `SymbolType`. The text is stored as its symbols are written (e.g. "acgu" as "ACGT").
+   explicit SequenceReference(std::string text);
 
-   template <typename SymbolType>
    [[nodiscard]] static std::shared_ptr<const SequenceReference> create(std::string text) {
-      return std::make_shared<const SequenceReference>(alphabetOf<SymbolType>(), std::move(text));
+      return std::make_shared<const SequenceReference>(std::move(text));
    }
 
-   [[nodiscard]] SequenceAlphabet alphabet() const { return alphabet_; }
-
-   /// The reference as text, one character per position: `symbolChar(symbolAt(position))`.
+   /// The reference as text, one character per position: `SymbolType::symbolToChar(symbolAt(...))`.
    [[nodiscard]] const std::string& text() const { return text_; }
 
    [[nodiscard]] size_t length() const { return text_.size(); }
 
-   /// The id of the reference symbol at `position`.
-   [[nodiscard]] uint8_t symbolAt(uint32_t position) const { return symbols_[position]; }
+   [[nodiscard]] Symbol symbolAt(uint32_t position) const { return symbols_[position]; }
 
-   /// The number of symbols of the alphabet; symbol ids are `< numSymbols()`.
-   [[nodiscard]] uint8_t numSymbols() const { return num_symbols; }
-
-   [[nodiscard]] char symbolChar(uint8_t symbol) const { return symbol_chars[symbol]; }
-
-   /// The id of the symbol of a position a row does not cover (`SymbolType::SYMBOL_MISSING`).
-   [[nodiscard]] uint8_t missingSymbol() const { return missing_symbol; }
-
-   [[nodiscard]] char missingChar() const { return symbol_chars[missing_symbol]; }
-
-   /// Whether some position of the reference has the missing symbol.
+   /// Whether some position of the reference has the missing symbol (`SymbolType::SYMBOL_MISSING`).
    [[nodiscard]] bool containsMissingSymbol() const { return contains_missing_symbol; }
 
    /// A copy of this reference with the symbol at each `(position, symbol)` replaced.
    [[nodiscard]] std::shared_ptr<const SequenceReference> withSymbolsReplaced(
-      std::span<const std::pair<uint32_t, uint8_t>> replacements
+      std::span<const std::pair<uint32_t, Symbol>> replacements
    ) const;
 };
 
-/// A set of symbol ids (all `< SequenceReference::MAX_SYMBOLS`).
+/// A set of symbols of `SymbolType`.
+template <typename SymbolType>
 class SymbolSet {
+   using Symbol = SymbolType::Symbol;
+   static_assert(SymbolType::COUNT <= 32);
+
    uint32_t mask = 0;
 
   public:
    SymbolSet() = default;
 
-   template <typename SymbolType>
-   [[nodiscard]] static SymbolSet of(std::span<const typename SymbolType::Symbol> symbols) {
+   [[nodiscard]] static SymbolSet of(std::span<const Symbol> symbols) {
       SymbolSet result;
       for (const auto symbol : symbols) {
-         result.add(static_cast<uint8_t>(symbol));
+         result.add(symbol);
       }
       return result;
    }
 
-   void add(uint8_t symbol) {
-      RHYDB_ASSERT_LT(size_t{symbol}, SequenceReference::MAX_SYMBOLS);
-      mask |= uint32_t{1} << symbol;
-   }
+   void add(Symbol symbol) { mask |= uint32_t{1} << symbolId<SymbolType>(symbol); }
 
-   [[nodiscard]] bool contains(uint8_t symbol) const {
-      RHYDB_ASSERT_LT(size_t{symbol}, SequenceReference::MAX_SYMBOLS);
-      return ((mask >> symbol) & 1U) != 0;
+   [[nodiscard]] bool contains(Symbol symbol) const {
+      return ((mask >> symbolId<SymbolType>(symbol)) & 1U) != 0;
    }
 
    [[nodiscard]] bool empty() const { return mask == 0; }
@@ -143,8 +118,13 @@ class SymbolSet {
 /// copies reference counts: the stored chunks of a column can be shared with their readers without
 /// copying their buffers. Nothing mutates a finished chunk; `SequenceChunkBuilder` creates new
 /// ones, and the `with...` functions return changed copies that share the unchanged buffers.
+///
+/// The vertical index stores the symbols of `SymbolType` as their `symbolId`.
+template <typename SymbolType>
 class SequenceChunk {
-   std::shared_ptr<const SequenceReference> reference_;
+   using Reference = SequenceReference<SymbolType>;
+
+   std::shared_ptr<const Reference> reference_;
    std::shared_ptr<const common::Buffer> mutations_buffer;
    std::shared_ptr<const common::Buffer> coverage_buffer;
 
@@ -153,22 +133,22 @@ class SequenceChunk {
    /// `HorizontalCoverageIndex`), which must be valid and fit together (see `validate`). Only
    /// checked in debug builds: blobs that come from outside are checked by `load`.
    SequenceChunk(
-      std::shared_ptr<const SequenceReference> reference,
+      std::shared_ptr<const Reference> reference,
       std::shared_ptr<const common::Buffer> mutations,
       std::shared_ptr<const common::Buffer> coverage
    );
 
    /// Checks the index blobs (`fromBuffer`) and that the parts fit together: every symbol stored
-   /// is stored for rows of the chunk, lies within the reference and its alphabet and is not the
-   /// reference symbol there, and no row is covered beyond the reference. Throws
+   /// is stored for rows of the chunk, lies within the reference, is a symbol of `SymbolType` and
+   /// is not the reference symbol there, and no row is covered beyond the reference. Throws
    /// `std::runtime_error` otherwise. O(size of the blobs).
    void validate() const;
 
    [[nodiscard]] uint32_t numRows() const { return coverage().numRows(); }
 
-   [[nodiscard]] const SequenceReference& reference() const { return *reference_; }
+   [[nodiscard]] const Reference& reference() const { return *reference_; }
 
-   [[nodiscard]] const std::shared_ptr<const SequenceReference>& sharedReference() const {
+   [[nodiscard]] const std::shared_ptr<const Reference>& sharedReference() const {
       return reference_;
    }
 
@@ -206,17 +186,15 @@ class SequenceChunk {
    /// A copy stored against `reference` with the vertical index blob `mutations`; the coverage
    /// (and with it the null rows) is shared with this chunk.
    [[nodiscard]] SequenceChunk withMutations(
-      std::shared_ptr<const SequenceReference> reference,
+      std::shared_ptr<const Reference> reference,
       std::shared_ptr<const common::Buffer> mutations
    ) const;
 
-   /// The same rows stored against `reference` instead, which must have the same alphabet and
-   /// length: wherever the two references differ, the rows carrying the old reference symbol come
-   /// to store it, and the rows storing the new reference symbol no longer do. Shares the coverage
-   /// with this chunk, and the vertical index too if nothing changes in it.
-   [[nodiscard]] SequenceChunk rebasedOnto(
-      std::shared_ptr<const SequenceReference> reference
-   ) const;
+   /// The same rows stored against `reference` instead, which must have the same length: wherever
+   /// the two references differ, the rows carrying the old reference symbol come to store it, and
+   /// the rows storing the new reference symbol no longer do. Shares the coverage with this chunk,
+   /// and the vertical index too if nothing changes in it.
+   [[nodiscard]] SequenceChunk rebasedOnto(std::shared_ptr<const Reference> reference) const;
 
    /// This chunk without the rows `compaction` deletes from chunk `chunk_id`, the remaining rows
    /// renumbered as `compaction` renumbers them. The chunk must keep some of its rows.
@@ -244,7 +222,7 @@ class SequenceChunk {
    template <class Archive>
    [[nodiscard]] static SequenceChunk load(
       Archive& archive,
-      std::shared_ptr<const SequenceReference> reference
+      std::shared_ptr<const Reference> reference
    ) {
       common::Buffer mutations;
       common::Buffer coverage;
@@ -261,32 +239,26 @@ class SequenceChunk {
 };
 
 /// Builds a `SequenceChunk` row by row, in row order.
+template <typename SymbolType>
 class SequenceChunkBuilder {
-   std::shared_ptr<const SequenceReference> reference;
+   using Symbol = SymbolType::Symbol;
+
+   std::shared_ptr<const SequenceReference<SymbolType>> reference;
    HorizontalCoverageIndexBuilder coverage;
-   /// Per position, `symbol << 16 | row` of every stored symbol, in row order. Sized lazily.
+   /// Per position, `symbolId(symbol) << 16 | row` of every stored symbol, in row order. Sized
+   /// lazily.
    std::vector<std::vector<uint32_t>> mutations_by_position;
 
    /// Records the `(position, symbol)` `mutations` of the row `row`, as `addRow` takes them.
-   void addMutations(uint32_t row, std::span<const std::pair<uint32_t, uint8_t>> mutations);
+   void addMutations(uint32_t row, std::span<const std::pair<uint32_t, Symbol>> mutations);
 
   public:
-   explicit SequenceChunkBuilder(std::shared_ptr<const SequenceReference> reference);
+   explicit SequenceChunkBuilder(std::shared_ptr<const SequenceReference<SymbolType>> reference);
 
    /// Adds a row covering `coverage` with the `(position, symbol)` `mutations`, sorted by position,
    /// whose symbols differ from the reference symbol there. Missing positions outside the covered
    /// range are ignored.
-   void addRow(const Coverage& coverage, std::span<const std::pair<uint32_t, uint8_t>> mutations);
-
-   template <typename SymbolType>
-   void addRow(const Coverage& coverage, const Mutations<SymbolType>& mutations) {
-      std::vector<std::pair<uint32_t, uint8_t>> symbols;
-      symbols.reserve(mutations.mutations.size());
-      for (const auto& [position, symbol] : mutations.mutations) {
-         symbols.emplace_back(position, static_cast<uint8_t>(symbol));
-      }
-      addRow(coverage, symbols);
-   }
+   void addRow(const Coverage& coverage, std::span<const std::pair<uint32_t, Symbol>> mutations);
 
    /// Like `addRow(const Coverage&, ...)`, with the missing positions as ranges, as
    /// `HorizontalCoverageIndexBuilder::addRow` takes them.
@@ -294,7 +266,7 @@ class SequenceChunkBuilder {
       uint32_t start,
       uint32_t end,
       std::span<const MissingRange> missing_ranges,
-      std::span<const std::pair<uint32_t, uint8_t>> mutations
+      std::span<const std::pair<uint32_t, Symbol>> mutations
    );
 
    /// Adds the row whose text is `sequence` placed at `offset`, diffed against the reference: the
@@ -307,17 +279,7 @@ class SequenceChunkBuilder {
 
    [[nodiscard]] uint32_t numRows() const { return coverage.numRows(); }
 
-   [[nodiscard]] SequenceChunk finish() &&;
+   [[nodiscard]] SequenceChunk<SymbolType> finish() &&;
 };
-
-template <typename SymbolType>
-constexpr SequenceAlphabet alphabetOf() {
-   if constexpr (std::is_same_v<SymbolType, Nucleotide>) {
-      return SequenceAlphabet::NUCLEOTIDE;
-   } else {
-      static_assert(std::is_same_v<SymbolType, AminoAcid>);
-      return SequenceAlphabet::AMINO_ACID;
-   }
-}
 
 }  // namespace rhydb::storage::sequence

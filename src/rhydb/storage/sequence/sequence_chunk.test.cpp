@@ -31,6 +31,7 @@ namespace {
 
 using roaring_util::RoaringContainer;
 using roaring_util::RoaringContainerView;
+using Symbol = Nucleotide::Symbol;
 
 RoaringContainer containerOf(const std::vector<uint16_t>& rows) {
    auto result = RoaringContainer::withCapacity(static_cast<int32_t>(rows.size()));
@@ -54,15 +55,17 @@ std::vector<uint16_t> allRows(uint32_t num_rows) {
 }
 
 /// The texts of `rows` of `chunk`
+template <typename SymbolType>
 std::vector<std::string> reconstruct(
-   const SequenceChunk& chunk,
+   const SequenceChunk<SymbolType>& chunk,
    const std::vector<uint16_t>& rows
 ) {
    const auto container = containerOf(rows);
    return reconstructSequences(chunk, RoaringContainerView{container});
 }
 
-std::vector<std::string> reconstructAll(const SequenceChunk& chunk) {
+template <typename SymbolType>
+std::vector<std::string> reconstructAll(const SequenceChunk<SymbolType>& chunk) {
    return reconstruct(chunk, allRows(chunk.numRows()));
 }
 
@@ -73,8 +76,8 @@ struct RandomRows {
    std::string reference;
    /// nullopt for a null row
    std::vector<std::optional<std::string>> texts;
-   std::shared_ptr<const SequenceReference> shared_reference;
-   SequenceChunk chunk;
+   std::shared_ptr<const SequenceReference<Nucleotide>> shared_reference;
+   SequenceChunk<Nucleotide> chunk;
 
    static RandomRows nucleotides(uint32_t seed, uint32_t num_rows, uint32_t length) {
       std::mt19937 random{seed};  // NOLINT(bugprone-random-generator-seed): reproducible
@@ -84,8 +87,8 @@ struct RandomRows {
       for (uint32_t position = 0; position < length; ++position) {
          reference.push_back(bases[random() % bases.size()]);
       }
-      auto shared_reference = SequenceReference::create<Nucleotide>(reference);
-      SequenceChunkBuilder builder{shared_reference};
+      auto shared_reference = SequenceReference<Nucleotide>::create(reference);
+      SequenceChunkBuilder<Nucleotide> builder{shared_reference};
       std::vector<std::optional<std::string>> texts;
       for (uint32_t row = 0; row < num_rows; ++row) {
          if (random() % 13 == 0) {
@@ -155,20 +158,15 @@ std::vector<uint16_t> someRows(uint32_t num_rows) {
 }  // namespace
 
 TEST(SequenceReference, mapsSymbolsAndRejectsIllegalCharacters) {
-   const auto reference = SequenceReference::create<Nucleotide>("AC-N");
+   const auto reference = SequenceReference<Nucleotide>::create("AC-N");
    EXPECT_EQ(reference->length(), 4);
-   EXPECT_EQ(reference->symbolAt(1), static_cast<uint8_t>(Nucleotide::Symbol::C));
-   EXPECT_EQ(reference->symbolChar(static_cast<uint8_t>(Nucleotide::Symbol::GAP)), '-');
-   EXPECT_EQ(reference->missingChar(), 'N');
-   EXPECT_EQ(reference->numSymbols(), Nucleotide::COUNT);
-   EXPECT_EQ(SequenceReference::create<AminoAcid>("MA")->missingChar(), 'X');
-   EXPECT_THROW((void)SequenceReference::create<Nucleotide>("ACJ"), std::invalid_argument);
+   EXPECT_EQ(reference->symbolAt(1), Symbol::C);
+   EXPECT_EQ(reference->symbolAt(2), Symbol::GAP);
+   EXPECT_THROW((void)SequenceReference<Nucleotide>::create("ACJ"), std::invalid_argument);
+   EXPECT_THROW((void)SequenceReference<AminoAcid>::create("M1"), std::invalid_argument);
 
-   const auto replaced = reference->withSymbolsReplaced(
-      std::vector<std::pair<uint32_t, uint8_t>>{
-         {0, static_cast<uint8_t>(Nucleotide::Symbol::T)},
-      }
-   );
+   const auto replaced =
+      reference->withSymbolsReplaced(std::vector<std::pair<uint32_t, Symbol>>{{0, Symbol::T}});
    EXPECT_EQ(replaced->text(), "TC-N");
    EXPECT_EQ(reference->text(), "AC-N");
 }
@@ -176,13 +174,13 @@ TEST(SequenceReference, mapsSymbolsAndRejectsIllegalCharacters) {
 // A reference is spelled as its symbols are written, so reconstructed texts agree with
 // `symbolsAt`, and a lowercase missing symbol in the reference is recognized as such.
 TEST(SequenceReference, normalizesTheSpellingOfItsText) {
-   const auto reference = SequenceReference::create<Nucleotide>("acgun");
+   const auto reference = SequenceReference<Nucleotide>::create("acgun");
    EXPECT_EQ(reference->text(), "ACGTN");
    EXPECT_TRUE(reference->containsMissingSymbol());
-   EXPECT_FALSE(SequenceReference::create<Nucleotide>("ACGT")->containsMissingSymbol());
-   EXPECT_EQ(SequenceReference::create<AminoAcid>("mx")->text(), "MX");
+   EXPECT_FALSE(SequenceReference<Nucleotide>::create("ACGT")->containsMissingSymbol());
+   EXPECT_EQ(SequenceReference<AminoAcid>::create("mx")->text(), "MX");
 
-   SequenceChunkBuilder builder{reference};
+   SequenceChunkBuilder<Nucleotide> builder{reference};
    builder.addText("acgun");
    builder.addText("ACGTN");
    const auto chunk = std::move(builder).finish();
@@ -225,7 +223,7 @@ TEST(SequenceChunk, reconstructsTheTextsOfAllOrSelectedRows) {
 
 TEST(SequenceChunk, reconstructsEveryNucleotideAndAminoAcidSymbol) {
    auto expect_every_symbol = []<typename SymbolType> {
-      SequenceChunkBuilder builder{SequenceReference::create<SymbolType>("A")};
+      SequenceChunkBuilder<SymbolType> builder{SequenceReference<SymbolType>::create("A")};
       std::vector<std::string> expected;
       for (const auto symbol : SymbolType::SYMBOLS) {
          expected.emplace_back(1, SymbolType::symbolToChar(symbol));
@@ -238,7 +236,7 @@ TEST(SequenceChunk, reconstructsEveryNucleotideAndAminoAcidSymbol) {
 }
 
 TEST(SequenceChunk, builderRejectsSequencesThatDoNotFit) {
-   SequenceChunkBuilder builder{SequenceReference::create<Nucleotide>("ACGT")};
+   SequenceChunkBuilder<Nucleotide> builder{SequenceReference<Nucleotide>::create("ACGT")};
    EXPECT_THROW(builder.addText("ACGTA"), std::invalid_argument);
    EXPECT_THROW(builder.addText("ACG", 2), std::invalid_argument);
    EXPECT_THROW(builder.addText("AJ"), std::invalid_argument);
@@ -251,9 +249,7 @@ TEST(SequenceChunk, perPositionAlgorithmsMatchTheTexts) {
    constexpr uint32_t NUM_ROWS = 500;
    constexpr uint32_t LENGTH = 80;
    const auto rows = RandomRows::nucleotides(4, NUM_ROWS, LENGTH);
-   auto symbol_of = [](char character) {
-      return static_cast<uint8_t>(Nucleotide::charToSymbol(character).value());
-   };
+   auto symbol_of = [](char character) { return Nucleotide::charToSymbol(character).value(); };
    auto is_covered = [&](uint16_t row, uint32_t position) {
       return rows.texts[row].has_value() && rows.expectedText(row)[position] != 'N';
    };
@@ -264,12 +260,12 @@ TEST(SequenceChunk, perPositionAlgorithmsMatchTheTexts) {
       for (uint16_t row = 0; row < NUM_ROWS; ++row) {
          const char symbol = rows.expectedText(row)[position];
          if (is_covered(row, position) && symbol != rows.reference[position]) {
-            expected[symbol_of(symbol)].push_back(row);
+            expected[symbolId<Nucleotide>(symbol_of(symbol))].push_back(row);
          }
       }
       std::vector<std::vector<uint16_t>> actual(Nucleotide::COUNT);
       for (const auto& [symbol, stored] : storedSymbolsAt(rows.chunk, position)) {
-         actual[symbol] = valuesOf(stored);
+         actual[symbolId<Nucleotide>(symbol)] = valuesOf(stored);
       }
       ASSERT_EQ(actual, expected) << "position " << position;
    }
@@ -278,7 +274,7 @@ TEST(SequenceChunk, perPositionAlgorithmsMatchTheTexts) {
         {allRows(NUM_ROWS), someRows(NUM_ROWS), std::vector<uint16_t>{7, 99}}) {
       const auto container = containerOf(selected);
       const RoaringContainerView selection{container};
-      SymbolCounts expected_counts{static_cast<uint8_t>(Nucleotide::COUNT), LENGTH};
+      SymbolCounts<Nucleotide> expected_counts{LENGTH};
       for (uint32_t position = 0; position < LENGTH; ++position) {
          SCOPED_TRACE(::testing::Message() << selected.size() << " rows at " << position);
          std::vector<char> symbols(selected.size());
@@ -299,7 +295,7 @@ TEST(SequenceChunk, perPositionAlgorithmsMatchTheTexts) {
          );
 
          for (const std::string symbol_chars : {"A", "N", "AN", "C-", "-NRY"}) {
-            SymbolSet set;
+            SymbolSet<Nucleotide> set;
             std::vector<uint16_t> expected;
             for (const char symbol : symbol_chars) {
                set.add(symbol_of(symbol));
@@ -326,14 +322,14 @@ TEST(SequenceChunk, perPositionAlgorithmsMatchTheTexts) {
          std::vector<int> group_of_row(NUM_ROWS, -1);
          if (groups.every_row_symbol.has_value()) {
             for (const uint16_t row : selected) {
-               group_of_row[row] = *groups.every_row_symbol;
+               group_of_row[row] = symbolId<Nucleotide>(*groups.every_row_symbol);
             }
          }
          for (const auto& [symbol, group_rows] : groups.groups) {
             for (const uint16_t row : group_rows) {
                if (selection.contains(row)) {
                   ASSERT_EQ(group_of_row[row], -1) << "row " << row << " in two groups";
-                  group_of_row[row] = symbol;
+                  group_of_row[row] = symbolId<Nucleotide>(symbol);
                }
             }
          }
@@ -347,19 +343,20 @@ TEST(SequenceChunk, perPositionAlgorithmsMatchTheTexts) {
          for (const uint16_t row : selected) {
             ASSERT_EQ(
                group_of_row[row],
-               rows.texts[row].has_value() ? symbol_of(rows.expectedText(row)[position])
-                                           : Nucleotide::COUNT
+               rows.texts[row].has_value()
+                  ? symbolId<Nucleotide>(symbol_of(rows.expectedText(row)[position]))
+                  : Nucleotide::COUNT
             ) << "row "
               << row;
          }
       }
 
-      SymbolCounts counts{static_cast<uint8_t>(Nucleotide::COUNT), LENGTH};
+      SymbolCounts<Nucleotide> counts{LENGTH};
       addSymbolCounts(rows.chunk, selection, counts);
-      for (uint8_t symbol = 0; symbol < Nucleotide::COUNT; ++symbol) {
+      for (const auto symbol : Nucleotide::SYMBOLS) {
          for (uint32_t position = 0; position < LENGTH; ++position) {
             ASSERT_EQ(counts.at(symbol, position), expected_counts.at(symbol, position))
-               << "symbol " << int{symbol} << " position " << position;
+               << "symbol " << Nucleotide::symbolToChar(symbol) << " position " << position;
          }
       }
    }
@@ -370,39 +367,36 @@ TEST(SequenceChunk, algorithmsRejectRowsOutsideTheChunk) {
    const auto rows = RandomRows::nucleotides(13, 3, 20);
    const auto outside = containerOf({1, 3});
    const RoaringContainerView view{outside};
-   SymbolCounts counts{rows.shared_reference->numSymbols(), rows.reference.size()};
+   SymbolCounts<Nucleotide> counts{rows.reference.size()};
    std::vector<char> symbols(2);
    EXPECT_THROW(std::ignore = reconstructSequences(rows.chunk, view), std::runtime_error);
    EXPECT_THROW(symbolsAt(rows.chunk, 0, view, symbols), std::runtime_error);
    EXPECT_THROW(std::ignore = coveredRows(rows.chunk, 0, view), std::runtime_error);
    EXPECT_THROW(
-      std::ignore = rowsWithSymbolsAt(rows.chunk, 0, SymbolSet{}, view), std::runtime_error
+      std::ignore = rowsWithSymbolsAt(rows.chunk, 0, SymbolSet<Nucleotide>{}, view),
+      std::runtime_error
    );
    EXPECT_THROW(addSymbolCounts(rows.chunk, view, counts), std::runtime_error);
    EXPECT_THROW(std::ignore = groupRowsBySymbolAt(rows.chunk, 0, view), std::runtime_error);
 }
 
 TEST(SequenceChunk, symbolGroupsCollapseAChunkWhoseRowsAllCarryTheSameSymbol) {
-   SequenceChunkBuilder builder{SequenceReference::create<Nucleotide>("ACGT")};
+   SequenceChunkBuilder<Nucleotide> builder{SequenceReference<Nucleotide>::create("ACGT")};
    builder.addText("ACGT");
    builder.addText("ACG", 0);
    builder.addText("ACGT");
    const auto chunk = std::move(builder).finish();
    const auto all = containerOf(allRows(3));
-   EXPECT_EQ(
-      groupRowsBySymbolAt(chunk, 1, RoaringContainerView{all}).every_row_symbol,
-      static_cast<uint8_t>(Nucleotide::Symbol::C)
-   );
+   EXPECT_EQ(groupRowsBySymbolAt(chunk, 1, RoaringContainerView{all}).every_row_symbol, Symbol::C);
    EXPECT_FALSE(groupRowsBySymbolAt(chunk, 3, RoaringContainerView{all}).every_row_symbol);
 }
 
 // A covered row may store the missing symbol explicitly; it belongs to the missing symbol's group
 // only, not also to the reference symbol's.
 TEST(SequenceChunk, symbolGroupsPutACoveredRowStoringTheMissingSymbolIntoItsGroupOnly) {
-   const auto missing = static_cast<uint8_t>(Nucleotide::Symbol::N);
-   SequenceChunkBuilder builder{SequenceReference::create<Nucleotide>("AC")};
+   SequenceChunkBuilder<Nucleotide> builder{SequenceReference<Nucleotide>::create("AC")};
    builder.addText("AC");
-   const std::vector<std::pair<uint32_t, uint8_t>> stores_missing{{0, missing}};
+   const std::vector<std::pair<uint32_t, Symbol>> stores_missing{{0, Symbol::N}};
    builder.addRow(0, 2, std::span<const MissingRange>{}, stores_missing);
    builder.addText("C", 1);
    builder.addNullRow();
@@ -411,15 +405,15 @@ TEST(SequenceChunk, symbolGroupsPutACoveredRowStoringTheMissingSymbolIntoItsGrou
 
    const auto all = containerOf(allRows(4));
    const auto groups = groupRowsBySymbolAt(chunk, 0, RoaringContainerView{all});
-   std::map<uint8_t, std::vector<uint16_t>> actual;
+   std::map<Symbol, std::vector<uint16_t>> actual;
    for (const auto& [symbol, rows] : groups.groups) {
       actual[symbol] = valuesOf(rows.view());
    }
    EXPECT_EQ(
       actual,
-      (std::map<uint8_t, std::vector<uint16_t>>{
-         {static_cast<uint8_t>(Nucleotide::Symbol::A), {0}},
-         {missing, {1, 2}},
+      (std::map<Symbol, std::vector<uint16_t>>{
+         {Symbol::A, {0}},
+         {Symbol::N, {1, 2}},
       })
    );
 }
@@ -432,7 +426,7 @@ TEST(SequenceChunk, rebasingOntoAnotherReferenceKeepsTheTexts) {
    for (uint32_t position = 0; position < 100; position += 1 + (random() % 4)) {
       other_text[position] = "ACGT-"[random() % 5];
    }
-   const auto other = SequenceReference::create<Nucleotide>(other_text);
+   const auto other = SequenceReference<Nucleotide>::create(other_text);
    const auto rebased = rows.chunk.rebasedOnto(other);
    EXPECT_EQ(rebased.sharedReference(), other);
    EXPECT_EQ(reconstructAll(rebased), rows.expectedTexts(allRows(300)));
@@ -486,7 +480,7 @@ TEST(SequenceChunk, compactionRemovesTheDeletedRows) {
 
 TEST(SequenceChunk, copiesShareTheBuffersAndKeepThemAlive) {
    std::optional<RandomRows> rows = RandomRows::nucleotides(10, 50, 30);
-   const SequenceChunk copy = rows->chunk;
+   const SequenceChunk<Nucleotide> copy = rows->chunk;
    EXPECT_EQ(copy.mutationsBuffer(), rows->chunk.mutationsBuffer());
    EXPECT_EQ(copy.coverageBuffer(), rows->chunk.coverageBuffer());
    EXPECT_EQ(copy.mutations().entries().data(), rows->chunk.mutations().entries().data());
@@ -508,7 +502,7 @@ TEST(SequenceChunk, serializationRoundTripsTheBuffers) {
       rows.chunk.save(output_archive);
    }
    boost::archive::binary_iarchive input_archive(buffer);
-   const auto loaded = SequenceChunk::load(input_archive, rows.shared_reference);
+   const auto loaded = SequenceChunk<Nucleotide>::load(input_archive, rows.shared_reference);
    EXPECT_TRUE(
       std::ranges::equal(loaded.mutationsBuffer()->bytes(), rows.chunk.mutationsBuffer()->bytes())
    );
@@ -525,23 +519,25 @@ TEST(SequenceChunk, rejectsPartsThatDoNotFitTogether) {
    // A shorter reference than the stored positions
    EXPECT_THROW(
       rows.chunk
-         .withMutations(SequenceReference::create<Nucleotide>("ACGT"), rows.chunk.mutationsBuffer())
+         .withMutations(SequenceReference<Nucleotide>::create("ACGT"), rows.chunk.mutationsBuffer())
          .validate(),
       std::runtime_error
    );
-   // In a chunk of rows 0 and 1: a symbol stored for row 2, and the reference symbol stored
-   for (const auto& [symbol, row] :
-        {std::pair{Nucleotide::Symbol::A, 2}, {Nucleotide::Symbol::C, 0}}) {
+   // In a chunk of rows 0 and 1: a symbol stored for row 2, the reference symbol stored, and a
+   // symbol id beyond the alphabet
+   for (const auto& [symbol, row] : {
+           std::pair{symbolId<Nucleotide>(Symbol::A), 2},
+           {symbolId<Nucleotide>(Symbol::C), 0},
+           {uint8_t{Nucleotide::COUNT}, 0},
+        }) {
       HorizontalCoverageIndexBuilder two_rows;
       two_rows.addRow(0, 4, std::span<const uint32_t>{});
       two_rows.addRow(0, 4, std::span<const uint32_t>{});
       VerticalSequenceIndexBuilder mutations;
-      mutations.add(
-         1, static_cast<uint8_t>(symbol), std::vector<uint16_t>{static_cast<uint16_t>(row)}
-      );
+      mutations.add(1, symbol, std::vector<uint16_t>{static_cast<uint16_t>(row)});
       EXPECT_THROW(
-         (SequenceChunk{
-            SequenceReference::create<Nucleotide>("ACGT"),
+         (SequenceChunk<Nucleotide>{
+            SequenceReference<Nucleotide>::create("ACGT"),
             std::make_shared<const common::Buffer>(std::move(mutations).finish()),
             std::make_shared<const common::Buffer>(std::move(two_rows).finish()),
          }
