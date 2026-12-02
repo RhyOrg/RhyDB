@@ -632,26 +632,27 @@ TEST(AstToQueryGroupBy, invalidScalarExpressionInByThrows) {
 
 // --- aggregate ---
 
+// As a whole query, aggregate(agg) is group(by:={}, aggs:={<agg> := agg})
 TEST(AstToQueryAggregate, isGroupWithoutKeys) {
    auto tables = makeTablesWithDefault();
-   const auto expected =
-      parseAndConvertToQueryTree("data.group(by:={}, aggs:={n:=count(), last:=max(date)})", tables)
-         ->toJson();
+   auto expected =
+      parseAndConvertToQueryTree("data.group(by:={}, aggs:={x:=max(date)})", tables)->toJson();
+   expected["aggregates"][0]["outputName"] = "max(date)";
    for (const auto* query : {
-           "data.aggregate({n:=count(), last:=max(date)})",
-           "data.aggregate(aggs:={n:=count(), last:=max(date)})",
-           "aggregate(data, {n:=count(), last:=max(date)})",
+           "data.aggregate(max(date))",
+           "data.aggregate(aggregate:=max(date))",
+           "aggregate(data, max(date))",
         }) {
       EXPECT_EQ(parseAndConvertToQueryTree(query, tables)->toJson(), expected) << query;
    }
 }
 
-TEST(AstToQueryAggregate, missingAggsThrows) {
+TEST(AstToQueryAggregate, missingAggregateThrows) {
    auto tables = makeTablesWithDefault();
    EXPECT_THAT(
       [&]() { (void)parseAndConvertToQueryTree("data.aggregate()", tables); },
       ThrowsMessage<IllegalQueryException>(
-         ::testing::HasSubstr("aggregate() requires argument 'aggs'")
+         ::testing::HasSubstr("aggregate() requires argument 'aggregate'")
       )
    );
 }
