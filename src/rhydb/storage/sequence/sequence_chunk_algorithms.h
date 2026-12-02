@@ -12,8 +12,9 @@
 #include "rhydb/storage/sequence/sequence_chunk.h"
 
 /// The algorithms on the rows of a single `SequenceChunk`. Each takes the chunk and, where it
-/// works on a selection, the selected rows as a roaring container of row-in-chunk indexes. They
-/// only need the chunk, not the sequence column it belongs to.
+/// works on a selection, the selected rows as a roaring container of row-in-chunk indexes, which
+/// must be rows of the chunk (`< chunk.numRows()`; asserted). They only need the chunk, not the
+/// sequence column it belongs to.
 ///
 /// The selected rows may include null rows. A null row covers no position: its text (as
 /// `reconstructSequences` writes it) is all missing symbols. Callers that distinguish null rows

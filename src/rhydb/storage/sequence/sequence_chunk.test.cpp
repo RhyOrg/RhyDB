@@ -9,6 +9,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -344,6 +345,23 @@ TEST(SequenceChunk, perPositionAlgorithmsMatchTheTexts) {
          }
       }
    }
+}
+
+// The algorithms index the chunk's coverage by row, so a selection beyond the chunk is rejected.
+TEST(SequenceChunk, algorithmsRejectRowsOutsideTheChunk) {
+   const auto rows = RandomRows::nucleotides(13, 3, 20);
+   const auto outside = containerOf({1, 3});
+   const RoaringContainerView view{outside};
+   SymbolCounts counts{rows.shared_reference->numSymbols(), rows.reference.size()};
+   std::vector<char> symbols(2);
+   EXPECT_THROW(std::ignore = reconstructSequences(rows.chunk, view), std::runtime_error);
+   EXPECT_THROW(symbolsAt(rows.chunk, 0, view, symbols), std::runtime_error);
+   EXPECT_THROW(std::ignore = coveredRows(rows.chunk, 0, view), std::runtime_error);
+   EXPECT_THROW(
+      std::ignore = rowsWithSymbolsAt(rows.chunk, 0, SymbolSet{}, view), std::runtime_error
+   );
+   EXPECT_THROW(addSymbolCounts(rows.chunk, view, counts), std::runtime_error);
+   EXPECT_THROW(std::ignore = groupRowsBySymbolAt(rows.chunk, 0, view), std::runtime_error);
 }
 
 TEST(SequenceChunk, symbolGroupsCollapseAChunkWhoseRowsAllCarryTheSameSymbol) {

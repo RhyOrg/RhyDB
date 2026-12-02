@@ -31,6 +31,12 @@ void forEachRankIn(RoaringContainerView rows, RoaringContainerView stored, const
    }
 }
 
+/// Asserts that the selected `rows` are rows of `chunk`, which the algorithms index the chunk's
+/// coverage by. O(1).
+void assertRowsOfChunk(const SequenceChunk& chunk, RoaringContainerView rows) {
+   RHYDB_ASSERT(rows.empty() || rows.maximum() < chunk.numRows());
+}
+
 RoaringContainer containerOf(const std::vector<uint16_t>& sorted_rows) {
    auto result = RoaringContainer::withCapacity(static_cast<int32_t>(sorted_rows.size()));
    for (const uint16_t row : sorted_rows) {
@@ -48,6 +54,7 @@ void reconstructSequences(
    std::span<char* const> texts
 ) {
    RHYDB_ASSERT_EQ(texts.size(), rows.getCardinality());
+   assertRowsOfChunk(chunk, rows);
    if (texts.empty()) {
       return;
    }
@@ -102,6 +109,7 @@ void symbolsAt(
 ) {
    RHYDB_ASSERT_EQ(symbols.size(), rows.getCardinality());
    RHYDB_ASSERT_LT(position, chunk.sequenceLength());
+   assertRowsOfChunk(chunk, rows);
    const SequenceReference& reference = chunk.reference();
    const auto& coverage = chunk.coverage();
    if (coverage.noRowCovers(position)) {
@@ -154,6 +162,7 @@ RoaringContainer coveredRows(
    uint32_t position,
    RoaringContainerView rows
 ) {
+   assertRowsOfChunk(chunk, rows);
    const auto& coverage = chunk.coverage();
    if (rows.empty() || coverage.noRowCovers(position)) {
       return RoaringContainer::withCapacity(1);
@@ -183,6 +192,7 @@ RoaringContainer rowsWithSymbolsAt(
    RoaringContainerView rows
 ) {
    RHYDB_ASSERT_LT(position, chunk.sequenceLength());
+   assertRowsOfChunk(chunk, rows);
    const SequenceReference& reference = chunk.reference();
    const auto stored = storedSymbolsAt(chunk, position);
 
@@ -296,6 +306,7 @@ void addSymbolCounts(const SequenceChunk& chunk, SymbolCounts& counts) {
 }
 
 void addSymbolCounts(const SequenceChunk& chunk, RoaringContainerView rows, SymbolCounts& counts) {
+   assertRowsOfChunk(chunk, rows);
    if (rows.getCardinality() == chunk.numRows()) {
       addSymbolCounts(chunk, counts);
       return;
@@ -328,6 +339,7 @@ SymbolGroups groupRowsBySymbolAt(
    RoaringContainerView rows
 ) {
    RHYDB_ASSERT_LT(position, chunk.sequenceLength());
+   assertRowsOfChunk(chunk, rows);
    const SequenceReference& reference = chunk.reference();
    const auto& coverage = chunk.coverage();
    const uint8_t reference_symbol = reference.symbolAt(position);
