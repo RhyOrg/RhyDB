@@ -1480,13 +1480,11 @@ TEST(RoaringContainerView, fromPayloadRejectsMismatchedSizeOrAlignment) {
 // Payloads read from outside are checked down to their content, which roaring trusts: a bitset
 // whose cardinality is not its number of set bits, or a run reaching past 2^16, would make it
 // write out of bounds.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST(RoaringContainerView, fromUntrustedPayloadChecksTheContent) {
-   struct Case {
-      ContainerType type;
-      uint32_t cardinality;
-      std::vector<uint16_t> payload;  // As `uint16_t`s; a bitset's are padded to 8192 bytes
-      std::string error;              // Empty if the payload is valid
-   };
+   // The type, the cardinality, the payload as `uint16_t`s (a bitset's padded to 8192 bytes) and
+   // the expected error, empty if the payload is valid
+   using Case = std::tuple<ContainerType, uint32_t, std::vector<uint16_t>, std::string>;
    const std::vector<Case> cases{
       {ContainerType::BITSET, 3, {0b1011}, ""},
       {ContainerType::BITSET, 4, {0b1011}, "3 set bits"},

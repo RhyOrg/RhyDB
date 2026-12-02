@@ -197,6 +197,7 @@ TEST(SequenceReference, normalizesTheSpellingOfItsText) {
    EXPECT_TRUE(coveredRows(chunk, 4).empty());
 }
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST(SequenceChunk, reconstructsTheTextsOfAllOrSelectedRows) {
    const auto rows = RandomRows::nucleotides(1, 300, 120);
    ASSERT_EQ(rows.chunk.numRows(), 300);
