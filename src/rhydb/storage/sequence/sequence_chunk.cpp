@@ -159,6 +159,17 @@ void SequenceChunk::validate() const {
       if (entry.symbol >= reference_->numSymbols()) {
          fail(fmt::format("the symbol id {} is not a symbol of the alphabet", entry.symbol));
       }
+      // A row storing nothing at a position carries the reference symbol there, which is thus
+      // never stored (the algorithms rely on it). Not even where the reference symbol is the
+      // missing symbol: the builder records a missing symbol as a position the row does not cover,
+      // and `rebasedOnto` drops the stored new reference symbol.
+      if (entry.symbol == reference_->symbolAt(entry.position)) {
+         fail(
+            fmt::format(
+               "the reference symbol {} is stored at position {}", entry.symbol, entry.position
+            )
+         );
+      }
       // Containers are not empty, so the largest row is one of the chunk's iff all of them are
       const uint16_t max_row = mutations.container(entry).maximum();
       if (max_row >= coverage.numRows()) {

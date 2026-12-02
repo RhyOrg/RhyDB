@@ -159,9 +159,9 @@ class SequenceChunk {
    );
 
    /// Checks the index blobs (`fromBuffer`) and that the parts fit together: every symbol stored
-   /// is stored for rows of the chunk and lies within the reference and its alphabet, and no row
-   /// is covered beyond the reference. Throws `std::runtime_error` otherwise. O(size of the
-   /// blobs).
+   /// is stored for rows of the chunk, lies within the reference and its alphabet and is not the
+   /// reference symbol there, and no row is covered beyond the reference. Throws
+   /// `std::runtime_error` otherwise. O(size of the blobs).
    void validate() const;
 
    [[nodiscard]] uint32_t numRows() const { return coverage().numRows(); }
