@@ -113,9 +113,15 @@ struct Layout {
    size_t rows_with_missing;
    size_t missing_range_offsets;
    size_t missing_ranges;
+   size_t null_rows;
    size_t size;
 
-   Layout(uint32_t num_rows, uint32_t num_rows_with_missing, size_t num_missing_ranges)
+   Layout(
+      uint32_t num_rows,
+      uint32_t num_rows_with_missing,
+      size_t num_missing_ranges,
+      uint32_t null_rows_payload_size
+   )
        : starts(alignUp(sizeof(HorizontalCoverageIndexHeader))),
          ends(alignUp(starts + (num_rows * sizeof(uint32_t)))),
          rows_with_missing(alignUp(ends + (num_rows * sizeof(uint32_t)))),
@@ -125,7 +131,20 @@ struct Layout {
          missing_ranges(
             alignUp(missing_range_offsets + ((num_rows_with_missing + 1UL) * sizeof(uint32_t)))
          ),
-         size(missing_ranges + (num_missing_ranges * sizeof(MissingRange))) {}
+         null_rows(alignUp(missing_ranges + (num_missing_ranges * sizeof(MissingRange)))),
+         size(null_rows + null_rows_payload_size) {}
+
+   /// The layout of the blob `header` describes.
+   static Layout of(const HorizontalCoverageIndexHeader& header) {
+      // Only called once the missing ranges are known to fit into the buffer, so that their
+      // number fits into a `size_t` even where it is 32 bits wide (wasm32).
+      return Layout{
+         header.num_rows,
+         header.num_rows_with_missing,
+         static_cast<size_t>(header.num_missing_ranges),
+         header.null_rows_payload_size,
+      };
+   }
 };
 
 /// Sets bit `row` of `bitset` for every row where `starts[row] <= position < ends[row]`, returning
@@ -152,20 +171,10 @@ bool rangesContain(std::span<const MissingRange> ranges, uint32_t position) {
 
 }  // namespace
 
-size_t HorizontalCoverageIndex::blobSize(
-   uint32_t num_rows,
-   uint32_t num_rows_with_missing,
-   size_t num_missing_ranges
-) {
-   return Layout{num_rows, num_rows_with_missing, num_missing_ranges}.size;
-}
-
 HorizontalCoverageIndex::HorizontalCoverageIndex(const common::Buffer& buffer)
     : header(buffer.view<HorizontalCoverageIndexHeader>(0, 1)[0]) {
-   // `fromBuffer` checked that the missing ranges fit into the buffer, so their number fits into
-   // a `size_t` even where it is 32 bits wide (wasm32).
+   const auto layout = Layout::of(header);
    const auto num_missing_ranges = static_cast<size_t>(header.num_missing_ranges);
-   const Layout layout{header.num_rows, header.num_rows_with_missing, num_missing_ranges};
    starts_ = buffer.view<uint32_t>(layout.starts, header.num_rows);
    ends_ = buffer.view<uint32_t>(layout.ends, header.num_rows);
    rows_with_missing =
@@ -173,6 +182,11 @@ HorizontalCoverageIndex::HorizontalCoverageIndex(const common::Buffer& buffer)
    missing_range_offsets =
       buffer.view<uint32_t>(layout.missing_range_offsets, header.num_rows_with_missing + 1UL);
    missing_ranges = buffer.view<MissingRange>(layout.missing_ranges, num_missing_ranges);
+   null_rows_ = roaring_util::RoaringContainerView::fromPayload(
+      header.null_rows_type,
+      header.num_null_rows,
+      buffer.bytes().subspan(layout.null_rows, header.null_rows_payload_size)
+   );
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
@@ -198,24 +212,43 @@ HorizontalCoverageIndex HorizontalCoverageIndex::fromBuffer(const common::Buffer
       header.num_rows > (1U << 16) || header.num_rows_with_missing > header.num_rows ||
       header.num_missing_ranges > buffer.size() ||
       // Checked first, so that the number of missing ranges fits into a `size_t` here.
-      blobSize(
-         header.num_rows,
-         header.num_rows_with_missing,
-         static_cast<size_t>(header.num_missing_ranges)
-      ) != buffer.size()
+      Layout::of(header).size != buffer.size()
    ) {
       fail(
          fmt::format(
-            "{} rows, {} of them with {} missing ranges, do not match {} bytes",
+            "{} rows, {} of them with {} missing ranges, and {} bytes of null rows do not match {} "
+            "bytes",
             header.num_rows,
             header.num_rows_with_missing,
             header.num_missing_ranges,
+            header.null_rows_payload_size,
             buffer.size()
+         )
+      );
+   }
+   const auto null_rows = roaring_util::RoaringContainerView::fromUntrustedPayload(
+      header.null_rows_type,
+      header.num_null_rows,
+      buffer.bytes().subspan(Layout::of(header).null_rows, header.null_rows_payload_size)
+   );
+   if (!null_rows.has_value()) {
+      fail(fmt::format("the null rows are not a valid container: {}", null_rows.error()));
+   }
+   if (!null_rows->empty() && null_rows->maximum() >= header.num_rows) {
+      fail(
+         fmt::format(
+            "the null row {} is not a row of the {} rows", null_rows->maximum(), header.num_rows
          )
       );
    }
 
    HorizontalCoverageIndex index{buffer};
+   for (const uint16_t row : index.nullRows()) {
+      const auto [start, end] = index.coverageRange(row);
+      if (start != end) {
+         fail(fmt::format("the null row {} covers [{}, {})", row, start, end));
+      }
+   }
 
    HorizontalCoverageIndexHeader envelope;
    for (uint32_t row = 0; row < header.num_rows; ++row) {
@@ -417,6 +450,11 @@ void HorizontalCoverageIndexBuilder::addRow(
    missing_range_offsets.push_back(static_cast<uint32_t>(missing_ranges.size()));
 }
 
+void HorizontalCoverageIndexBuilder::addNullRow() {
+   null_rows.push_back(static_cast<uint16_t>(numRows()));
+   addRow(0, 0, std::span<const uint32_t>{});
+}
+
 common::Buffer HorizontalCoverageIndexBuilder::finish() && {
    HorizontalCoverageIndexHeader header;
    header.num_rows = static_cast<uint32_t>(starts.size());
@@ -429,7 +467,19 @@ common::Buffer HorizontalCoverageIndexBuilder::finish() && {
       header.max_end = std::max(header.max_end, ends[row]);
    }
 
-   const Layout layout{header.num_rows, header.num_rows_with_missing, missing_ranges.size()};
+   auto null_container =
+      roaring_util::RoaringContainer::withCapacity(static_cast<int32_t>(null_rows.size()));
+   for (const uint16_t row : null_rows) {
+      null_container.add(row);
+   }
+   null_container.runOptimizeAndShrink();
+   const roaring_util::RoaringContainerView null_view{null_container};
+   const auto null_payload = null_view.payload();
+   header.num_null_rows = null_view.getCardinality();
+   header.null_rows_payload_size = static_cast<uint32_t>(null_payload.size());
+   header.null_rows_type = null_view.getType();
+
+   const auto layout = Layout::of(header);
    common::BufferBuilder buffer{layout.size};
    buffer.write(0, std::span{&header, 1});
    buffer.write(layout.starts, std::span{starts});
@@ -437,6 +487,7 @@ common::Buffer HorizontalCoverageIndexBuilder::finish() && {
    buffer.write(layout.rows_with_missing, std::span{rows_with_missing});
    buffer.write(layout.missing_range_offsets, std::span{missing_range_offsets});
    buffer.write(layout.missing_ranges, std::span{missing_ranges});
+   buffer.write(layout.null_rows, null_payload);
    auto result = std::move(buffer).finish();
    if constexpr (RHYDB_DEBUG_ASSERTIONS) {
       static_cast<void>(HorizontalCoverageIndex::fromBuffer(result));

@@ -1,8 +1,10 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -44,12 +46,21 @@ struct HorizontalCoverageIndexHeader {
    uint32_t max_start = 0;
    uint32_t min_end = UINT32_MAX;
    uint32_t max_end = 0;
+   /// The null rows, stored as the payload of a roaring container of `null_rows_type` holding
+   /// `num_null_rows` values.
+   uint32_t num_null_rows = 0;
+   uint32_t null_rows_payload_size = 0;
+   roaring_util::ContainerType null_rows_type = roaring_util::ContainerType::ARRAY;
+   std::array<uint8_t, 7> reserved{};
 };
-static_assert(sizeof(HorizontalCoverageIndexHeader) == 40);
+static_assert(sizeof(HorizontalCoverageIndexHeader) == 56);
+// No padding, so that every byte of a written header is defined
+static_assert(std::has_unique_object_representations_v<HorizontalCoverageIndexHeader>);
 
 /// The horizontal coverage index of a single 2^16-row ingestion chunk: for every row, the covered
-/// `[start, end)` range of its sequence and the missing (N) positions within that range. A row
-/// covers a position iff the position lies in its range and is not one of its missing positions.
+/// `[start, end)` range of its sequence and the missing (N) positions within that range, and which
+/// rows are null. A row covers a position iff the position lies in its range and is not one of its
+/// missing positions. A null row covers no position: its range is empty.
 ///
 /// It is stored as one immutable, position-independent binary blob. After the header follow these
 /// sections, each starting at a 64-byte aligned offset, in this order:
@@ -59,7 +70,11 @@ static_assert(sizeof(HorizontalCoverageIndexHeader) == 40);
 ///    rows_with_missing         uint32_t[num_rows_with_missing]      ascending row indexes
 ///    missing_range_offsets     uint32_t[num_rows_with_missing + 1]  into missing_ranges
 ///    missing_ranges            MissingRange[num_missing_ranges]     ascending, disjoint per row
+///    null_rows                 null_rows_payload_size bytes         a roaring container payload
 ///
+/// The null rows are stored in roaring's own representation (bitset words, array values or runs,
+/// see `RoaringContainerView::fromPayload`) of whichever type is the most compact, and viewed in
+/// place.
 /// Values are in native byte order. Since nothing in the blob is a pointer, loading an index is a
 /// plain read of its bytes into an aligned `common::Buffer` (or, later, a memory mapping of them),
 /// checked once with `fromBuffer`; after that, `viewTrusted` views it in O(1).
@@ -74,6 +89,7 @@ class HorizontalCoverageIndex {
    std::span<const uint32_t> rows_with_missing;
    std::span<const uint32_t> missing_range_offsets;
    std::span<const MissingRange> missing_ranges;
+   roaring_util::RoaringContainerView null_rows_;
 
    /// Views the sections of `buffer`, whose size must match its header's section lengths.
    explicit HorizontalCoverageIndex(const common::Buffer& buffer);
@@ -85,16 +101,10 @@ class HorizontalCoverageIndex {
   public:
    static constexpr size_t ALIGNMENT = common::Buffer::ALIGNMENT;
 
-   /// The size of an index blob with the given section lengths.
-   [[nodiscard]] static size_t blobSize(
-      uint32_t num_rows,
-      uint32_t num_rows_with_missing,
-      size_t num_missing_ranges
-   );
-
-   /// Views `buffer` as an index. Checks the header, the section lengths, the envelope and that
-   /// the missing ranges are sorted, disjoint and inside their row's covered range. Throws
-   /// `std::runtime_error` if `buffer` does not hold a valid index.
+   /// Views `buffer` as an index. Checks the header, the section lengths, the envelope, that the
+   /// missing ranges are sorted, disjoint and inside their row's covered range, and that the null
+   /// rows are a valid container (`RoaringContainerView::fromUntrustedPayload`) of rows with an
+   /// empty range. Throws `std::runtime_error` if `buffer` does not hold a valid index.
    [[nodiscard]] static HorizontalCoverageIndex fromBuffer(const common::Buffer& buffer);
 
    /// A view must not outlive its buffer.
@@ -143,6 +153,11 @@ class HorizontalCoverageIndex {
 
    [[nodiscard]] uint32_t numRowsWithMissing() const { return header.num_rows_with_missing; }
 
+   /// The null rows, a view into the buffer.
+   [[nodiscard]] roaring_util::RoaringContainerView nullRows() const { return null_rows_; }
+
+   [[nodiscard]] bool isNull(uint16_t row) const { return null_rows_.contains(row); }
+
    /// Whether `row` covers `position`.
    [[nodiscard]] bool covers(uint16_t row, uint32_t position) const;
 
@@ -171,6 +186,7 @@ class HorizontalCoverageIndexBuilder {
    std::vector<uint32_t> rows_with_missing;
    std::vector<uint32_t> missing_range_offsets{0};
    std::vector<MissingRange> missing_ranges;
+   std::vector<uint16_t> null_rows;
 
   public:
    /// Adds a row covering `coverage`'s range except for its missing positions; missing positions
@@ -187,7 +203,7 @@ class HorizontalCoverageIndexBuilder {
    void addRow(uint32_t start, uint32_t end, std::span<const MissingRange> missing_ranges);
 
    /// Adds a null row, which covers no position.
-   void addNullRow() { addRow(0, 0, std::span<const uint32_t>{}); }
+   void addNullRow();
 
    [[nodiscard]] uint32_t numRows() const { return static_cast<uint32_t>(starts.size()); }
 

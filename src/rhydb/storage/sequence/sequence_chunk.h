@@ -128,8 +128,8 @@ class SymbolSet {
 /// It bundles
 ///  - the chunk's `VerticalSequenceIndex` (for every position, the rows whose symbol differs from
 ///    the reference, one container per symbol),
-///  - its `HorizontalCoverageIndex` (every row's covered range and the missing positions within),
-///  - its null rows, and
+///  - its `HorizontalCoverageIndex` (every row's covered range and the missing positions within,
+///    and which rows are null), and
 ///  - the `SequenceReference` the rows are stored against.
 ///
 /// Rows are addressed by their index in the chunk (`uint16_t`). The text of a non-null row is the
@@ -138,17 +138,15 @@ class SymbolSet {
 /// covered range.
 ///
 /// Each index is a pointer-free blob in an immutable `common::Buffer`, which the chunk holds by
-/// `std::shared_ptr` next to the index (a view of the buffer). The null rows are a roaring
-/// container, also behind a `std::shared_ptr`. Copying a chunk thus only copies reference counts
-/// (and the views, which still point into the same buffers): the stored chunks of a column can be
-/// shared with their readers without copying their buffers. Nothing mutates a finished chunk;
-/// `SequenceChunkBuilder` creates new ones, and the `with...` functions return changed copies that
-/// share the unchanged buffers.
+/// `std::shared_ptr` next to the index (a view of the buffer). Copying a chunk thus only copies
+/// reference counts (and the views, which still point into the same buffers): the stored chunks of
+/// a column can be shared with their readers without copying their buffers. Nothing mutates a
+/// finished chunk; `SequenceChunkBuilder` creates new ones, and the `with...` functions return
+/// changed copies that share the unchanged buffers.
 class SequenceChunk {
    std::shared_ptr<const SequenceReference> reference_;
    std::shared_ptr<const common::Buffer> mutations_buffer;
    std::shared_ptr<const common::Buffer> coverage_buffer;
-   std::shared_ptr<const roaring_util::RoaringContainer> null_rows_;
 
   public:
    /// A chunk of the index blobs `mutations` (a `VerticalSequenceIndex`) and `coverage` (a
@@ -157,14 +155,13 @@ class SequenceChunk {
    SequenceChunk(
       std::shared_ptr<const SequenceReference> reference,
       std::shared_ptr<const common::Buffer> mutations,
-      std::shared_ptr<const common::Buffer> coverage,
-      std::shared_ptr<const roaring_util::RoaringContainer> null_rows
+      std::shared_ptr<const common::Buffer> coverage
    );
 
-   /// Checks the index blobs (`fromBuffer`) and that the parts fit together: the null rows are rows
-   /// of the chunk with an empty covered range, and every symbol stored is stored for rows of the
-   /// chunk and lies within the reference and its alphabet. Throws `std::runtime_error` otherwise.
-   /// O(stored containers + rows).
+   /// Checks the index blobs (`fromBuffer`) and that the parts fit together: every symbol stored
+   /// is stored for rows of the chunk and lies within the reference and its alphabet, and no row
+   /// is covered beyond the reference. Throws `std::runtime_error` otherwise. O(size of the
+   /// blobs).
    void validate() const;
 
    [[nodiscard]] uint32_t numRows() const { return coverage().numRows(); }
@@ -199,14 +196,15 @@ class SequenceChunk {
       return coverage_buffer;
    }
 
+   /// The null rows, a view into `*coverageBuffer()`.
    [[nodiscard]] roaring_util::RoaringContainerView nullRows() const {
-      return roaring_util::RoaringContainerView{*null_rows_};
+      return coverage().nullRows();
    }
 
-   [[nodiscard]] bool isNull(uint16_t row) const { return null_rows_->contains(row); }
+   [[nodiscard]] bool isNull(uint16_t row) const { return coverage().isNull(row); }
 
-   /// A copy stored against `reference` with the vertical index blob `mutations`; the coverage and
-   /// null rows are shared with this chunk.
+   /// A copy stored against `reference` with the vertical index blob `mutations`; the coverage
+   /// (and with it the null rows) is shared with this chunk.
    [[nodiscard]] SequenceChunk withMutations(
       std::shared_ptr<const SequenceReference> reference,
       std::shared_ptr<const common::Buffer> mutations
@@ -215,7 +213,7 @@ class SequenceChunk {
    /// The same rows stored against `reference` instead, which must have the same alphabet and
    /// length: wherever the two references differ, the rows carrying the old reference symbol come
    /// to store it, and the rows storing the new reference symbol no longer do. Shares the coverage
-   /// and null rows with this chunk, and the vertical index too if nothing changes in it.
+   /// with this chunk, and the vertical index too if nothing changes in it.
    [[nodiscard]] SequenceChunk rebasedOnto(
       std::shared_ptr<const SequenceReference> reference
    ) const;
@@ -239,7 +237,6 @@ class SequenceChunk {
    void save(Archive& archive) const {
       archive << *mutations_buffer;
       archive << *coverage_buffer;
-      archive << *null_rows_;
    }
 
    /// Reads a chunk that `save` wrote, stored against `reference`, and validates it. Throws
@@ -251,15 +248,12 @@ class SequenceChunk {
    ) {
       common::Buffer mutations;
       common::Buffer coverage;
-      auto null_rows = roaring_util::RoaringContainer::withCapacity(0);
       archive >> mutations;
       archive >> coverage;
-      archive >> null_rows;
       SequenceChunk chunk{
          std::move(reference),
          std::make_shared<const common::Buffer>(std::move(mutations)),
          std::make_shared<const common::Buffer>(std::move(coverage)),
-         std::make_shared<const roaring_util::RoaringContainer>(std::move(null_rows)),
       };
       chunk.validate();
       return chunk;
@@ -272,7 +266,6 @@ class SequenceChunkBuilder {
    HorizontalCoverageIndexBuilder coverage;
    /// Per position, `symbol << 16 | row` of every stored symbol, in row order. Sized lazily.
    std::vector<std::vector<uint32_t>> mutations_by_position;
-   std::vector<uint16_t> null_rows;
 
   public:
    explicit SequenceChunkBuilder(std::shared_ptr<const SequenceReference> reference);

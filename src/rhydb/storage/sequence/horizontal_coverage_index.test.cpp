@@ -65,6 +65,9 @@ void expectExampleContent(const HorizontalCoverageIndex& index) {
    EXPECT_EQ(std::pair(ranges[2].begin, ranges[2].end), std::pair(39U, 40U));
    EXPECT_TRUE(index.missingRanges(1).empty());
    EXPECT_TRUE(index.missingRanges(2).empty());
+   EXPECT_THAT(rowsIn(index.nullRows().toOwning()), ElementsAre(1));
+   EXPECT_TRUE(index.isNull(1));
+   EXPECT_FALSE(index.isNull(2));
 
    EXPECT_THAT(rowsIn(index.coveredRows(19)), ElementsAre(0, 2));
    EXPECT_THAT(rowsIn(index.coveredRows(22)), ElementsAre(2));
@@ -227,6 +230,34 @@ TEST(HorizontalCoverageIndex, collapsesMissingPositionsIntoRangesAndRereadsInPla
    EXPECT_LT(starts, copy.bytes().data() + copy.size());
 }
 
+// The null rows are stored as whichever container is the most compact, and reread in place.
+TEST(HorizontalCoverageIndex, storesTheNullRowsAsAnyContainerType) {
+   using roaring_util::ContainerType;
+   constexpr uint32_t NUM_ROWS = 10000;
+   const std::vector<std::pair<std::function<bool(uint32_t)>, ContainerType>> cases{
+      {[](uint32_t /*row*/) { return false; }, ContainerType::ARRAY},
+      {[](uint32_t row) { return row % 100 == 7; }, ContainerType::ARRAY},
+      {[](uint32_t row) { return row % 2 == 0; }, ContainerType::BITSET},
+      {[](uint32_t row) { return row >= 5000; }, ContainerType::RUN},
+   };
+   for (const auto& [is_null, type] : cases) {
+      HorizontalCoverageIndexBuilder builder;
+      std::vector<uint16_t> null_rows;
+      for (uint32_t row = 0; row < NUM_ROWS; ++row) {
+         if (is_null(row)) {
+            builder.addNullRow();
+            null_rows.push_back(static_cast<uint16_t>(row));
+         } else {
+            builder.addRow(0, 0, std::span<const uint32_t>{});
+         }
+      }
+      const auto copy = copyOf(std::move(builder).finish().bytes());
+      const auto index = HorizontalCoverageIndex::fromBuffer(copy);
+      EXPECT_EQ(index.nullRows().getType(), type);
+      EXPECT_EQ(rowsIn(index.nullRows().toOwning()), null_rows);
+   }
+}
+
 TEST(HorizontalCoverageIndex, emptyIndexHasNoRowsAndAnEmptyEnvelope) {
    const auto buffer = HorizontalCoverageIndexBuilder{}.finish();
    const auto index = HorizontalCoverageIndex::fromBuffer(buffer);
@@ -272,6 +303,21 @@ TEST(HorizontalCoverageIndex, matchesTheRowsItWasBuiltFrom) {
    EXPECT_EQ(computeCoverageCardinalities(pointers, LENGTH), expected);
 }
 
+namespace {
+
+/// The offset of the missing ranges in the blob of `exampleBuffer()`: its 3 ranges are the
+/// 64-byte aligned section before the one of its null rows, the single row 1.
+size_t missingRangesOffset(const std::vector<std::byte>& bytes) {
+   return bytes.size() - sizeof(uint16_t) - HorizontalCoverageIndex::ALIGNMENT;
+}
+
+/// Makes `row` the null row of the blob of `exampleBuffer()`.
+void setNullRow(std::vector<std::byte>& bytes, uint16_t row) {
+   std::memcpy(bytes.data() + bytes.size() - sizeof(row), &row, sizeof(row));
+}
+
+}  // namespace
+
 TEST(HorizontalCoverageIndex, rejectsMalformedBytes) {
    const auto original_buffer = exampleBuffer();
    const std::vector<std::byte> original{
@@ -295,12 +341,18 @@ TEST(HorizontalCoverageIndex, rejectsMalformedBytes) {
       {
          [](auto& bytes) {
             const MissingRange bad{.begin = 5, .end = 6};
-            std::memcpy(
-               bytes.data() + bytes.size() - (3 * sizeof(MissingRange)), &bad, sizeof(bad)
-            );
+            std::memcpy(bytes.data() + missingRangesOffset(bytes), &bad, sizeof(bad));
          },
          "not sorted, disjoint and covered",
       },
+      // The null rows, an array container holding row 1 at the end of the blob
+      {[](auto& bytes) { setNullRow(bytes, 0); }, "the null row 0 covers [10, 40)"},
+      {[](auto& bytes) { setNullRow(bytes, 3); }, "the null row 3 is not a row"},
+      {
+         header_change([](auto& header) { header.num_null_rows = 2; }),
+         "the null rows are not a valid container",
+      },
+      {header_change([](auto& header) { header.null_rows_payload_size = 4; }), "do not match"},
    };
    for (const auto& [corrupt, message] : cases) {
       auto bytes = original;

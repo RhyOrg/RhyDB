@@ -125,17 +125,14 @@ std::shared_ptr<const SequenceReference> SequenceReference::withSymbolsReplaced(
 SequenceChunk::SequenceChunk(
    std::shared_ptr<const SequenceReference> reference,
    std::shared_ptr<const common::Buffer> mutations,
-   std::shared_ptr<const common::Buffer> coverage,
-   std::shared_ptr<const roaring_util::RoaringContainer> null_rows
+   std::shared_ptr<const common::Buffer> coverage
 )
     : reference_(std::move(reference)),
       mutations_buffer(std::move(mutations)),
-      coverage_buffer(std::move(coverage)),
-      null_rows_(std::move(null_rows)) {
+      coverage_buffer(std::move(coverage)) {
    RHYDB_ASSERT(reference_ != nullptr);
    assertNotNull(mutations_buffer);
    assertNotNull(coverage_buffer);
-   RHYDB_ASSERT(null_rows_ != nullptr);
    if constexpr (RHYDB_DEBUG_ASSERTIONS) {
       validate();
    }
@@ -184,22 +181,13 @@ void SequenceChunk::validate() const {
          )
       );
    }
-   for (const uint16_t row : nullRows()) {
-      if (row >= coverage.numRows()) {
-         fail(fmt::format("the null row {} is not a row of the {} rows", row, coverage.numRows()));
-      }
-      const auto [start, end] = coverage.coverageRange(row);
-      if (start != end) {
-         fail(fmt::format("the null row {} covers [{}, {})", row, start, end));
-      }
-   }
 }
 
 SequenceChunk SequenceChunk::withMutations(
    std::shared_ptr<const SequenceReference> reference,
    std::shared_ptr<const common::Buffer> mutations
 ) const {
-   return SequenceChunk{std::move(reference), std::move(mutations), coverage_buffer, null_rows_};
+   return SequenceChunk{std::move(reference), std::move(mutations), coverage_buffer};
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
@@ -290,16 +278,18 @@ SequenceChunk SequenceChunk::compacted(
       if (!compaction.map(row_id).has_value()) {
          continue;
       }
+      if (coverage.isNull(static_cast<uint16_t>(row))) {
+         coverage_builder.addNullRow();
+         continue;
+      }
       const auto [start, end] = coverage.coverageRange(static_cast<uint16_t>(row));
       coverage_builder.addRow(start, end, coverage.missingRanges(static_cast<uint16_t>(row)));
    }
 
-   auto null_rows = compaction.compacted(chunk_id, nullRows());
    return SequenceChunk{
       reference_,
       share(std::move(mutations_builder).finish()),
       share(std::move(coverage_builder).finish()),
-      std::make_shared<const roaring_util::RoaringContainer>(std::move(null_rows)),
    };
 }
 
@@ -368,7 +358,6 @@ void SequenceChunkBuilder::addText(std::string_view sequence, uint32_t offset) {
 }
 
 void SequenceChunkBuilder::addNullRow() {
-   null_rows.push_back(static_cast<uint16_t>(numRows()));
    coverage.addNullRow();
 }
 
@@ -396,18 +385,10 @@ SequenceChunk SequenceChunkBuilder::finish() && {
       std::vector<uint32_t>{}.swap(symbols_and_rows);
    }
 
-   auto null_container =
-      roaring_util::RoaringContainer::withCapacity(static_cast<int32_t>(null_rows.size()));
-   for (const uint16_t row : null_rows) {
-      null_container.add(row);
-   }
-   null_container.runOptimizeAndShrink();
-
    return SequenceChunk{
       std::move(reference),
       share(std::move(mutations_builder).finish()),
       share(std::move(coverage).finish()),
-      std::make_shared<const roaring_util::RoaringContainer>(std::move(null_container)),
    };
 }
 

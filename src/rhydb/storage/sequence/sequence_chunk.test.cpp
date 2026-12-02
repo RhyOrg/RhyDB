@@ -528,19 +528,6 @@ TEST(SequenceChunk, rejectsPartsThatDoNotFitTogether) {
          .validate(),
       std::runtime_error
    );
-   // A null row that covers positions
-   HorizontalCoverageIndexBuilder coverage;
-   coverage.addRow(0, 4, std::span<const uint32_t>{});
-   EXPECT_THROW(
-      (SequenceChunk{
-         SequenceReference::create<Nucleotide>("ACGT"),
-         std::make_shared<const common::Buffer>(VerticalSequenceIndexBuilder{}.finish()),
-         std::make_shared<const common::Buffer>(std::move(coverage).finish()),
-         std::make_shared<const RoaringContainer>(containerOf({0})),
-      }
-          .validate()),
-      std::runtime_error
-   );
    // A symbol stored for row 2 of a chunk of rows 0 and 1
    HorizontalCoverageIndexBuilder two_rows;
    two_rows.addRow(0, 4, std::span<const uint32_t>{});
@@ -552,7 +539,6 @@ TEST(SequenceChunk, rejectsPartsThatDoNotFitTogether) {
          SequenceReference::create<Nucleotide>("ACGT"),
          std::make_shared<const common::Buffer>(std::move(mutations).finish()),
          std::make_shared<const common::Buffer>(std::move(two_rows).finish()),
-         std::make_shared<const RoaringContainer>(RoaringContainer::withCapacity(0)),
       }
           .validate()),
       std::runtime_error
