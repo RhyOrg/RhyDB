@@ -14,6 +14,7 @@
 
 #include "rhydb/common/aligned_sequence.h"
 #include "rhydb/common/buffer.h"
+#include "rhydb/common/panic.h"
 #include "rhydb/roaring_util/roaring_container.h"
 #include "rhydb/storage/sequence/horizontal_coverage_index.h"
 #include "rhydb/storage/sequence/vertical_sequence_index.h"
@@ -109,9 +110,15 @@ class SymbolSet {
       return result;
    }
 
-   void add(uint8_t symbol) { mask |= uint32_t{1} << symbol; }
+   void add(uint8_t symbol) {
+      RHYDB_ASSERT_LT(size_t{symbol}, SequenceReference::MAX_SYMBOLS);
+      mask |= uint32_t{1} << symbol;
+   }
 
-   [[nodiscard]] bool contains(uint8_t symbol) const { return ((mask >> symbol) & 1U) != 0; }
+   [[nodiscard]] bool contains(uint8_t symbol) const {
+      RHYDB_ASSERT_LT(size_t{symbol}, SequenceReference::MAX_SYMBOLS);
+      return ((mask >> symbol) & 1U) != 0;
+   }
 
    [[nodiscard]] bool empty() const { return mask == 0; }
 };
