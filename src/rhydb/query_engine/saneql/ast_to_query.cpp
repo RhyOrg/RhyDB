@@ -1214,6 +1214,18 @@ std::vector<operators::MapNode::Assignment> parseGroupByFields(
    return group_by_fields;
 }
 
+/// Parses the aggregates of a record literal like {count:=count(), max_age:=max(age)}
+std::vector<operators::AggregateDefinition> parseAggregateDefinitions(
+   const ast::Expression& aggs,
+   const std::vector<schema::ColumnIdentifier>& schema
+) {
+   std::vector<operators::AggregateDefinition> aggregates;
+   for (const auto& field : std::get<ast::RecordLiteral>(aggs.value).fields) {
+      aggregates.push_back(parseAggregateDefinition(field, schema));
+   }
+   return aggregates;
+}
+
 GroupByArgs parseGroupBySpecs(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& child_schema,
@@ -1238,10 +1250,7 @@ GroupByArgs parseGroupBySpecs(
       std::holds_alternative<ast::RecordLiteral>(agg_expr.value),
       "group aggs must be a record literal like {count:=count()}"
    );
-   const auto& record = std::get<ast::RecordLiteral>(agg_expr.value);
-   for (const auto& field : record.fields) {
-      result.aggregates.push_back(parseAggregateDefinition(field, child_schema));
-   }
+   result.aggregates = parseAggregateDefinitions(agg_expr, child_schema);
 
    return result;
 }
@@ -1461,6 +1470,21 @@ operators::QueryNodePtr handleGroupBy(const BoundArguments& args, const Tables& 
    }
    return std::make_unique<operators::AggregateNode>(
       std::move(child), std::move(group_by_fields), std::move(aggregates)
+   );
+}
+
+/// `T.aggregate(aggs)` is `T.group(by:={}, aggs:=aggs)`: one output row, even for an empty input
+// NOLINTNEXTLINE(misc-no-recursion)
+operators::QueryNodePtr handleAggregate(const BoundArguments& args, const Tables& tables) {
+   auto child = convertExpression(args.at("input"), tables);
+   const auto& aggs = args.at("aggs");
+   CHECK_RHYDB_QUERY(
+      std::holds_alternative<ast::RecordLiteral>(aggs.value),
+      "aggregate aggs must be a non-empty record literal like {count:=count()}"
+   );
+   auto aggregates = parseAggregateDefinitions(aggs, child->getOutputSchema());
+   return std::make_unique<operators::AggregateNode>(
+      std::move(child), std::vector<schema::ColumnIdentifier>{}, std::move(aggregates)
    );
 }
 
@@ -2043,6 +2067,8 @@ FunctionRegistry::FunctionRegistry() {
    registerFunction("table", {{pos("rows")}}, handleTable);
 
    registerFunction("group", {{pos("input"), pos("by"), pos("aggs")}}, handleGroupBy);
+
+   registerFunction("aggregate", {{pos("input"), pos("aggs")}}, handleAggregate);
 
    registerFunction("project", {{pos("input"), pos("expressions")}}, handleProject);
 
