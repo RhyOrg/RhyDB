@@ -15,14 +15,13 @@ namespace rhydb::query_engine::operators {
 
 /// Placeholder for insertions action, resolved during pushdown.
 template <typename SymbolType>
-class UnresolvedInsertionsNode final : public QueryNode {
+class UnresolvedInsertionsNode final : public UnaryNode {
   public:
-   QueryNodePtr child;
-   std::vector<std::string> sequence_names;
-
    UnresolvedInsertionsNode(QueryNodePtr child, std::vector<std::string> sequence_names)
-       : child(std::move(child)),
-         sequence_names(std::move(sequence_names)) {}
+       : UnaryNode(std::move(child)),
+         sequence_names_(std::move(sequence_names)) {}
+
+   [[nodiscard]] const std::vector<std::string>& sequenceNames() const { return sequence_names_; }
 
    [[nodiscard]] std::vector<schema::ColumnIdentifier> getOutputSchema() const override {
       using IN = InsertionsNode<SymbolType>;
@@ -53,10 +52,13 @@ class UnresolvedInsertionsNode final : public QueryNode {
    [[nodiscard]] nlohmann::json toJson() const override {
       return {
          {"type", nodeKindToString(kind())},
-         {"sequenceNames", sequence_names},
-         {"child", child->toJson()},
+         {"sequenceNames", sequence_names_},
+         {"child", child().toJson()},
       };
    }
+
+  private:
+   std::vector<std::string> sequence_names_;
 };
 
 }  // namespace rhydb::query_engine::operators

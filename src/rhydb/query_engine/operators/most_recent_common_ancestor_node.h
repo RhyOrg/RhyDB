@@ -19,17 +19,17 @@ namespace rhydb::query_engine::operators {
 /// Finds most recent common ancestor for matching rows.
 class MostRecentCommonAncestorNode final : public QueryNode {
   public:
-   std::shared_ptr<storage::Table> table;
-   std::unique_ptr<scalar_expressions::ScalarExpression> filter;
-   std::string column_name;
-   bool print_nodes_not_in_tree;
-
    MostRecentCommonAncestorNode(
       std::shared_ptr<storage::Table> table,
       std::unique_ptr<scalar_expressions::ScalarExpression> filter,
       std::string column_name,
       bool print_nodes_not_in_tree
    );
+
+   [[nodiscard]] const std::shared_ptr<storage::Table>& table() const { return table_; }
+   [[nodiscard]] const scalar_expressions::ScalarExpression& filter() const { return *filter_; }
+   [[nodiscard]] const std::string& columnName() const { return column_name_; }
+   [[nodiscard]] bool printNodesNotInTree() const { return print_nodes_not_in_tree_; }
 
    [[nodiscard]] std::vector<schema::ColumnIdentifier> getOutputSchema() const override;
 
@@ -42,6 +42,12 @@ class MostRecentCommonAncestorNode final : public QueryNode {
    [[nodiscard]] NodeKind kind() const override { return NodeKind::MOST_RECENT_COMMON_ANCESTOR; }
 
    [[nodiscard]] nlohmann::json toJson() const override;
+
+  private:
+   std::shared_ptr<storage::Table> table_;
+   std::unique_ptr<scalar_expressions::ScalarExpression> filter_;
+   std::string column_name_;
+   bool print_nodes_not_in_tree_;
 };
 
 }  // namespace rhydb::query_engine::operators

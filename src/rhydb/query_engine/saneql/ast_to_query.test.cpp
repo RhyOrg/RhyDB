@@ -597,11 +597,11 @@ TEST(AstToQueryGroupBy, byIsComputedByMapBelowTheAggregate) {
       dynamic_cast<const rhydb::query_engine::operators::AggregateNode*>(query_tree.get());
    ASSERT_NE(aggregate, nullptr);
    const auto* map =
-      dynamic_cast<const rhydb::query_engine::operators::MapNode*>(aggregate->child.get());
+      dynamic_cast<const rhydb::query_engine::operators::MapNode*>(&aggregate->child());
    ASSERT_NE(map, nullptr);
-   ASSERT_EQ(map->assignments.size(), 2);
-   EXPECT_EQ(map->assignments[0].output_column.name, "date");
-   EXPECT_EQ(map->assignments[1].output_column.name, "isoWeek(date)");
+   ASSERT_EQ(map->assignments().size(), 2);
+   EXPECT_EQ(map->assignments()[0].output_column.name, "date");
+   EXPECT_EQ(map->assignments()[1].output_column.name, "isoWeek(date)");
 }
 
 TEST(AstToQueryGroupBy, duplicateScalarExpressionInByThrows) {

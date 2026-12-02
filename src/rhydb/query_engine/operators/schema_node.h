@@ -22,12 +22,10 @@ namespace rhydb::query_engine::operators {
 /// `project`) can be chained after it. `filter()` currently cannot, because it is
 /// only realizable when pushed into a table scan, and there is none above
 /// `schema()`.
-class SchemaNode final : public QueryNode {
+class SchemaNode final : public UnaryNode {
   public:
    static constexpr std::string_view FIELD_NAME_COLUMN = "fieldName";
    static constexpr std::string_view TYPE_COLUMN = "type";
-
-   QueryNodePtr child;
 
    explicit SchemaNode(QueryNodePtr child);
 

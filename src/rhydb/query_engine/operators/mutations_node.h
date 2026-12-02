@@ -21,6 +21,19 @@ namespace rhydb::query_engine::operators {
 template <typename SymbolType>
 class MutationsNode final : public QueryNode {
   public:
+   MutationsNode(
+      std::shared_ptr<storage::Table> table,
+      std::unique_ptr<scalar_expressions::ScalarExpression> filter,
+      std::vector<schema::ColumnIdentifier> sequence_columns,
+      double min_proportion,
+      std::vector<std::string_view> fields
+   )
+       : table_(std::move(table)),
+         filter_(std::move(filter)),
+         sequence_columns_(std::move(sequence_columns)),
+         min_proportion_(min_proportion),
+         fields_(std::move(fields)) {}
+
    constexpr static std::string_view MUTATION_FROM_FIELD_NAME = "mutationFrom";
    constexpr static std::string_view MUTATION_TO_FIELD_NAME = "mutationTo";
    constexpr static std::string_view POSITION_FIELD_NAME = "position";
@@ -38,47 +51,36 @@ class MutationsNode final : public QueryNode {
       COUNT_FIELD_NAME,
    };
 
-   std::shared_ptr<storage::Table> table;
-   std::unique_ptr<scalar_expressions::ScalarExpression> filter;
-   std::vector<schema::ColumnIdentifier> sequence_columns;
-   double min_proportion;
-   std::vector<std::string_view> fields;
-
-   MutationsNode(
-      std::shared_ptr<storage::Table> table,
-      std::unique_ptr<scalar_expressions::ScalarExpression> filter,
-      std::vector<schema::ColumnIdentifier> sequence_columns,
-      double min_proportion,
-      std::vector<std::string_view> fields
-   )
-       : table(std::move(table)),
-         filter(std::move(filter)),
-         sequence_columns(std::move(sequence_columns)),
-         min_proportion(min_proportion),
-         fields(std::move(fields)) {}
+   [[nodiscard]] const std::shared_ptr<storage::Table>& table() const { return table_; }
+   [[nodiscard]] const scalar_expressions::ScalarExpression& filter() const { return *filter_; }
+   [[nodiscard]] const std::vector<schema::ColumnIdentifier>& sequenceColumns() const {
+      return sequence_columns_;
+   }
+   [[nodiscard]] double minProportion() const { return min_proportion_; }
+   [[nodiscard]] const std::vector<std::string_view>& fields() const { return fields_; }
 
    [[nodiscard]] std::vector<schema::ColumnIdentifier> getOutputSchema() const override {
       using rhydb::schema::DataType;
       std::vector<schema::ColumnIdentifier> output_fields;
-      if (std::ranges::find(fields, MUTATION_FROM_FIELD_NAME) != fields.end()) {
+      if (std::ranges::find(fields_, MUTATION_FROM_FIELD_NAME) != fields_.end()) {
          output_fields.emplace_back(std::string(MUTATION_FROM_FIELD_NAME), DataType::STRING);
       }
-      if (std::ranges::find(fields, MUTATION_TO_FIELD_NAME) != fields.end()) {
+      if (std::ranges::find(fields_, MUTATION_TO_FIELD_NAME) != fields_.end()) {
          output_fields.emplace_back(std::string(MUTATION_TO_FIELD_NAME), DataType::STRING);
       }
-      if (std::ranges::find(fields, SEQUENCE_FIELD_NAME) != fields.end()) {
+      if (std::ranges::find(fields_, SEQUENCE_FIELD_NAME) != fields_.end()) {
          output_fields.emplace_back(std::string(SEQUENCE_FIELD_NAME), DataType::STRING);
       }
-      if (std::ranges::find(fields, POSITION_FIELD_NAME) != fields.end()) {
+      if (std::ranges::find(fields_, POSITION_FIELD_NAME) != fields_.end()) {
          output_fields.emplace_back(std::string(POSITION_FIELD_NAME), DataType::INT32);
       }
-      if (std::ranges::find(fields, PROPORTION_FIELD_NAME) != fields.end()) {
+      if (std::ranges::find(fields_, PROPORTION_FIELD_NAME) != fields_.end()) {
          output_fields.emplace_back(std::string(PROPORTION_FIELD_NAME), DataType::FLOAT);
       }
-      if (std::ranges::find(fields, COVERAGE_FIELD_NAME) != fields.end()) {
+      if (std::ranges::find(fields_, COVERAGE_FIELD_NAME) != fields_.end()) {
          output_fields.emplace_back(std::string(COVERAGE_FIELD_NAME), DataType::INT32);
       }
-      if (std::ranges::find(fields, COUNT_FIELD_NAME) != fields.end()) {
+      if (std::ranges::find(fields_, COUNT_FIELD_NAME) != fields_.end()) {
          output_fields.emplace_back(std::string(COUNT_FIELD_NAME), DataType::INT32);
       }
       return output_fields;
@@ -99,6 +101,13 @@ class MutationsNode final : public QueryNode {
    }
 
    [[nodiscard]] nlohmann::json toJson() const override;
+
+  private:
+   std::shared_ptr<storage::Table> table_;
+   std::unique_ptr<scalar_expressions::ScalarExpression> filter_;
+   std::vector<schema::ColumnIdentifier> sequence_columns_;
+   double min_proportion_;
+   std::vector<std::string_view> fields_;
 };
 
 }  // namespace rhydb::query_engine::operators

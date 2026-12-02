@@ -70,12 +70,12 @@ TEST(SelectKRewritePass, combinesFetchAboveOrderByIntoOrderByWithLimit) {
    ASSERT_EQ(result->kind(), operators::NodeKind::ORDER_BY_WITH_LIMIT);
    auto* combined = dynamic_cast<operators::OrderByWithLimitNode*>(result.get());
    ASSERT_NE(combined, nullptr);
-   EXPECT_EQ(combined->limit, 5);
-   EXPECT_EQ(combined->offset, 2);
-   ASSERT_EQ(combined->fields.size(), 1);
-   EXPECT_EQ(combined->fields.at(0).field.name, "id");
-   EXPECT_TRUE(combined->fields.at(0).ascending);
-   EXPECT_EQ(combined->child->kind(), operators::NodeKind::TABLE_SCAN);
+   EXPECT_EQ(combined->limit(), 5);
+   EXPECT_EQ(combined->offset(), 2);
+   ASSERT_EQ(combined->fields().size(), 1);
+   EXPECT_EQ(combined->fields().at(0).field.name, "id");
+   EXPECT_TRUE(combined->fields().at(0).ascending);
+   EXPECT_EQ(combined->child().kind(), operators::NodeKind::TABLE_SCAN);
 }
 
 TEST(SelectKRewritePass, combinesFetchWithoutOffset) {
@@ -85,8 +85,8 @@ TEST(SelectKRewritePass, combinesFetchWithoutOffset) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::ORDER_BY_WITH_LIMIT);
    auto* combined = dynamic_cast<operators::OrderByWithLimitNode*>(result.get());
-   EXPECT_EQ(combined->limit, 5);
-   EXPECT_EQ(combined->offset, std::nullopt);
+   EXPECT_EQ(combined->limit(), 5);
+   EXPECT_EQ(combined->offset(), std::nullopt);
 }
 
 TEST(SelectKRewritePass, doesNotCombineOffsetOnlyFetch) {
@@ -107,9 +107,9 @@ TEST(SelectKRewritePass, combinesRandomizeOrderBy) {
    ASSERT_EQ(result->kind(), operators::NodeKind::ORDER_BY_WITH_LIMIT);
    auto* combined = dynamic_cast<operators::OrderByWithLimitNode*>(result.get());
    ASSERT_NE(combined, nullptr);
-   EXPECT_EQ(combined->limit, 5);
-   EXPECT_TRUE(combined->fields.empty());
-   EXPECT_EQ(combined->randomize_seed, 42U);
+   EXPECT_EQ(combined->limit(), 5);
+   EXPECT_TRUE(combined->fields().empty());
+   EXPECT_EQ(combined->randomizeSeed(), 42U);
 }
 
 TEST(SelectKRewritePass, doesNotCombineOrderByWithoutFields) {
@@ -143,10 +143,11 @@ TEST(SelectKRewritePass, pushesPrefixFetchBelowWithOrdinalityAndCombines) {
    ASSERT_EQ(result->kind(), operators::NodeKind::WITH_ORDINALITY);
    auto* ordinality = dynamic_cast<operators::WithOrdinalityNode*>(result.get());
    ASSERT_NE(ordinality, nullptr);
-   ASSERT_EQ(ordinality->child->kind(), operators::NodeKind::ORDER_BY_WITH_LIMIT);
-   auto* combined = dynamic_cast<operators::OrderByWithLimitNode*>(ordinality->child.get());
-   EXPECT_EQ(combined->limit, 5);
-   EXPECT_EQ(combined->offset, std::nullopt);
+   ASSERT_EQ(ordinality->child().kind(), operators::NodeKind::ORDER_BY_WITH_LIMIT);
+   const auto* combined =
+      dynamic_cast<const operators::OrderByWithLimitNode*>(&ordinality->child());
+   EXPECT_EQ(combined->limit(), 5);
+   EXPECT_EQ(combined->offset(), std::nullopt);
 }
 
 // An offset changes which rows survive the limit, so numbering must stay above the fetch: the node
@@ -160,5 +161,5 @@ TEST(SelectKRewritePass, doesNotPushFetchWithOffsetBelowWithOrdinality) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::FETCH);
    auto* outer_fetch = dynamic_cast<operators::FetchNode*>(result.get());
-   EXPECT_EQ(outer_fetch->child->kind(), operators::NodeKind::WITH_ORDINALITY);
+   EXPECT_EQ(outer_fetch->child().kind(), operators::NodeKind::WITH_ORDINALITY);
 }

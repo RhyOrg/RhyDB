@@ -14,30 +14,29 @@ namespace rhydb::query_engine::operators {
 
 /// Placeholder for mutations action, resolved during pushdown.
 template <typename SymbolType>
-class UnresolvedMutationsNode final : public QueryNode {
+class UnresolvedMutationsNode final : public UnaryNode {
   public:
-   QueryNodePtr child;
-   std::vector<std::string> sequence_names;
-   double min_proportion;
-   std::vector<std::string> fields;
-
    UnresolvedMutationsNode(
       QueryNodePtr child,
       std::vector<std::string> sequence_names,
       double min_proportion,
       std::vector<std::string> fields
    )
-       : child(std::move(child)),
-         sequence_names(std::move(sequence_names)),
-         min_proportion(min_proportion),
-         fields(std::move(fields)) {}
+       : UnaryNode(std::move(child)),
+         sequence_names_(std::move(sequence_names)),
+         min_proportion_(min_proportion),
+         fields_(std::move(fields)) {}
+
+   [[nodiscard]] const std::vector<std::string>& sequenceNames() const { return sequence_names_; }
+   [[nodiscard]] double minProportion() const { return min_proportion_; }
+   [[nodiscard]] const std::vector<std::string>& fields() const { return fields_; }
 
    [[nodiscard]] std::vector<schema::ColumnIdentifier> getOutputSchema() const override {
       using rhydb::schema::DataType;
       using MN = MutationsNode<SymbolType>;
-      const bool include_all = fields.empty();
+      const bool include_all = fields_.empty();
       auto has = [&](std::string_view name) -> bool {
-         return include_all || std::ranges::find(fields, name) != fields.end();
+         return include_all || std::ranges::find(fields_, name) != fields_.end();
       };
       std::vector<schema::ColumnIdentifier> output_fields;
       if (has(MN::MUTATION_FROM_FIELD_NAME)) {
@@ -83,12 +82,17 @@ class UnresolvedMutationsNode final : public QueryNode {
    [[nodiscard]] nlohmann::json toJson() const override {
       return {
          {"type", nodeKindToString(kind())},
-         {"sequenceNames", sequence_names},
-         {"minProportion", min_proportion},
-         {"fields", fields},
-         {"child", child->toJson()},
+         {"sequenceNames", sequence_names_},
+         {"minProportion", min_proportion_},
+         {"fields", fields_},
+         {"child", child().toJson()},
       };
    }
+
+  private:
+   std::vector<std::string> sequence_names_;
+   double min_proportion_;
+   std::vector<std::string> fields_;
 };
 
 }  // namespace rhydb::query_engine::operators

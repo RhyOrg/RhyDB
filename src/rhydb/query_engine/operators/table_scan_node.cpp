@@ -12,12 +12,12 @@ TableScanNode::TableScanNode(
    std::unique_ptr<scalar_expressions::ScalarExpression> filter,
    std::vector<schema::ColumnIdentifier> fields
 )
-    : table(std::move(table)),
-      filter(std::move(filter)),
-      fields(std::move(fields)) {}
+    : table_(std::move(table)),
+      filter_(std::move(filter)),
+      fields_(std::move(fields)) {}
 
 std::vector<schema::ColumnIdentifier> TableScanNode::getOutputSchema() const {
-   return fields;
+   return fields_;
 }
 
 arrow::Result<arrow::acero::ExecNode*> TableScanNode::addToExecPlan(
@@ -25,19 +25,19 @@ arrow::Result<arrow::acero::ExecNode*> TableScanNode::addToExecPlan(
    const std::map<schema::TableName, std::shared_ptr<storage::Table>>& /*tables*/,
    const config::QueryOptions& query_options
 ) const {
-   auto compiled_filter = compileFilter(filter, table);
+   auto compiled_filter = compileFilter(filter_, table_);
 
    return exec_node::makeTableScan(
-      &plan, fields, compiled_filter, table, query_options.materialization_cutoff
+      &plan, fields_, compiled_filter, table_, query_options.materialization_cutoff
    );
 }
 
 nlohmann::json TableScanNode::toJson() const {
    return {
       {"type", nodeKindToString(kind())},
-      {"table", table->logTable()},
-      {"filter", filter->toString()},
-      {"fields", columnsToJson(fields)},
+      {"table", table_->logTable()},
+      {"filter", filter_->toString()},
+      {"fields", columnsToJson(fields_)},
    };
 }
 
