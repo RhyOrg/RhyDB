@@ -75,7 +75,9 @@ PhyloSubtreeNode::PhyloSubtreeNode(
       filter_(std::move(filter)),
       column_name_(std::move(column_name)),
       print_nodes_not_in_tree_(print_nodes_not_in_tree),
-      contract_unary_nodes_(contract_unary_nodes) {}
+      contract_unary_nodes_(contract_unary_nodes) {
+   verifyColumnReferencesInDebugBuilds();
+}
 
 std::vector<schema::ColumnIdentifier> PhyloSubtreeNode::getOutputSchema() const {
    std::vector<schema::ColumnIdentifier> output_fields;
@@ -85,6 +87,10 @@ std::vector<schema::ColumnIdentifier> PhyloSubtreeNode::getOutputSchema() const 
    }
    output_fields.emplace_back("subtreeNewick", schema::DataType::STRING);
    return output_fields;
+}
+
+void PhyloSubtreeNode::verifyColumnReferences() const {
+   verifyColumnsProvided(*this, *filter_, filterableColumns(*table_));
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)

@@ -40,6 +40,8 @@ class OrderByNode final : public UnaryNode {
    [[nodiscard]] nlohmann::json toJson() const override;
 
   private:
+   void verifyColumnReferences() const override;
+
    std::vector<OrderByField> fields_;
    std::optional<uint32_t> randomize_seed_;
 };

@@ -51,6 +51,8 @@ class AggregateNode final : public UnaryNode {
    [[nodiscard]] nlohmann::json toJson() const override;
 
   private:
+   void verifyColumnReferences() const override;
+
    std::vector<schema::ColumnIdentifier> group_by_fields_;
    std::vector<AggregateDefinition> aggregates_;
 };

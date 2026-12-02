@@ -45,6 +45,8 @@ class FilterNode final : public UnaryNode {
    [[nodiscard]] nlohmann::json toJson() const override;
 
   private:
+   void verifyColumnReferences() const override;
+
    std::unique_ptr<scalar_expressions::ScalarExpression> filter_;
 };
 

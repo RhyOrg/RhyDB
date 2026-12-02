@@ -40,6 +40,10 @@ class SchemaNode final : public UnaryNode {
    [[nodiscard]] NodeKind kind() const override { return NodeKind::SCHEMA; }
 
    [[nodiscard]] nlohmann::json toJson() const override;
+
+  private:
+   // Reports its child's schema and references no column
+   void verifyColumnReferences() const override {}
 };
 
 }  // namespace rhydb::query_engine::operators

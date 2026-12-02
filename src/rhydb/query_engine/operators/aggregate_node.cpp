@@ -150,7 +150,9 @@ AggregateNode::AggregateNode(
 )
     : UnaryNode(std::move(child)),
       group_by_fields_(std::move(group_by_fields)),
-      aggregates_(std::move(aggregates)) {}
+      aggregates_(std::move(aggregates)) {
+   verifyColumnReferencesInDebugBuilds();
+}
 
 std::vector<schema::ColumnIdentifier> AggregateNode::getOutputSchema() const {
    auto output_fields = group_by_fields_;
@@ -158,6 +160,16 @@ std::vector<schema::ColumnIdentifier> AggregateNode::getOutputSchema() const {
       output_fields.emplace_back(agg.output_name, getType(agg));
    }
    return output_fields;
+}
+
+void AggregateNode::verifyColumnReferences() const {
+   const auto input = referenceableColumns(child());
+   verifyColumnsProvided(*this, group_by_fields_, input);
+   for (const auto& aggregate : aggregates_) {
+      if (aggregate.source_column.has_value()) {
+         verifyColumnProvided(*this, aggregate.source_column.value(), input);
+      }
+   }
 }
 
 arrow::Result<arrow::acero::ExecNode*> AggregateNode::addToExecPlan(

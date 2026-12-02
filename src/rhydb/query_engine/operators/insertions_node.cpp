@@ -109,6 +109,12 @@ arrow::Status addAggregatedInsertionsToInsertionCounts(
 }  // namespace
 
 template <typename SymbolType>
+void InsertionsNode<SymbolType>::verifyColumnReferences() const {
+   verifyColumnsProvided(*this, sequence_columns_, table_->schema->getColumnIdentifiers());
+   verifyColumnsProvided(*this, *filter_, filterableColumns(*table_));
+}
+
+template <typename SymbolType>
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
 arrow::Result<arrow::acero::ExecNode*> InsertionsNode<SymbolType>::addToExecPlan(
    arrow::acero::ExecPlan& plan,

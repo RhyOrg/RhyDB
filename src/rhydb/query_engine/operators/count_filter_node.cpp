@@ -27,12 +27,18 @@ CountFilterNode::CountFilterNode(
 )
     : table_(std::move(table)),
       filter_(std::move(filter)),
-      output_name_(std::move(output_name)) {}
+      output_name_(std::move(output_name)) {
+   verifyColumnReferencesInDebugBuilds();
+}
 
 std::vector<schema::ColumnIdentifier> CountFilterNode::getOutputSchema() const {
    std::vector<schema::ColumnIdentifier> output_fields;
    output_fields.emplace_back(output_name_, schema::DataType::INT64);
    return output_fields;
+}
+
+void CountFilterNode::verifyColumnReferences() const {
+   verifyColumnsProvided(*this, *filter_, filterableColumns(*table_));
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)

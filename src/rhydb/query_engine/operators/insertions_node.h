@@ -33,7 +33,9 @@ class InsertionsNode final : public QueryNode {
    )
        : table_(std::move(table)),
          filter_(std::move(filter)),
-         sequence_columns_(std::move(sequence_columns)) {}
+         sequence_columns_(std::move(sequence_columns)) {
+      verifyColumnReferencesInDebugBuilds();
+   }
 
    [[nodiscard]] const std::shared_ptr<storage::Table>& table() const { return table_; }
    [[nodiscard]] const scalar_expressions::ScalarExpression& filter() const { return *filter_; }
@@ -67,6 +69,8 @@ class InsertionsNode final : public QueryNode {
    [[nodiscard]] nlohmann::json toJson() const override;
 
   private:
+   void verifyColumnReferences() const override;
+
    std::shared_ptr<storage::Table> table_;
    std::unique_ptr<scalar_expressions::ScalarExpression> filter_;
    std::vector<schema::ColumnIdentifier> sequence_columns_;

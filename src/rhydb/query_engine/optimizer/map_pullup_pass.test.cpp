@@ -15,6 +15,7 @@
 #include "rhydb/query_engine/operators/order_by_node.h"
 #include "rhydb/query_engine/operators/project_node.h"
 #include "rhydb/query_engine/operators/table_scan_node.h"
+#include "rhydb/query_engine/operators/test_table.test.h"
 #include "rhydb/query_engine/order_by_field.h"
 #include "rhydb/query_engine/scalar_expressions/at.h"
 #include "rhydb/query_engine/scalar_expressions/comparison.h"
@@ -35,16 +36,11 @@ using rhydb::schema::DataType;
 
 namespace {
 
-std::shared_ptr<rhydb::storage::Table> makeTable() {
-   using rhydb::storage::column::ColumnMetadata;
-   using rhydb::storage::column::StringColumnMetadata;
-
-   ColumnIdentifier primary_key{.name = "id", .type = DataType::STRING};
-   std::map<ColumnIdentifier, std::shared_ptr<ColumnMetadata>> col_meta{
-      {primary_key, std::make_shared<StringColumnMetadata>(primary_key.name)},
-   };
-   auto schema = std::make_shared<rhydb::schema::TableSchema>(std::move(col_meta), primary_key);
-   return std::make_shared<rhydb::storage::Table>(rhydb::schema::TableName("data"), schema);
+/// A table holding no data with a primary key `id` and `columns`
+std::shared_ptr<rhydb::storage::Table> makeTable(
+   const std::vector<rhydb::schema::ColumnIdentifier>& columns = {}
+) {
+   return operators::test::tableWithColumns(columns, rhydb::schema::TableName("data"));
 }
 
 std::unique_ptr<scalar_expressions::ScalarExpression> trueFilter() {
@@ -53,7 +49,9 @@ std::unique_ptr<scalar_expressions::ScalarExpression> trueFilter() {
 
 operators::QueryNodePtr makeScan() {
    return std::make_unique<operators::TableScanNode>(
-      makeTable(), trueFilter(), std::vector<ColumnIdentifier>{}
+      makeTable(),
+      trueFilter(),
+      std::vector<ColumnIdentifier>{{.name = "id", .type = rhydb::schema::DataType::STRING}}
    );
 }
 
@@ -130,7 +128,7 @@ TEST(MapPullupPass, pullsDecompressMapUpThroughFetch) {
    });
    auto map = std::make_unique<operators::MapNode>(
       std::make_unique<operators::TableScanNode>(
-         makeTable(), trueFilter(), std::vector<ColumnIdentifier>{seq_column}
+         makeTable({seq_column}), trueFilter(), std::vector<ColumnIdentifier>{seq_column}
       ),
       std::move(assignments)
    );
@@ -217,7 +215,7 @@ TEST(MapPullupPass, mergesAtOverDecompressIntoOneMap) {
    });
    auto lower_map = std::make_unique<operators::MapNode>(
       std::make_unique<operators::TableScanNode>(
-         makeTable(), trueFilter(), std::vector<ColumnIdentifier>{seq_column}
+         makeTable({seq_column}), trueFilter(), std::vector<ColumnIdentifier>{seq_column}
       ),
       std::move(lower_assignments)
    );
@@ -274,7 +272,7 @@ TEST(MapPullupPass, doesNotMergeWhenUpperReferencesProducedColumnUnsubstitutably
    });
    auto lower_map = std::make_unique<operators::MapNode>(
       std::make_unique<operators::TableScanNode>(
-         makeTable(), trueFilter(), std::vector<ColumnIdentifier>{seq_column}
+         makeTable({seq_column}), trueFilter(), std::vector<ColumnIdentifier>{seq_column}
       ),
       std::move(lower_assignments)
    );

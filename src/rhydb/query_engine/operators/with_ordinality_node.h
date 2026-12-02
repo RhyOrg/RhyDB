@@ -34,6 +34,9 @@ class WithOrdinalityNode final : public UnaryNode {
    [[nodiscard]] nlohmann::json toJson() const override;
 
   private:
+   // The node only adds its ordinality column and references none of its input
+   void verifyColumnReferences() const override {}
+
    std::string column_name_;
 };
 

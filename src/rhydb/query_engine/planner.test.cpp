@@ -47,6 +47,9 @@ class ErrorQueryNode final : public operators::QueryNode {
    }
 
    [[nodiscard]] nlohmann::json toJson() const override { return {{"type", "ErrorQueryNode"}}; }
+
+  private:
+   void verifyColumnReferences() const override {}
 };
 
 TEST(PlannerPlanQuery, arrowErrorThrows) {

@@ -20,6 +20,7 @@
 #include "rhydb/query_engine/operators/order_by_with_limit_node.h"
 #include "rhydb/query_engine/operators/project_node.h"
 #include "rhydb/query_engine/operators/table_scan_node.h"
+#include "rhydb/query_engine/operators/test_table.test.h"
 #include "rhydb/query_engine/operators/union_all_node.h"
 #include "rhydb/query_engine/operators/unresolved_mutations_node.h"
 #include "rhydb/query_engine/operators/with_ordinality_node.h"
@@ -37,18 +38,11 @@ namespace scalar_expressions = rhydb::query_engine::scalar_expressions;
 
 namespace {
 
-std::shared_ptr<rhydb::storage::Table> makeTable() {
-   using rhydb::schema::ColumnIdentifier;
-   using rhydb::schema::DataType;
-   using rhydb::storage::column::ColumnMetadata;
-   using rhydb::storage::column::StringColumnMetadata;
-
-   ColumnIdentifier primary_key{.name = "id", .type = DataType::STRING};
-   std::map<ColumnIdentifier, std::shared_ptr<ColumnMetadata>> col_meta{
-      {primary_key, std::make_shared<StringColumnMetadata>(primary_key.name)},
-   };
-   auto schema = std::make_shared<rhydb::schema::TableSchema>(std::move(col_meta), primary_key);
-   return std::make_shared<rhydb::storage::Table>(rhydb::schema::TableName("data"), schema);
+/// A table holding no data with a primary key `id` and `columns`
+std::shared_ptr<rhydb::storage::Table> makeTable(
+   const std::vector<rhydb::schema::ColumnIdentifier>& columns = {}
+) {
+   return operators::test::tableWithColumns(columns, rhydb::schema::TableName("data"));
 }
 
 std::unique_ptr<scalar_expressions::ScalarExpression> makeDummyFilter() {
@@ -57,7 +51,11 @@ std::unique_ptr<scalar_expressions::ScalarExpression> makeDummyFilter() {
 
 operators::QueryNodePtr makeScan() {
    return std::make_unique<operators::TableScanNode>(
-      makeTable(), makeDummyFilter(), std::vector<rhydb::schema::ColumnIdentifier>{}
+      makeTable(),
+      makeDummyFilter(),
+      std::vector<rhydb::schema::ColumnIdentifier>{
+         {.name = "id", .type = rhydb::schema::DataType::STRING}
+      }
    );
 }
 
@@ -136,7 +134,7 @@ TEST(FilterPushdownPass, pushesFilterThroughDecompressMapIntoTableScan) {
 
    const ColumnIdentifier seq_column{.name = "seq", .type = DataType::nucleotideSequence(100)};
    auto scan = std::make_unique<operators::TableScanNode>(
-      makeTable(), makeDummyFilter(), std::vector<ColumnIdentifier>{seq_column}
+      makeTable({seq_column}), makeDummyFilter(), std::vector<ColumnIdentifier>{seq_column}
    );
 
    std::vector<operators::MapNode::Assignment> assignments;
@@ -174,10 +172,7 @@ TEST(FilterPushdownPass, doesNotPushFilterReferencingMapProducedColumnBelowMap) 
    using rhydb::schema::ColumnIdentifier;
    using rhydb::schema::DataType;
 
-   auto table = makeTable();
-   auto scan = std::make_unique<operators::TableScanNode>(
-      table, makeDummyFilter(), std::vector<ColumnIdentifier>{}
-   );
+   auto scan = makeScan();
 
    const ColumnIdentifier produced_column{.name = "x", .type = DataType::INT64};
    std::vector<operators::MapNode::Assignment> assignments;
@@ -212,10 +207,7 @@ TEST(FilterPushdownPass, pushesFilterReferencingPassThroughColumnBelowMap) {
    using rhydb::schema::ColumnIdentifier;
    using rhydb::schema::DataType;
 
-   auto table = makeTable();
-   auto scan = std::make_unique<operators::TableScanNode>(
-      table, makeDummyFilter(), std::vector<ColumnIdentifier>{}
-   );
+   auto scan = makeScan();
 
    const ColumnIdentifier produced_column{.name = "x", .type = DataType::INT64};
    std::vector<operators::MapNode::Assignment> assignments;
@@ -254,7 +246,9 @@ TEST(FilterPushdownPass, pushesFilterThroughTransparentDecompressMapIntoTableSca
       .type = DataType::nucleotideSequence(100),
    };
    auto scan = std::make_unique<operators::TableScanNode>(
-      makeTable(), makeDummyFilter(), std::vector<ColumnIdentifier>{compressed_column}
+      makeTable({compressed_column}),
+      makeDummyFilter(),
+      std::vector<ColumnIdentifier>{compressed_column}
    );
 
    std::vector<operators::MapNode::Assignment> assignments;
@@ -358,7 +352,7 @@ TEST(FilterPushdownPass, pushesFilterThroughProjectAndMapIntoTableScan) {
 TEST(FilterPushdownPass, pushesFilterThroughDeterministicOrderByIntoTableScan) {
    std::vector<rhydb::query_engine::OrderByField> fields;
    fields.push_back({
-      .field = {.name = "primaryKey", .type = rhydb::schema::DataType::STRING},
+      .field = {.name = "id", .type = rhydb::schema::DataType::STRING},
       .ascending = true,
    });
    auto order_by = std::make_unique<operators::OrderByNode>(

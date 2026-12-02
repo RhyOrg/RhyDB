@@ -78,7 +78,9 @@ arrow::AsyncGenerator<std::optional<arrow::ExecBatch>> makeOrdinalityGenerator(
 
 WithOrdinalityNode::WithOrdinalityNode(QueryNodePtr child, std::string column_name)
     : UnaryNode(std::move(child)),
-      column_name_(std::move(column_name)) {}
+      column_name_(std::move(column_name)) {
+   verifyColumnReferencesInDebugBuilds();
+}
 
 std::vector<schema::ColumnIdentifier> WithOrdinalityNode::getOutputSchema() const {
    auto output = child().getOutputSchema();

@@ -73,7 +73,9 @@ MostRecentCommonAncestorNode::MostRecentCommonAncestorNode(
     : table_(std::move(table)),
       filter_(std::move(filter)),
       column_name_(std::move(column_name)),
-      print_nodes_not_in_tree_(print_nodes_not_in_tree) {}
+      print_nodes_not_in_tree_(print_nodes_not_in_tree) {
+   verifyColumnReferencesInDebugBuilds();
+}
 
 std::vector<schema::ColumnIdentifier> MostRecentCommonAncestorNode::getOutputSchema() const {
    std::vector<schema::ColumnIdentifier> output_fields;
@@ -85,6 +87,10 @@ std::vector<schema::ColumnIdentifier> MostRecentCommonAncestorNode::getOutputSch
    output_fields.emplace_back("mrcaParent", schema::DataType::STRING);
    output_fields.emplace_back("mrcaDepth", schema::DataType::INT32);
    return output_fields;
+}
+
+void MostRecentCommonAncestorNode::verifyColumnReferences() const {
+   verifyColumnsProvided(*this, *filter_, filterableColumns(*table_));
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)

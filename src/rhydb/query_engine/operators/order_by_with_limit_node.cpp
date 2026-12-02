@@ -31,10 +31,19 @@ OrderByWithLimitNode::OrderByWithLimitNode(
       fields_(std::move(fields)),
       limit_(limit),
       offset_(offset),
-      randomize_seed_(randomize_seed) {}
+      randomize_seed_(randomize_seed) {
+   verifyColumnReferencesInDebugBuilds();
+}
 
 std::vector<schema::ColumnIdentifier> OrderByWithLimitNode::getOutputSchema() const {
    return child().getOutputSchema();
+}
+
+void OrderByWithLimitNode::verifyColumnReferences() const {
+   const auto input = referenceableColumns(child());
+   for (const auto& field : fields_) {
+      verifyColumnProvided(*this, field.field, input);
+   }
 }
 
 namespace {

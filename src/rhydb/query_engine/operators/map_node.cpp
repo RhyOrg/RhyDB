@@ -133,7 +133,9 @@ arrow::Result<arrow::acero::ExecNode*> insertBackpressureForDecompression(
 
 MapNode::MapNode(QueryNodePtr child, std::vector<Assignment> assignments)
     : UnaryNode(std::move(child)),
-      assignments_(std::move(assignments)) {}
+      assignments_(std::move(assignments)) {
+   verifyColumnReferencesInDebugBuilds();
+}
 
 std::vector<schema::ColumnIdentifier> MapNode::getOutputSchema() const {
    auto output = child().getOutputSchema();
@@ -148,6 +150,13 @@ std::vector<schema::ColumnIdentifier> MapNode::getOutputSchema() const {
       }
    }
    return output;
+}
+
+void MapNode::verifyColumnReferences() const {
+   const auto input = referenceableColumns(child());
+   for (const auto& assignment : assignments_) {
+      verifyColumnsProvided(*this, *assignment.expression, input);
+   }
 }
 
 arrow::Result<arrow::acero::ExecNode*> MapNode::addToExecPlan(

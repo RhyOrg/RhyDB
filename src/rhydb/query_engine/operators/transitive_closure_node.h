@@ -73,6 +73,8 @@ class TransitiveClosureNode final : public UnaryNode {
    [[nodiscard]] nlohmann::json toJson() const override;
 
   private:
+   void verifyColumnReferences() const override;
+
    std::string from_column_;
    std::string to_column_;
    bool include_vertices_;
