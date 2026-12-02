@@ -54,6 +54,8 @@ class JoinNode final : public BinaryNode {
    [[nodiscard]] nlohmann::json toJson() const override;
 
   private:
+   void verifyColumnReferences() const override;
+
    std::vector<schema::ColumnIdentifier> left_keys_;
    std::vector<schema::ColumnIdentifier> right_keys_;
    arrow::acero::JoinType join_type_;

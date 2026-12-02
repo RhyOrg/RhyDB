@@ -20,7 +20,10 @@ class ProjectNode final : public UnaryNode {
 
    [[nodiscard]] const std::vector<schema::ColumnIdentifier>& fields() const { return fields_; }
 
-   void setFields(std::vector<schema::ColumnIdentifier> fields) { fields_ = std::move(fields); }
+   void setFields(std::vector<schema::ColumnIdentifier> fields) {
+      fields_ = std::move(fields);
+      verifyColumnReferencesInDebugBuilds();
+   }
 
    [[nodiscard]] std::vector<schema::ColumnIdentifier> getOutputSchema() const override;
 
@@ -35,6 +38,8 @@ class ProjectNode final : public UnaryNode {
    [[nodiscard]] nlohmann::json toJson() const override;
 
   private:
+   void verifyColumnReferences() const override;
+
    std::vector<schema::ColumnIdentifier> fields_;
 };
 

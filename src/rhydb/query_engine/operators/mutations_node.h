@@ -32,7 +32,9 @@ class MutationsNode final : public QueryNode {
          filter_(std::move(filter)),
          sequence_columns_(std::move(sequence_columns)),
          min_proportion_(min_proportion),
-         fields_(std::move(fields)) {}
+         fields_(std::move(fields)) {
+      verifyColumnReferencesInDebugBuilds();
+   }
 
    constexpr static std::string_view MUTATION_FROM_FIELD_NAME = "mutationFrom";
    constexpr static std::string_view MUTATION_TO_FIELD_NAME = "mutationTo";
@@ -103,6 +105,8 @@ class MutationsNode final : public QueryNode {
    [[nodiscard]] nlohmann::json toJson() const override;
 
   private:
+   void verifyColumnReferences() const override;
+
    std::shared_ptr<storage::Table> table_;
    std::unique_ptr<scalar_expressions::ScalarExpression> filter_;
    std::vector<schema::ColumnIdentifier> sequence_columns_;

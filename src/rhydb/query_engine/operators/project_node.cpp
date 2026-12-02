@@ -13,6 +13,11 @@ ProjectNode::ProjectNode(QueryNodePtr child, std::vector<schema::ColumnIdentifie
     : UnaryNode(std::move(child)),
       fields_(std::move(fields)) {
    CHECK_RHYDB_QUERY(!this->fields_.empty(), "a projection must keep at least one column");
+   verifyColumnReferencesInDebugBuilds();
+}
+
+void ProjectNode::verifyColumnReferences() const {
+   verifyColumnsProvided(*this, fields_, referenceableColumns(child()));
 }
 
 std::vector<schema::ColumnIdentifier> ProjectNode::getOutputSchema() const {

@@ -18,6 +18,7 @@
 #include "rhydb/query_engine/operators/order_by_node.h"
 #include "rhydb/query_engine/operators/project_node.h"
 #include "rhydb/query_engine/operators/table_scan_node.h"
+#include "rhydb/query_engine/operators/test_table.test.h"
 #include "rhydb/query_engine/operators/union_all_node.h"
 #include "rhydb/query_engine/order_by_field.h"
 #include "rhydb/query_engine/scalar_expressions/field_ref.h"
@@ -43,22 +44,10 @@ ColumnIdentifier colWithType(std::string name, DataTypePtr type) {
    return ColumnIdentifier{.name = std::move(name), .type = std::move(type)};
 }
 
-std::shared_ptr<rhydb::storage::Table> dummyTable() {
-   using rhydb::storage::column::ColumnMetadata;
-   using rhydb::storage::column::StringColumnMetadata;
-
-   ColumnIdentifier primary_key = col("id");
-   std::map<ColumnIdentifier, std::shared_ptr<ColumnMetadata>> col_meta{
-      {primary_key, std::make_shared<StringColumnMetadata>(primary_key.name)},
-   };
-   auto schema = std::make_shared<rhydb::schema::TableSchema>(std::move(col_meta), primary_key);
-   return std::make_shared<rhydb::storage::Table>(rhydb::schema::TableName::getDefault(), schema);
-}
-
-// The narrowing pass only inspects the scan's field list, so the table identity is irrelevant.
+// The narrowing pass only inspects the scan's field list, so the table only needs these columns.
 std::unique_ptr<operators::TableScanNode> makeScan(std::vector<ColumnIdentifier> fields) {
    return std::make_unique<operators::TableScanNode>(
-      dummyTable(),
+      operators::test::tableWithColumns(fields),
       std::make_unique<rhydb::query_engine::scalar_expressions::BoolLiteral>(true),
       std::move(fields)
    );

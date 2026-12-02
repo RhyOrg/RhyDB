@@ -52,6 +52,8 @@ class OrderByWithLimitNode final : public UnaryNode {
    [[nodiscard]] nlohmann::json toJson() const override;
 
   private:
+   void verifyColumnReferences() const override;
+
    std::vector<OrderByField> fields_;
    uint32_t limit_;
    std::optional<uint32_t> offset_;

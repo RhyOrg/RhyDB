@@ -359,6 +359,12 @@ arrow::Status addMutationsToOutput(
 }  // namespace
 
 template <typename SymbolType>
+void MutationsNode<SymbolType>::verifyColumnReferences() const {
+   verifyColumnsProvided(*this, sequence_columns_, table_->schema->getColumnIdentifiers());
+   verifyColumnsProvided(*this, *filter_, filterableColumns(*table_));
+}
+
+template <typename SymbolType>
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
 arrow::Result<arrow::acero::ExecNode*> MutationsNode<SymbolType>::addToExecPlan(
    arrow::acero::ExecPlan& plan,

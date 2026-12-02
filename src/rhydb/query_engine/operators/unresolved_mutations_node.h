@@ -90,6 +90,9 @@ class UnresolvedMutationsNode final : public UnaryNode {
    }
 
   private:
+   // The columns this node names are those of the table it is resolved against, not of its child
+   void verifyColumnReferences() const override {}
+
    std::vector<std::string> sequence_names_;
    double min_proportion_;
    std::vector<std::string> fields_;

@@ -14,10 +14,16 @@ FilterNode::FilterNode(
    std::unique_ptr<scalar_expressions::ScalarExpression> filter
 )
     : UnaryNode(std::move(child)),
-      filter_(std::move(filter)) {}
+      filter_(std::move(filter)) {
+   verifyColumnReferencesInDebugBuilds();
+}
 
 std::vector<schema::ColumnIdentifier> FilterNode::getOutputSchema() const {
    return child().getOutputSchema();
+}
+
+void FilterNode::verifyColumnReferences() const {
+   verifyColumnsProvided(*this, *filter_, referenceableColumns(child()));
 }
 
 arrow::Result<arrow::acero::ExecNode*> FilterNode::addToExecPlan(

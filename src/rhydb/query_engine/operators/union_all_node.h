@@ -28,6 +28,10 @@ class UnionAllNode final : public BinaryNode {
    [[nodiscard]] NodeKind kind() const override { return NodeKind::UNION_ALL; }
 
    [[nodiscard]] nlohmann::json toJson() const override;
+
+  private:
+   // A union references no column
+   void verifyColumnReferences() const override {}
 };
 
 }  // namespace rhydb::query_engine::operators

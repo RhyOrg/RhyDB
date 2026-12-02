@@ -1,11 +1,18 @@
 #include "rhydb/query_engine/operators/query_node.h"
 
+#include <algorithm>
 #include <string>
 #include <string_view>
+#include <variant>
+#include <vector>
 
+#include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <nlohmann/json.hpp>
 
 #include "rhydb/common/panic.h"
+#include "rhydb/query_engine/operators/bitmap_aggregation_node.h"
+#include "rhydb/query_engine/scalar_expressions/scalar_expression.h"
 #include "rhydb/schema/database_schema.h"
 
 namespace rhydb::query_engine::operators {
@@ -85,6 +92,88 @@ nlohmann::json columnsToJson(const std::vector<schema::ColumnIdentifier>& column
       result.push_back(columnToJson(column));
    }
    return result;
+}
+
+namespace {
+
+std::string columnToString(const schema::ColumnIdentifier& column) {
+   return fmt::format("{}:{}", column.name, schema::dataTypeToString(column.type));
+}
+
+}  // namespace
+
+void verifyColumnProvided(
+   const QueryNode& node,
+   const schema::ColumnIdentifier& column,
+   const std::vector<schema::ColumnIdentifier>& available
+) {
+   if (std::ranges::find(available, column) != available.end()) {
+      return;
+   }
+   std::vector<std::string> available_columns;
+   available_columns.reserve(available.size());
+   for (const auto& available_column : available) {
+      available_columns.push_back(columnToString(available_column));
+   }
+   RHYDB_PANIC(
+      "{} references column {}, which its input does not provide. The input provides [{}].",
+      nodeKindToString(node.kind()),
+      columnToString(column),
+      fmt::join(available_columns, ", ")
+   );
+}
+
+void verifyColumnsProvided(
+   const QueryNode& node,
+   const std::vector<schema::ColumnIdentifier>& columns,
+   const std::vector<schema::ColumnIdentifier>& available
+) {
+   for (const auto& column : columns) {
+      verifyColumnProvided(node, column, available);
+   }
+}
+
+void verifyColumnsProvided(
+   const QueryNode& node,
+   const scalar_expressions::ScalarExpression& expression,
+   const std::vector<schema::ColumnIdentifier>& available
+) {
+   for (const auto& column : expression.freeIUs()) {
+      verifyColumnProvided(node, column, available);
+   }
+}
+
+// Tolerates one known inconsistency, until plan columns are identified by more than their name:
+// AggregationRewritePass replaces an AggregateNode by a BitmapAggregationNode, which outputs an
+// indexed group key with its plain type (see `IndexedColumnDimension::outputColumn`) where the
+// AggregateNode kept it dictionary-encoded. The nodes above still reference the dictionary-encoded
+// column; that works only because Arrow lowering looks columns up by name.
+std::vector<schema::ColumnIdentifier> referenceableColumns(const QueryNode& child) {
+   auto columns = child.getOutputSchema();
+   if (const auto* bitmap_aggregation = dynamic_cast<const BitmapAggregationNode*>(&child)) {
+      for (const auto& dimension : bitmap_aggregation->dimensions()) {
+         if (const auto* indexed = std::get_if<IndexedColumnDimension>(&dimension)) {
+            columns.push_back({.name = indexed->output_name, .type = indexed->column.type});
+         }
+      }
+   }
+   return columns;
+}
+
+// Tolerates one known inconsistency, until plan columns are identified by more than their name: a
+// query sees a sequence column through the decompression map above the table scan (see
+// `wrapWithDecompressIfNeeded`), typed STRING. FilterPushdownPass treats that map as an identity
+// and pushes filters referencing its STRING output into the scan, where they are compiled against
+// the stored sequence column by name.
+std::vector<schema::ColumnIdentifier> filterableColumns(const storage::Table& table) {
+   auto columns = table.schema->getColumnIdentifiers();
+   const auto stored_columns = columns;
+   for (const auto& column : stored_columns) {
+      if (schema::isSequenceColumn(column.type)) {
+         columns.push_back({.name = column.name, .type = schema::DataType::STRING});
+      }
+   }
+   return columns;
 }
 
 }  // namespace rhydb::query_engine::operators

@@ -34,6 +34,9 @@ class FetchNode final : public UnaryNode {
    [[nodiscard]] nlohmann::json toJson() const override;
 
   private:
+   // A fetch only limits rows and references no column
+   void verifyColumnReferences() const override {}
+
    std::optional<uint32_t> count_;
    std::optional<uint32_t> offset_;
 };

@@ -70,10 +70,19 @@ OrderByNode::OrderByNode(
 )
     : UnaryNode(std::move(child)),
       fields_(std::move(fields)),
-      randomize_seed_(randomize_seed) {}
+      randomize_seed_(randomize_seed) {
+   verifyColumnReferencesInDebugBuilds();
+}
 
 std::vector<schema::ColumnIdentifier> OrderByNode::getOutputSchema() const {
    return child().getOutputSchema();
+}
+
+void OrderByNode::verifyColumnReferences() const {
+   const auto input = referenceableColumns(child());
+   for (const auto& field : fields_) {
+      verifyColumnProvided(*this, field.field, input);
+   }
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)

@@ -286,13 +286,26 @@ TransitiveClosureNode::TransitiveClosureNode(
       from_column_(std::move(from_column)),
       to_column_(std::move(to_column)),
       include_vertices_(include_vertices),
-      starting_from_(std::move(starting_from)) {}
+      starting_from_(std::move(starting_from)) {
+   verifyColumnReferencesInDebugBuilds();
+}
 
 std::vector<schema::ColumnIdentifier> TransitiveClosureNode::getOutputSchema() const {
    return {
       {.name = std::string{FROM_COLUMN}, .type = schema::DataType::STRING},
       {.name = std::string{TO_COLUMN}, .type = schema::DataType::STRING},
    };
+}
+
+void TransitiveClosureNode::verifyColumnReferences() const {
+   // The from/to columns are not checked here: the node validates them against its input when it
+   // runs, which is what reports an unknown column to the user. The vertices to start from are
+   // constants and must not read any column.
+   if (starting_from_.has_value()) {
+      for (const auto& vertex : starting_from_.value()) {
+         verifyColumnsProvided(*this, *vertex, {});
+      }
+   }
 }
 
 arrow::Result<arrow::acero::ExecNode*> TransitiveClosureNode::addToExecPlan(

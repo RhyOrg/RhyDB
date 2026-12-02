@@ -14,10 +14,17 @@ TableScanNode::TableScanNode(
 )
     : table_(std::move(table)),
       filter_(std::move(filter)),
-      fields_(std::move(fields)) {}
+      fields_(std::move(fields)) {
+   verifyColumnReferencesInDebugBuilds();
+}
 
 std::vector<schema::ColumnIdentifier> TableScanNode::getOutputSchema() const {
    return fields_;
+}
+
+void TableScanNode::verifyColumnReferences() const {
+   verifyColumnsProvided(*this, fields_, table_->schema->getColumnIdentifiers());
+   verifyColumnsProvided(*this, *filter_, filterableColumns(*table_));
 }
 
 arrow::Result<arrow::acero::ExecNode*> TableScanNode::addToExecPlan(

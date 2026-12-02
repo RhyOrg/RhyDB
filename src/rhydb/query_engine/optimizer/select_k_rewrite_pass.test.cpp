@@ -11,6 +11,7 @@
 #include "rhydb/query_engine/operators/order_by_node.h"
 #include "rhydb/query_engine/operators/order_by_with_limit_node.h"
 #include "rhydb/query_engine/operators/table_scan_node.h"
+#include "rhydb/query_engine/operators/test_table.test.h"
 #include "rhydb/query_engine/order_by_field.h"
 #include "rhydb/query_engine/scalar_expressions/literal.h"
 #include "rhydb/query_engine/scalar_expressions/scalar_expression.h"
@@ -28,23 +29,18 @@ using rhydb::schema::DataType;
 
 namespace {
 
-std::shared_ptr<rhydb::storage::Table> makeTable() {
-   using rhydb::storage::column::ColumnMetadata;
-   using rhydb::storage::column::StringColumnMetadata;
-
-   ColumnIdentifier primary_key{.name = "id", .type = DataType::STRING};
-   std::map<ColumnIdentifier, std::shared_ptr<ColumnMetadata>> col_meta{
-      {primary_key, std::make_shared<StringColumnMetadata>(primary_key.name)},
-   };
-   auto schema = std::make_shared<rhydb::schema::TableSchema>(std::move(col_meta), primary_key);
-   return std::make_shared<rhydb::storage::Table>(rhydb::schema::TableName("data"), schema);
+/// A table holding no data with a primary key `id` and `columns`
+std::shared_ptr<rhydb::storage::Table> makeTable(
+   const std::vector<rhydb::schema::ColumnIdentifier>& columns = {}
+) {
+   return operators::test::tableWithColumns(columns, rhydb::schema::TableName("data"));
 }
 
 operators::QueryNodePtr makeScan() {
    return std::make_unique<operators::TableScanNode>(
       makeTable(),
       std::make_unique<scalar_expressions::BoolLiteral>(true),
-      std::vector<ColumnIdentifier>{}
+      std::vector<ColumnIdentifier>{{.name = "id", .type = rhydb::schema::DataType::STRING}}
    );
 }
 

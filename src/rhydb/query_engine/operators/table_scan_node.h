@@ -27,10 +27,14 @@ class TableScanNode final : public QueryNode {
    [[nodiscard]] const scalar_expressions::ScalarExpression& filter() const { return *filter_; }
    [[nodiscard]] const std::vector<schema::ColumnIdentifier>& fields() const { return fields_; }
 
-   void setFields(std::vector<schema::ColumnIdentifier> fields) { fields_ = std::move(fields); }
+   void setFields(std::vector<schema::ColumnIdentifier> fields) {
+      fields_ = std::move(fields);
+      verifyColumnReferencesInDebugBuilds();
+   }
 
    void setFilter(std::unique_ptr<scalar_expressions::ScalarExpression> filter) {
       filter_ = std::move(filter);
+      verifyColumnReferencesInDebugBuilds();
    }
 
    /// Takes the filter out of this node, which may then only be given another one or be destroyed
@@ -51,6 +55,8 @@ class TableScanNode final : public QueryNode {
    [[nodiscard]] nlohmann::json toJson() const override;
 
   private:
+   void verifyColumnReferences() const override;
+
    std::shared_ptr<storage::Table> table_;
    std::unique_ptr<scalar_expressions::ScalarExpression> filter_;
    std::vector<schema::ColumnIdentifier> fields_;

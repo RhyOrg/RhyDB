@@ -182,7 +182,9 @@ BitmapAggregationNode::BitmapAggregationNode(
     : table_(std::move(table)),
       filter_(std::move(filter)),
       dimensions_(std::move(dimensions)),
-      count_field_name_(std::move(count_field_name)) {}
+      count_field_name_(std::move(count_field_name)) {
+   verifyColumnReferencesInDebugBuilds();
+}
 
 std::vector<schema::ColumnIdentifier> BitmapAggregationNode::getOutputSchema() const {
    std::vector<schema::ColumnIdentifier> output_fields;
@@ -194,6 +196,22 @@ std::vector<schema::ColumnIdentifier> BitmapAggregationNode::getOutputSchema() c
    }
    output_fields.emplace_back(count_field_name_, schema::DataType::INT64);
    return output_fields;
+}
+
+void BitmapAggregationNode::verifyColumnReferences() const {
+   const auto table_columns = table_->schema->getColumnIdentifiers();
+   verifyColumnsProvided(*this, *filter_, filterableColumns(*table_));
+   for (const auto& dimension : dimensions_) {
+      if (const auto* position = std::get_if<SequencePositionDimension>(&dimension)) {
+         verifyColumnProvided(*this, position->column, table_columns);
+      } else if (const auto* indexed = std::get_if<IndexedColumnDimension>(&dimension)) {
+         verifyColumnProvided(*this, indexed->column, table_columns);
+      } else {
+         verifyColumnsProvided(
+            *this, *std::get<ScalarExpressionDimension>(dimension).expression, table_columns
+         );
+      }
+   }
 }
 
 nlohmann::json BitmapAggregationNode::toJson() const {

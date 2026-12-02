@@ -58,6 +58,9 @@ class UnresolvedPhyloSubtreeNode final : public UnaryNode {
    }
 
   private:
+   // The columns this node names are those of the table it is resolved against, not of its child
+   void verifyColumnReferences() const override {}
+
    std::string column_name_;
    bool print_nodes_not_in_tree_;
    bool contract_unary_nodes_;

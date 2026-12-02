@@ -9,9 +9,14 @@
 #include <arrow/result.h>
 #include <nlohmann/json_fwd.hpp>
 
+#include "rhydb/common/panic.h"
 #include "rhydb/config/runtime_config.h"
 #include "rhydb/schema/database_schema.h"
 #include "rhydb/storage/table.h"
+
+namespace rhydb::query_engine::scalar_expressions {
+class ScalarExpression;
+}  // namespace rhydb::query_engine::scalar_expressions
 
 namespace rhydb::query_engine::operators {
 
@@ -65,6 +70,23 @@ class QueryNode {
    /// Serializes this node (and its children) into a JSON representation that can be
    /// displayed elsewhere for debugging or query-plan inspection.
    [[nodiscard]] virtual nlohmann::json toJson() const = 0;
+
+  protected:
+   /// Checks that this node only references columns that its input provides, with the same name and
+   /// type: the output of the child a column is read from, or, for a node reading a storage table
+   /// directly, that table. Panics at the first column that is not provided. Does not look at the
+   /// nodes below: every node checks itself whenever it is built or edited (see
+   /// `verifyColumnReferencesInDebugBuilds`), and the children it is given were checked before.
+   virtual void verifyColumnReferences() const = 0;
+
+   /// Calls `verifyColumnReferences` in debug builds (which the unit tests use). Every constructor
+   /// and every method editing a node calls this last, so that the code making a node inconsistent
+   /// fails right there instead of during execution.
+   void verifyColumnReferencesInDebugBuilds() const {
+      if constexpr (RHYDB_DEBUG_ASSERTIONS) {
+         verifyColumnReferences();
+      }
+   }
 };
 
 using QueryNodePtr = std::unique_ptr<QueryNode>;
@@ -79,7 +101,10 @@ class UnaryNode : public QueryNode {
    /// then, this node has no child: it may only be given one or be destroyed.
    [[nodiscard]] QueryNodePtr releaseChild() { return std::move(child_); }
 
-   void setChild(QueryNodePtr child) { child_ = std::move(child); }
+   void setChild(QueryNodePtr child) {
+      child_ = std::move(child);
+      verifyColumnReferencesInDebugBuilds();
+   }
 
   protected:
    explicit UnaryNode(QueryNodePtr child)
@@ -106,6 +131,7 @@ class BinaryNode : public QueryNode {
    void setChildren(QueryNodePtr left, QueryNodePtr right) {
       left_ = std::move(left);
       right_ = std::move(right);
+      verifyColumnReferencesInDebugBuilds();
    }
 
   protected:
@@ -123,5 +149,35 @@ class BinaryNode : public QueryNode {
 [[nodiscard]] nlohmann::json columnToJson(const schema::ColumnIdentifier& column);
 
 [[nodiscard]] nlohmann::json columnsToJson(const std::vector<schema::ColumnIdentifier>& columns);
+
+/// Panics, naming `node`, unless `available` contains `column`. See
+/// `QueryNode::verifyColumnReferences`.
+void verifyColumnProvided(
+   const QueryNode& node,
+   const schema::ColumnIdentifier& column,
+   const std::vector<schema::ColumnIdentifier>& available
+);
+
+/// verifyColumnProvided for each of `columns`
+void verifyColumnsProvided(
+   const QueryNode& node,
+   const std::vector<schema::ColumnIdentifier>& columns,
+   const std::vector<schema::ColumnIdentifier>& available
+);
+
+/// verifyColumnProvided for each column `expression` references
+void verifyColumnsProvided(
+   const QueryNode& node,
+   const scalar_expressions::ScalarExpression& expression,
+   const std::vector<schema::ColumnIdentifier>& available
+);
+
+/// The columns a node may reference in the output of its input `child`, see
+/// `QueryNode::verifyColumnReferences`.
+[[nodiscard]] std::vector<schema::ColumnIdentifier> referenceableColumns(const QueryNode& child);
+
+/// The columns a filter evaluated directly on `table` may reference, see
+/// `QueryNode::verifyColumnReferences`.
+[[nodiscard]] std::vector<schema::ColumnIdentifier> filterableColumns(const storage::Table& table);
 
 }  // namespace rhydb::query_engine::operators

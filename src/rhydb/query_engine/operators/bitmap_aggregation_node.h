@@ -113,6 +113,8 @@ class BitmapAggregationNode final : public QueryNode {
    [[nodiscard]] nlohmann::json toJson() const override;
 
   private:
+   void verifyColumnReferences() const override;
+
    std::shared_ptr<storage::Table> table_;
    std::unique_ptr<scalar_expressions::ScalarExpression> filter_;
    std::vector<GroupingDimension> dimensions_;

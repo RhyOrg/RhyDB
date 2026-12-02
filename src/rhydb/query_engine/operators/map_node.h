@@ -31,6 +31,7 @@ class MapNode final : public UnaryNode {
 
    void setAssignments(std::vector<Assignment> assignments) {
       assignments_ = std::move(assignments);
+      verifyColumnReferencesInDebugBuilds();
    }
 
    /// Takes the assignments out of this node, which may then only be destroyed
@@ -49,6 +50,8 @@ class MapNode final : public UnaryNode {
    [[nodiscard]] nlohmann::json toJson() const override;
 
   private:
+   void verifyColumnReferences() const override;
+
    std::vector<Assignment> assignments_;
 
    [[nodiscard]] arrow::Result<arrow::acero::ExecNode*> addProjection(

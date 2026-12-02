@@ -27,6 +27,12 @@ JoinNode::JoinNode(
    // Equi-join key vectors are paired positionally (left_keys[i] == right_keys[i]), so they
    // must have the same length
    RHYDB_ASSERT_EQ(this->left_keys_.size(), this->right_keys_.size());
+   verifyColumnReferencesInDebugBuilds();
+}
+
+void JoinNode::verifyColumnReferences() const {
+   verifyColumnsProvided(*this, left_keys_, referenceableColumns(left()));
+   verifyColumnsProvided(*this, right_keys_, referenceableColumns(right()));
 }
 
 std::string_view joinTypeToString(JoinType join_type) {
