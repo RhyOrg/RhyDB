@@ -211,6 +211,24 @@ position of the call.
 The expansion of a query may be nested at most 200 levels deep, nest at most 100 calls of
 definitions in each other, and create at most 1,000,000 expressions.
 
+An error inside an expanded definition names it, e.g.
+`in reference(...) at 1:1: table 'reference_genomes' not found in database`.
+
+### Standard Library
+
+These definitions are available in every query. A query's own definition of the same name takes
+precedence.
+
+| Definition                                                    | Result                                                                                    |
+|---------------------------------------------------------------|-------------------------------------------------------------------------------------------|
+| `reference(reference_name, reference_type := 'nucleotide')`   | The sequence of `reference_genomes` with this name and type, as a one-column table `sequence` |
+
+```
+data.filter(sequence_text.in(reference('main')))
+```
+
+The library is defined in `src/rhydb/query_engine/saneql/stdlib/*.saneql`.
+
 ---
 
 ## Pipeline Operations

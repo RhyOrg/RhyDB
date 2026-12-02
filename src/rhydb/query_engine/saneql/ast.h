@@ -137,6 +137,9 @@ struct Expression {
    /// The height of the expression tree, i.e. 1 for a leaf and otherwise 1 + the maximum depth of
    /// the children, computed by makeExpr
    uint32_t depth = 1;
+   /// The definition (`let`) whose body this node was expanded from, so that errors can name it;
+   /// empty if the node was written where it is (see expandFunctionDefinitions)
+   std::string expanded_from;
 
    [[nodiscard]] std::string toString() const;
 };
