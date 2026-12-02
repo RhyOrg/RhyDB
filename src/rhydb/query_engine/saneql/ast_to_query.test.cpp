@@ -630,6 +630,32 @@ TEST(AstToQueryGroupBy, invalidScalarExpressionInByThrows) {
    );
 }
 
+// --- aggregate ---
+
+TEST(AstToQueryAggregate, isGroupWithoutKeys) {
+   auto tables = makeTablesWithDefault();
+   const auto expected =
+      parseAndConvertToQueryTree("data.group(by:={}, aggs:={n:=count(), last:=max(date)})", tables)
+         ->toJson();
+   for (const auto* query : {
+           "data.aggregate({n:=count(), last:=max(date)})",
+           "data.aggregate(aggs:={n:=count(), last:=max(date)})",
+           "aggregate(data, {n:=count(), last:=max(date)})",
+        }) {
+      EXPECT_EQ(parseAndConvertToQueryTree(query, tables)->toJson(), expected) << query;
+   }
+}
+
+TEST(AstToQueryAggregate, missingAggsThrows) {
+   auto tables = makeTablesWithDefault();
+   EXPECT_THAT(
+      [&]() { (void)parseAndConvertToQueryTree("data.aggregate()", tables); },
+      ThrowsMessage<IllegalQueryException>(
+         ::testing::HasSubstr("aggregate() requires argument 'aggs'")
+      )
+   );
+}
+
 // --- projectout ---
 
 TEST(AstToQueryProjectout, acceptsNamedRemove) {

@@ -313,7 +313,58 @@ const QueryTestScenario MAX_WITHOUT_COLUMN = {
       "aggregate 'oldest': max expects exactly one column argument, e.g. max(age)",
 };
 
+// aggregate(aggs) is group(by:={}, aggs)
+const QueryTestScenario AGGREGATE_OPERATOR = {
+   .name = "AGGREGATE_OPERATOR",
+   .query =
+      "data.aggregate({count:=count(), total:=sum(age), youngest:=min(age), oldest:=max(age)})",
+   .expected_query_result =
+      nlohmann::json::parse(R"([{"count": 6, "total": 23, "youngest": 1, "oldest": 10}])"),
+};
+
+const QueryTestScenario AGGREGATE_OPERATOR_NAMED_AGGS = {
+   .name = "AGGREGATE_OPERATOR_NAMED_AGGS",
+   .query = "aggregate(data, aggs:={n:=count()})",
+   .expected_query_result = nlohmann::json::parse(R"([{"n": 6}])"),
+};
+
+// Like group(by:={}, ...), one row even on an empty input
+const QueryTestScenario AGGREGATE_OPERATOR_OVER_NO_ROWS = {
+   .name = "AGGREGATE_OPERATOR_OVER_NO_ROWS",
+   .query =
+      "data.filter(country = 'Italy')"
+      ".aggregate({count:=count(), total:=sum(age), youngest:=min(age), oldest:=max(age)})",
+   .expected_query_result =
+      nlohmann::json::parse(R"([{"count": 0, "total": null, "youngest": null, "oldest": null}])"),
+};
+
+const QueryTestScenario AGGREGATE_OPERATOR_EMPTY_RECORD = {
+   .name = "AGGREGATE_OPERATOR_EMPTY_RECORD",
+   .query = "data.aggregate({})",
+   .expected_error_message =
+      "aggregate aggs must be a non-empty record literal like {count:=count()}",
+};
+
+const QueryTestScenario AGGREGATE_OPERATOR_NON_AGGREGATE = {
+   .name = "AGGREGATE_OPERATOR_NON_AGGREGATE",
+   .query = "data.aggregate({n:=age})",
+   .expected_error_message =
+      "aggregate definition 'n' must be a function call (e.g. count(), sum(col))",
+};
+
 }  // namespace
+
+QUERY_TEST(
+   AggregateOperator,
+   TEST_DATA,
+   ::testing::Values(
+      AGGREGATE_OPERATOR,
+      AGGREGATE_OPERATOR_NAMED_AGGS,
+      AGGREGATE_OPERATOR_OVER_NO_ROWS,
+      AGGREGATE_OPERATOR_EMPTY_RECORD,
+      AGGREGATE_OPERATOR_NON_AGGREGATE
+   )
+);
 
 QUERY_TEST(
    AggregateMinMax,

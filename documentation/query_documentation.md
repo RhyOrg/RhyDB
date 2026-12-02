@@ -243,7 +243,7 @@ data.filter(country = 'USA' && age > 30)
 
 ### `group(by, aggs)`
 
-Aggregates rows, producing counts or other aggregate values. `by` is a set of expressions to group by (`{}` aggregates all rows into a single group); `aggs` is a record literal of named aggregates.
+Aggregates rows, producing counts or other aggregate values. `by` is a set of expressions to group by (`{}` aggregates all rows into a single group, see also [`aggregate(aggs)`](#aggregateaggs)); `aggs` is a record literal of named aggregates.
 
 Currently supported aggregate functions:
 
@@ -270,6 +270,14 @@ data.group(by:={country, date.isoWeek()}, aggs:={count:=count()})
 ```json lines
 {"count": 48, "pango_lineage": "B.1.1.7"}
 {"count": 1,  "pango_lineage": null}
+```
+
+### `aggregate(aggs)`
+
+Shorthand for `group(by:={}, aggs)`: aggregates all rows into exactly one row, even if the input is empty. `aggs` is a non-empty record literal of the aggregate functions of [`group`](#groupby-aggs).
+
+```
+data.aggregate({count:=count(), oldest:=max(age)})
 ```
 
 ### `project(expressions)`
