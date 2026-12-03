@@ -132,12 +132,14 @@ arrow::Result<arrow::acero::ExecNode*> insertBackpressureForDecompression(
 }  // namespace
 
 MapNode::MapNode(QueryNodePtr child, std::vector<Assignment> assignments)
-    : child(std::move(child)),
-      assignments(std::move(assignments)) {}
+    : UnaryNode(std::move(child)),
+      assignments_(std::move(assignments)) {
+   verifyColumnReferencesInDebugBuilds();
+}
 
 std::vector<schema::ColumnIdentifier> MapNode::getOutputSchema() const {
-   auto output = child->getOutputSchema();
-   for (const auto& assignment : assignments) {
+   auto output = child().getOutputSchema();
+   for (const auto& assignment : assignments_) {
       auto found = std::ranges::find_if(output, [&](const auto& column) {
          return column.name == assignment.output_column.name;
       });
@@ -150,19 +152,26 @@ std::vector<schema::ColumnIdentifier> MapNode::getOutputSchema() const {
    return output;
 }
 
+void MapNode::verifyColumnReferences() const {
+   const auto input = referenceableColumns(child());
+   for (const auto& assignment : assignments_) {
+      verifyColumnsProvided(*this, *assignment.expression, input);
+   }
+}
+
 arrow::Result<arrow::acero::ExecNode*> MapNode::addToExecPlan(
    arrow::acero::ExecPlan& plan,
    const std::map<schema::TableName, std::shared_ptr<storage::Table>>& tables,
    const config::QueryOptions& query_options
 ) const {
    std::map<std::string, const Assignment*> assignment_by_name;
-   for (const auto& assignment : assignments) {
+   for (const auto& assignment : assignments_) {
       assignment_by_name[assignment.output_column.name] = &assignment;
    }
 
    const size_t inflated_bytes_per_row = estimateInflatedBytesPerRow(assignment_by_name);
    if (inflated_bytes_per_row == 0) {
-      ARROW_ASSIGN_OR_RAISE(auto* current_node, child->addToExecPlan(plan, tables, query_options));
+      ARROW_ASSIGN_OR_RAISE(auto* current_node, child().addToExecPlan(plan, tables, query_options));
       return addProjection(plan, current_node, assignment_by_name);
    }
 
@@ -174,7 +183,7 @@ arrow::Result<arrow::acero::ExecNode*> MapNode::addToExecPlan(
       std::min(query_options.materialization_cutoff, maximum_batch_size - 1);
 
    ARROW_ASSIGN_OR_RAISE(
-      auto* current_node, child->addToExecPlan(plan, tables, child_query_options)
+      auto* current_node, child().addToExecPlan(plan, tables, child_query_options)
    );
    if (std::getenv("RHYDB_EXP_NO_RESLICER") != nullptr) {  // EXPERIMENT
       return addProjection(plan, current_node, assignment_by_name);
@@ -216,12 +225,12 @@ arrow::Result<arrow::acero::ExecNode*> MapNode::addProjection(
 
 nlohmann::json MapNode::toJson() const {
    nlohmann::json map_expressions = nlohmann::json::array();
-   for (const auto& [field, expression] : assignments) {
+   for (const auto& [field, expression] : assignments_) {
       map_expressions.push_back(nlohmann::json{field.name, expression->toString()});
    }
    return nlohmann::json{
       {"type", nodeKindToString(kind())},
-      {"child", child->toJson()},
+      {"child", child().toJson()},
       {"mapExpressions", map_expressions},
    };
 }

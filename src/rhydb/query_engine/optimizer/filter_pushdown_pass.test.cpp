@@ -20,6 +20,7 @@
 #include "rhydb/query_engine/operators/order_by_with_limit_node.h"
 #include "rhydb/query_engine/operators/project_node.h"
 #include "rhydb/query_engine/operators/table_scan_node.h"
+#include "rhydb/query_engine/operators/test_table.test.h"
 #include "rhydb/query_engine/operators/union_all_node.h"
 #include "rhydb/query_engine/operators/unresolved_mutations_node.h"
 #include "rhydb/query_engine/order_by_field.h"
@@ -36,18 +37,11 @@ namespace scalar_expressions = rhydb::query_engine::scalar_expressions;
 
 namespace {
 
-std::shared_ptr<rhydb::storage::Table> makeTable() {
-   using rhydb::schema::ColumnIdentifier;
-   using rhydb::schema::DataType;
-   using rhydb::storage::column::ColumnMetadata;
-   using rhydb::storage::column::StringColumnMetadata;
-
-   ColumnIdentifier primary_key{.name = "id", .type = DataType::STRING};
-   std::map<ColumnIdentifier, std::shared_ptr<ColumnMetadata>> col_meta{
-      {primary_key, std::make_shared<StringColumnMetadata>(primary_key.name)},
-   };
-   auto schema = std::make_shared<rhydb::schema::TableSchema>(std::move(col_meta), primary_key);
-   return std::make_shared<rhydb::storage::Table>(rhydb::schema::TableName("data"), schema);
+/// A table holding no data with a primary key `id` and `columns`
+std::shared_ptr<rhydb::storage::Table> makeTable(
+   const std::vector<rhydb::schema::ColumnIdentifier>& columns = {}
+) {
+   return operators::test::tableWithColumns(columns, rhydb::schema::TableName("data"));
 }
 
 std::unique_ptr<scalar_expressions::ScalarExpression> makeDummyFilter() {
@@ -56,7 +50,11 @@ std::unique_ptr<scalar_expressions::ScalarExpression> makeDummyFilter() {
 
 operators::QueryNodePtr makeScan() {
    return std::make_unique<operators::TableScanNode>(
-      makeTable(), makeDummyFilter(), std::vector<rhydb::schema::ColumnIdentifier>{}
+      makeTable(),
+      makeDummyFilter(),
+      std::vector<rhydb::schema::ColumnIdentifier>{
+         {.name = "id", .type = rhydb::schema::DataType::STRING}
+      }
    );
 }
 
@@ -80,7 +78,7 @@ TEST(FilterPushdownPass, eliminatesFilterNodeAboveTableScan) {
    // The FilterNode is gone; result is the TableScanNode directly.
    EXPECT_EQ(result->kind(), operators::NodeKind::TABLE_SCAN);
    auto* table_scan = dynamic_cast<operators::TableScanNode*>(result.get());
-   EXPECT_EQ(table_scan->filter->toString(), "And(true & true)");
+   EXPECT_EQ(table_scan->filter().toString(), "And(true & true)");
 }
 
 // --- FilterNode(FilterNode(TableScanNode)) ---
@@ -94,7 +92,7 @@ TEST(FilterPushdownPass, eliminatesStackedFilterNodesAboveTableScan) {
    // Both FilterNodes are gone; result is the TableScanNode with all three filters merged.
    EXPECT_EQ(result->kind(), operators::NodeKind::TABLE_SCAN);
    auto* table_scan = dynamic_cast<operators::TableScanNode*>(result.get());
-   EXPECT_EQ(table_scan->filter->toString(), "And(true & false & true)");
+   EXPECT_EQ(table_scan->filter().toString(), "And(true & false & true)");
 }
 
 // --- MapNode(FilterNode(TableScanNode)) ---
@@ -119,9 +117,9 @@ TEST(FilterPushdownPass, pushesFilterThroughMapIntoTableScan) {
    // The MapNode is retained; the FilterNode below it was pushed into the TableScan.
    ASSERT_EQ(result->kind(), operators::NodeKind::MAP);
    auto* map = dynamic_cast<operators::MapNode*>(result.get());
-   ASSERT_EQ(map->child->kind(), operators::NodeKind::TABLE_SCAN);
-   auto* table_scan = dynamic_cast<operators::TableScanNode*>(map->child.get());
-   EXPECT_EQ(table_scan->filter->toString(), "And(true & true)");
+   ASSERT_EQ(map->child().kind(), operators::NodeKind::TABLE_SCAN);
+   auto* table_scan = dynamic_cast<const operators::TableScanNode*>(&map->child());
+   EXPECT_EQ(table_scan->filter().toString(), "And(true & true)");
 }
 
 // --- FilterNode(MapNode(TableScanNode)): the swap that keeps decompression above the filter ---
@@ -135,7 +133,7 @@ TEST(FilterPushdownPass, pushesFilterThroughDecompressMapIntoTableScan) {
 
    const ColumnIdentifier seq_column{.name = "seq", .type = DataType::nucleotideSequence(100)};
    auto scan = std::make_unique<operators::TableScanNode>(
-      makeTable(), makeDummyFilter(), std::vector<ColumnIdentifier>{seq_column}
+      makeTable({seq_column}), makeDummyFilter(), std::vector<ColumnIdentifier>{seq_column}
    );
 
    std::vector<operators::MapNode::Assignment> assignments;
@@ -155,13 +153,13 @@ TEST(FilterPushdownPass, pushesFilterThroughDecompressMapIntoTableScan) {
    // into the TableScan below it.
    ASSERT_EQ(result->kind(), operators::NodeKind::MAP);
    auto* map = dynamic_cast<operators::MapNode*>(result.get());
-   ASSERT_EQ(map->assignments.size(), 1);
+   ASSERT_EQ(map->assignments().size(), 1);
    EXPECT_EQ(
-      map->assignments.front().expression->kind(), scalar_expressions::ZstdDecompressScalar::KIND
+      map->assignments().front().expression->kind(), scalar_expressions::ZstdDecompressScalar::KIND
    );
-   ASSERT_EQ(map->child->kind(), operators::NodeKind::TABLE_SCAN);
-   auto* table_scan = dynamic_cast<operators::TableScanNode*>(map->child.get());
-   EXPECT_EQ(table_scan->filter->toString(), "And(true & true)");
+   ASSERT_EQ(map->child().kind(), operators::NodeKind::TABLE_SCAN);
+   auto* table_scan = dynamic_cast<const operators::TableScanNode*>(&map->child());
+   EXPECT_EQ(table_scan->filter().toString(), "And(true & true)");
 }
 
 // --- FilterNode(MapNode(TableScanNode)) referencing a map-produced column ---
@@ -173,10 +171,7 @@ TEST(FilterPushdownPass, doesNotPushFilterReferencingMapProducedColumnBelowMap) 
    using rhydb::schema::ColumnIdentifier;
    using rhydb::schema::DataType;
 
-   auto table = makeTable();
-   auto scan = std::make_unique<operators::TableScanNode>(
-      table, makeDummyFilter(), std::vector<ColumnIdentifier>{}
-   );
+   auto scan = makeScan();
 
    const ColumnIdentifier produced_column{.name = "x", .type = DataType::INT64};
    std::vector<operators::MapNode::Assignment> assignments;
@@ -196,13 +191,13 @@ TEST(FilterPushdownPass, doesNotPushFilterReferencingMapProducedColumnBelowMap) 
    // The FilterNode stays on top of the MapNode; nothing was pushed into the TableScan.
    ASSERT_EQ(result->kind(), operators::NodeKind::FILTER);
    auto* filter = dynamic_cast<operators::FilterNode*>(result.get());
-   EXPECT_EQ(filter->filter->toString(), "And(x)");
-   ASSERT_EQ(filter->child->kind(), operators::NodeKind::MAP);
-   auto* map = dynamic_cast<operators::MapNode*>(filter->child.get());
-   ASSERT_EQ(map->child->kind(), operators::NodeKind::TABLE_SCAN);
-   auto* table_scan = dynamic_cast<operators::TableScanNode*>(map->child.get());
+   EXPECT_EQ(filter->filter().toString(), "And(x)");
+   ASSERT_EQ(filter->child().kind(), operators::NodeKind::MAP);
+   auto* map = dynamic_cast<const operators::MapNode*>(&filter->child());
+   ASSERT_EQ(map->child().kind(), operators::NodeKind::TABLE_SCAN);
+   auto* table_scan = dynamic_cast<const operators::TableScanNode*>(&map->child());
    // Only the scan's own filter remains; the outer filter was not pushed in.
-   EXPECT_EQ(table_scan->filter->toString(), "And(true)");
+   EXPECT_EQ(table_scan->filter().toString(), "And(true)");
 }
 
 // A filter that references only columns the map passes through (not any map-produced column)
@@ -211,10 +206,7 @@ TEST(FilterPushdownPass, pushesFilterReferencingPassThroughColumnBelowMap) {
    using rhydb::schema::ColumnIdentifier;
    using rhydb::schema::DataType;
 
-   auto table = makeTable();
-   auto scan = std::make_unique<operators::TableScanNode>(
-      table, makeDummyFilter(), std::vector<ColumnIdentifier>{}
-   );
+   auto scan = makeScan();
 
    const ColumnIdentifier produced_column{.name = "x", .type = DataType::INT64};
    std::vector<operators::MapNode::Assignment> assignments;
@@ -235,9 +227,9 @@ TEST(FilterPushdownPass, pushesFilterReferencingPassThroughColumnBelowMap) {
    // The MapNode is retained; the filter was pushed below it into the TableScan.
    ASSERT_EQ(result->kind(), operators::NodeKind::MAP);
    auto* map = dynamic_cast<operators::MapNode*>(result.get());
-   ASSERT_EQ(map->child->kind(), operators::NodeKind::TABLE_SCAN);
-   auto* table_scan = dynamic_cast<operators::TableScanNode*>(map->child.get());
-   EXPECT_EQ(table_scan->filter->toString(), "And(id & true)");
+   ASSERT_EQ(map->child().kind(), operators::NodeKind::TABLE_SCAN);
+   auto* table_scan = dynamic_cast<const operators::TableScanNode*>(&map->child());
+   EXPECT_EQ(table_scan->filter().toString(), "And(id & true)");
 }
 
 // A filter referencing a column produced by a pushdown-transparent assignment (a zstd
@@ -253,7 +245,9 @@ TEST(FilterPushdownPass, pushesFilterThroughTransparentDecompressMapIntoTableSca
       .type = DataType::nucleotideSequence(100),
    };
    auto scan = std::make_unique<operators::TableScanNode>(
-      makeTable(), makeDummyFilter(), std::vector<ColumnIdentifier>{compressed_column}
+      makeTable({compressed_column}),
+      makeDummyFilter(),
+      std::vector<ColumnIdentifier>{compressed_column}
    );
 
    std::vector<operators::MapNode::Assignment> assignments;
@@ -276,9 +270,9 @@ TEST(FilterPushdownPass, pushesFilterThroughTransparentDecompressMapIntoTableSca
 
    ASSERT_EQ(result->kind(), operators::NodeKind::MAP);
    auto* map = dynamic_cast<operators::MapNode*>(result.get());
-   ASSERT_EQ(map->child->kind(), operators::NodeKind::TABLE_SCAN);
-   auto* table_scan = dynamic_cast<operators::TableScanNode*>(map->child.get());
-   EXPECT_EQ(table_scan->filter->toString(), "And(seq & true)");
+   ASSERT_EQ(map->child().kind(), operators::NodeKind::TABLE_SCAN);
+   auto* table_scan = dynamic_cast<const operators::TableScanNode*>(&map->child());
+   EXPECT_EQ(table_scan->filter().toString(), "And(seq & true)");
 }
 
 // A filter referencing a column that a map REPLACES in place with a value-changing (non
@@ -312,11 +306,11 @@ TEST(FilterPushdownPass, doesNotPushFilterThroughValueChangingReplaceInPlaceMap)
    // The FilterNode is retained above the map; nothing was pushed into the TableScan.
    ASSERT_EQ(result->kind(), operators::NodeKind::FILTER);
    auto* filter = dynamic_cast<operators::FilterNode*>(result.get());
-   ASSERT_EQ(filter->child->kind(), operators::NodeKind::MAP);
-   auto* map = dynamic_cast<operators::MapNode*>(filter->child.get());
-   ASSERT_EQ(map->child->kind(), operators::NodeKind::TABLE_SCAN);
-   auto* table_scan = dynamic_cast<operators::TableScanNode*>(map->child.get());
-   EXPECT_EQ(table_scan->filter->toString(), "And(true)");
+   ASSERT_EQ(filter->child().kind(), operators::NodeKind::MAP);
+   auto* map = dynamic_cast<const operators::MapNode*>(&filter->child());
+   ASSERT_EQ(map->child().kind(), operators::NodeKind::TABLE_SCAN);
+   auto* table_scan = dynamic_cast<const operators::TableScanNode*>(&map->child());
+   EXPECT_EQ(table_scan->filter().toString(), "And(true)");
 }
 
 // --- FilterNode(ProjectNode(MapNode(FilterNode(TableScanNode)))) ---
@@ -343,11 +337,11 @@ TEST(FilterPushdownPass, pushesFilterThroughProjectAndMapIntoTableScan) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::PROJECT);
    auto* project = dynamic_cast<operators::ProjectNode*>(result.get());
-   ASSERT_EQ(project->child->kind(), operators::NodeKind::MAP);
-   auto* map = dynamic_cast<operators::MapNode*>(project->child.get());
-   ASSERT_EQ(map->child->kind(), operators::NodeKind::TABLE_SCAN);
-   auto* table_scan = dynamic_cast<operators::TableScanNode*>(map->child.get());
-   EXPECT_EQ(table_scan->filter->toString(), "And(true & false & true)");
+   ASSERT_EQ(project->child().kind(), operators::NodeKind::MAP);
+   auto* map = dynamic_cast<const operators::MapNode*>(&project->child());
+   ASSERT_EQ(map->child().kind(), operators::NodeKind::TABLE_SCAN);
+   auto* table_scan = dynamic_cast<const operators::TableScanNode*>(&map->child());
+   EXPECT_EQ(table_scan->filter().toString(), "And(true & false & true)");
 }
 
 // --- FilterNode(OrderByNode(...)) ---
@@ -357,7 +351,7 @@ TEST(FilterPushdownPass, pushesFilterThroughProjectAndMapIntoTableScan) {
 TEST(FilterPushdownPass, pushesFilterThroughDeterministicOrderByIntoTableScan) {
    std::vector<rhydb::query_engine::OrderByField> fields;
    fields.push_back({
-      .field = {.name = "primaryKey", .type = rhydb::schema::DataType::STRING},
+      .field = {.name = "id", .type = rhydb::schema::DataType::STRING},
       .ascending = true,
    });
    auto order_by = std::make_unique<operators::OrderByNode>(
@@ -370,9 +364,9 @@ TEST(FilterPushdownPass, pushesFilterThroughDeterministicOrderByIntoTableScan) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::ORDER_BY);
    auto* order = dynamic_cast<operators::OrderByNode*>(result.get());
-   ASSERT_EQ(order->child->kind(), operators::NodeKind::TABLE_SCAN);
-   auto* table_scan = dynamic_cast<operators::TableScanNode*>(order->child.get());
-   EXPECT_EQ(table_scan->filter->toString(), "And(true & false & true)");
+   ASSERT_EQ(order->child().kind(), operators::NodeKind::TABLE_SCAN);
+   auto* table_scan = dynamic_cast<const operators::TableScanNode*>(&order->child());
+   EXPECT_EQ(table_scan->filter().toString(), "And(true & false & true)");
 }
 
 // A randomized order derives its sort keys from input ordinals, so a filter above it must be
@@ -388,10 +382,10 @@ TEST(FilterPushdownPass, retainsFilterAboveRandomizedOrderBy) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::FILTER);
    auto* filter = dynamic_cast<operators::FilterNode*>(result.get());
-   EXPECT_EQ(filter->filter->toString(), "And(true)");
-   ASSERT_EQ(filter->child->kind(), operators::NodeKind::ORDER_BY);
-   auto* order = dynamic_cast<operators::OrderByNode*>(filter->child.get());
-   ASSERT_EQ(order->child->kind(), operators::NodeKind::TABLE_SCAN);
+   EXPECT_EQ(filter->filter().toString(), "And(true)");
+   ASSERT_EQ(filter->child().kind(), operators::NodeKind::ORDER_BY);
+   auto* order = dynamic_cast<const operators::OrderByNode*>(&filter->child());
+   ASSERT_EQ(order->child().kind(), operators::NodeKind::TABLE_SCAN);
 }
 
 // --- FilterNode(UnionAllNode(FilterNode(TableScanNode), FilterNode(TableScanNode))) ---
@@ -406,13 +400,13 @@ TEST(FilterPushdownPass, pushesFilterIntoBothUnionAllBranches) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::UNION_ALL);
    auto* union_node = dynamic_cast<operators::UnionAllNode*>(result.get());
-   ASSERT_EQ(union_node->left->kind(), operators::NodeKind::TABLE_SCAN);
-   ASSERT_EQ(union_node->right->kind(), operators::NodeKind::TABLE_SCAN);
-   auto* left_scan = dynamic_cast<operators::TableScanNode*>(union_node->left.get());
-   auto* right_scan = dynamic_cast<operators::TableScanNode*>(union_node->right.get());
+   ASSERT_EQ(union_node->left().kind(), operators::NodeKind::TABLE_SCAN);
+   ASSERT_EQ(union_node->right().kind(), operators::NodeKind::TABLE_SCAN);
+   auto* left_scan = dynamic_cast<const operators::TableScanNode*>(&union_node->left());
+   auto* right_scan = dynamic_cast<const operators::TableScanNode*>(&union_node->right());
    // outer filter (true) + branch filter (false/true) + scan filter (true)
-   EXPECT_EQ(left_scan->filter->toString(), "And(true & false & true)");
-   EXPECT_EQ(right_scan->filter->toString(), "And(true & true & true)");
+   EXPECT_EQ(left_scan->filter().toString(), "And(true & false & true)");
+   EXPECT_EQ(right_scan->filter().toString(), "And(true & true & true)");
 }
 
 // --- FilterNode(JoinNode(...)) ---
@@ -439,11 +433,11 @@ TEST(FilterPushdownPass, retainsFilterAboveJoin) {
    // The FilterNode stays on top of the JoinNode; nothing was pushed into either input.
    ASSERT_EQ(result->kind(), operators::NodeKind::FILTER);
    auto* filter = dynamic_cast<operators::FilterNode*>(result.get());
-   EXPECT_EQ(filter->filter->toString(), "And(true)");
-   ASSERT_EQ(filter->child->kind(), operators::NodeKind::JOIN);
-   auto* join_node = dynamic_cast<operators::JoinNode*>(filter->child.get());
-   ASSERT_EQ(join_node->left->kind(), operators::NodeKind::TABLE_SCAN);
-   ASSERT_EQ(join_node->right->kind(), operators::NodeKind::TABLE_SCAN);
+   EXPECT_EQ(filter->filter().toString(), "And(true)");
+   ASSERT_EQ(filter->child().kind(), operators::NodeKind::JOIN);
+   auto* join_node = dynamic_cast<const operators::JoinNode*>(&filter->child());
+   ASSERT_EQ(join_node->left().kind(), operators::NodeKind::TABLE_SCAN);
+   ASSERT_EQ(join_node->right().kind(), operators::NodeKind::TABLE_SCAN);
 }
 
 // Filters that live *inside* a join input are still pushed down into that input's scan;
@@ -455,13 +449,13 @@ TEST(FilterPushdownPass, pushesFiltersInsideJoinInputsIntoScans) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::JOIN);
    auto* join_node = dynamic_cast<operators::JoinNode*>(result.get());
-   ASSERT_EQ(join_node->left->kind(), operators::NodeKind::TABLE_SCAN);
-   ASSERT_EQ(join_node->right->kind(), operators::NodeKind::TABLE_SCAN);
-   auto* left_scan = dynamic_cast<operators::TableScanNode*>(join_node->left.get());
-   auto* right_scan = dynamic_cast<operators::TableScanNode*>(join_node->right.get());
+   ASSERT_EQ(join_node->left().kind(), operators::NodeKind::TABLE_SCAN);
+   ASSERT_EQ(join_node->right().kind(), operators::NodeKind::TABLE_SCAN);
+   auto* left_scan = dynamic_cast<const operators::TableScanNode*>(&join_node->left());
+   auto* right_scan = dynamic_cast<const operators::TableScanNode*>(&join_node->right());
    // left: branch filter (false) + scan filter (true); right: only its scan filter (true)
-   EXPECT_EQ(left_scan->filter->toString(), "And(false & true)");
-   EXPECT_EQ(right_scan->filter->toString(), "And(true)");
+   EXPECT_EQ(left_scan->filter().toString(), "And(false & true)");
+   EXPECT_EQ(right_scan->filter().toString(), "And(true)");
 }
 
 // --- FilterNode(UnresolvedMutationsNode(FilterNode(TableScanNode))) ---
@@ -482,15 +476,15 @@ TEST(FilterPushdownPass, retainsFilterAboveMutationsWhilePushingChildFilters) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::FILTER);
    auto* filter = dynamic_cast<operators::FilterNode*>(result.get());
-   EXPECT_EQ(filter->filter->toString(), "And(true)");
-   ASSERT_EQ(filter->child->kind(), operators::NodeKind::UNRESOLVED_MUTATIONS_NUCLEOTIDE);
+   EXPECT_EQ(filter->filter().toString(), "And(true)");
+   ASSERT_EQ(filter->child().kind(), operators::NodeKind::UNRESOLVED_MUTATIONS_NUCLEOTIDE);
    auto* mutations_node =
-      dynamic_cast<operators::UnresolvedMutationsNode<rhydb::Nucleotide>*>(filter->child.get());
-   ASSERT_EQ(mutations_node->child->kind(), operators::NodeKind::TABLE_SCAN);
-   auto* table_scan = dynamic_cast<operators::TableScanNode*>(mutations_node->child.get());
+      dynamic_cast<const operators::UnresolvedMutationsNode<rhydb::Nucleotide>*>(&filter->child());
+   ASSERT_EQ(mutations_node->child().kind(), operators::NodeKind::TABLE_SCAN);
+   auto* table_scan = dynamic_cast<const operators::TableScanNode*>(&mutations_node->child());
    // The child-internal (pre-)filter (false) plus the scan's own filter (true) reached the scan;
    // the above-filter (true) stayed above the mutations node.
-   EXPECT_EQ(table_scan->filter->toString(), "And(false & true)");
+   EXPECT_EQ(table_scan->filter().toString(), "And(false & true)");
 }
 
 // --- FilterNode(FetchNode(FilterNode(TableScanNode))) ---
@@ -509,13 +503,13 @@ TEST(FilterPushdownPass, retainsFilterAboveFetchWhilePushingChildFilters) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::FILTER);
    auto* filter = dynamic_cast<operators::FilterNode*>(result.get());
-   EXPECT_EQ(filter->filter->toString(), "And(true)");
-   ASSERT_EQ(filter->child->kind(), operators::NodeKind::FETCH);
-   auto* fetch_node = dynamic_cast<operators::FetchNode*>(filter->child.get());
-   ASSERT_EQ(fetch_node->child->kind(), operators::NodeKind::TABLE_SCAN);
-   auto* table_scan = dynamic_cast<operators::TableScanNode*>(fetch_node->child.get());
+   EXPECT_EQ(filter->filter().toString(), "And(true)");
+   ASSERT_EQ(filter->child().kind(), operators::NodeKind::FETCH);
+   auto* fetch_node = dynamic_cast<const operators::FetchNode*>(&filter->child());
+   ASSERT_EQ(fetch_node->child().kind(), operators::NodeKind::TABLE_SCAN);
+   auto* table_scan = dynamic_cast<const operators::TableScanNode*>(&fetch_node->child());
    // The child-internal filter (false) and the scan's own filter (true) were merged into the scan.
-   EXPECT_EQ(table_scan->filter->toString(), "And(false & true)");
+   EXPECT_EQ(table_scan->filter().toString(), "And(false & true)");
 }
 
 // --- FilterNode(OrderByWithLimitNode(FilterNode(TableScanNode))) ---
@@ -537,12 +531,12 @@ TEST(FilterPushdownPass, retainsFilterAboveOrderByWithLimitWhilePushingChildFilt
 
    ASSERT_EQ(result->kind(), operators::NodeKind::FILTER);
    auto* filter = dynamic_cast<operators::FilterNode*>(result.get());
-   EXPECT_EQ(filter->filter->toString(), "And(true)");
-   ASSERT_EQ(filter->child->kind(), operators::NodeKind::ORDER_BY_WITH_LIMIT);
-   auto* order_node = dynamic_cast<operators::OrderByWithLimitNode*>(filter->child.get());
-   ASSERT_EQ(order_node->child->kind(), operators::NodeKind::TABLE_SCAN);
-   auto* table_scan = dynamic_cast<operators::TableScanNode*>(order_node->child.get());
-   EXPECT_EQ(table_scan->filter->toString(), "And(false & true)");
+   EXPECT_EQ(filter->filter().toString(), "And(true)");
+   ASSERT_EQ(filter->child().kind(), operators::NodeKind::ORDER_BY_WITH_LIMIT);
+   auto* order_node = dynamic_cast<const operators::OrderByWithLimitNode*>(&filter->child());
+   ASSERT_EQ(order_node->child().kind(), operators::NodeKind::TABLE_SCAN);
+   auto* table_scan = dynamic_cast<const operators::TableScanNode*>(&order_node->child());
+   EXPECT_EQ(table_scan->filter().toString(), "And(false & true)");
 }
 
 // --- FilterNode(AggregateNode(FilterNode(TableScanNode))) ---
@@ -564,12 +558,12 @@ TEST(FilterPushdownPass, retainsFilterAboveAggregateWhilePushingChildFilters) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::FILTER);
    auto* filter = dynamic_cast<operators::FilterNode*>(result.get());
-   EXPECT_EQ(filter->filter->toString(), "And(true)");
-   ASSERT_EQ(filter->child->kind(), operators::NodeKind::AGGREGATE);
-   auto* aggregate_node = dynamic_cast<operators::AggregateNode*>(filter->child.get());
-   ASSERT_EQ(aggregate_node->child->kind(), operators::NodeKind::TABLE_SCAN);
-   auto* table_scan = dynamic_cast<operators::TableScanNode*>(aggregate_node->child.get());
-   EXPECT_EQ(table_scan->filter->toString(), "And(false & true)");
+   EXPECT_EQ(filter->filter().toString(), "And(true)");
+   ASSERT_EQ(filter->child().kind(), operators::NodeKind::AGGREGATE);
+   auto* aggregate_node = dynamic_cast<const operators::AggregateNode*>(&filter->child());
+   ASSERT_EQ(aggregate_node->child().kind(), operators::NodeKind::TABLE_SCAN);
+   auto* table_scan = dynamic_cast<const operators::TableScanNode*>(&aggregate_node->child());
+   EXPECT_EQ(table_scan->filter().toString(), "And(false & true)");
 }
 
 }  // namespace

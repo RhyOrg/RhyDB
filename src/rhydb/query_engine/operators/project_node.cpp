@@ -10,13 +10,18 @@
 namespace rhydb::query_engine::operators {
 
 ProjectNode::ProjectNode(QueryNodePtr child, std::vector<schema::ColumnIdentifier> fields)
-    : child(std::move(child)),
-      fields(std::move(fields)) {
-   CHECK_RHYDB_QUERY(!this->fields.empty(), "a projection must keep at least one column");
+    : UnaryNode(std::move(child)),
+      fields_(std::move(fields)) {
+   CHECK_RHYDB_QUERY(!this->fields_.empty(), "a projection must keep at least one column");
+   verifyColumnReferencesInDebugBuilds();
+}
+
+void ProjectNode::verifyColumnReferences() const {
+   verifyColumnsProvided(*this, fields_, referenceableColumns(child()));
 }
 
 std::vector<schema::ColumnIdentifier> ProjectNode::getOutputSchema() const {
-   return fields;
+   return fields_;
 }
 
 arrow::Result<arrow::acero::ExecNode*> ProjectNode::addToExecPlan(
@@ -24,13 +29,13 @@ arrow::Result<arrow::acero::ExecNode*> ProjectNode::addToExecPlan(
    const std::map<schema::TableName, std::shared_ptr<storage::Table>>& tables,
    const config::QueryOptions& query_options
 ) const {
-   ARROW_ASSIGN_OR_RAISE(auto* child_node, child->addToExecPlan(plan, tables, query_options));
+   ARROW_ASSIGN_OR_RAISE(auto* child_node, child().addToExecPlan(plan, tables, query_options));
 
    std::vector<arrow::Expression> expressions;
    std::vector<std::string> names;
-   expressions.reserve(fields.size());
-   names.reserve(fields.size());
-   for (const auto& field : fields) {
+   expressions.reserve(fields_.size());
+   names.reserve(fields_.size());
+   for (const auto& field : fields_) {
       expressions.push_back(arrow::compute::field_ref(field.name));
       names.push_back(field.name);
    }
@@ -42,8 +47,8 @@ arrow::Result<arrow::acero::ExecNode*> ProjectNode::addToExecPlan(
 nlohmann::json ProjectNode::toJson() const {
    return {
       {"type", nodeKindToString(kind())},
-      {"fields", columnsToJson(fields)},
-      {"child", child->toJson()},
+      {"fields", columnsToJson(fields_)},
+      {"child", child().toJson()},
    };
 }
 

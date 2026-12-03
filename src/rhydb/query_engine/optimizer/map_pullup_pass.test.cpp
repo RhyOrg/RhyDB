@@ -15,6 +15,7 @@
 #include "rhydb/query_engine/operators/order_by_node.h"
 #include "rhydb/query_engine/operators/project_node.h"
 #include "rhydb/query_engine/operators/table_scan_node.h"
+#include "rhydb/query_engine/operators/test_table.test.h"
 #include "rhydb/query_engine/order_by_field.h"
 #include "rhydb/query_engine/scalar_expressions/at.h"
 #include "rhydb/query_engine/scalar_expressions/comparison.h"
@@ -35,16 +36,11 @@ using rhydb::schema::DataType;
 
 namespace {
 
-std::shared_ptr<rhydb::storage::Table> makeTable() {
-   using rhydb::storage::column::ColumnMetadata;
-   using rhydb::storage::column::StringColumnMetadata;
-
-   ColumnIdentifier primary_key{.name = "id", .type = DataType::STRING};
-   std::map<ColumnIdentifier, std::shared_ptr<ColumnMetadata>> col_meta{
-      {primary_key, std::make_shared<StringColumnMetadata>(primary_key.name)},
-   };
-   auto schema = std::make_shared<rhydb::schema::TableSchema>(std::move(col_meta), primary_key);
-   return std::make_shared<rhydb::storage::Table>(rhydb::schema::TableName("data"), schema);
+/// A table holding no data with a primary key `id` and `columns`
+std::shared_ptr<rhydb::storage::Table> makeTable(
+   const std::vector<rhydb::schema::ColumnIdentifier>& columns = {}
+) {
+   return operators::test::tableWithColumns(columns, rhydb::schema::TableName("data"));
 }
 
 std::unique_ptr<scalar_expressions::ScalarExpression> trueFilter() {
@@ -53,7 +49,9 @@ std::unique_ptr<scalar_expressions::ScalarExpression> trueFilter() {
 
 operators::QueryNodePtr makeScan() {
    return std::make_unique<operators::TableScanNode>(
-      makeTable(), trueFilter(), std::vector<ColumnIdentifier>{}
+      makeTable(),
+      trueFilter(),
+      std::vector<ColumnIdentifier>{{.name = "id", .type = rhydb::schema::DataType::STRING}}
    );
 }
 
@@ -76,11 +74,11 @@ TEST(MapPullupPass, pullsMapUpThroughFetch) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::MAP);
    auto* map = dynamic_cast<operators::MapNode*>(result.get());
-   ASSERT_EQ(map->child->kind(), operators::NodeKind::FETCH);
-   auto* moved_fetch = dynamic_cast<operators::FetchNode*>(map->child.get());
-   EXPECT_EQ(moved_fetch->count, 5);
-   EXPECT_EQ(moved_fetch->offset, 2);
-   EXPECT_EQ(moved_fetch->child->kind(), operators::NodeKind::TABLE_SCAN);
+   ASSERT_EQ(map->child().kind(), operators::NodeKind::FETCH);
+   auto* moved_fetch = dynamic_cast<const operators::FetchNode*>(&map->child());
+   EXPECT_EQ(moved_fetch->count(), 5);
+   EXPECT_EQ(moved_fetch->offset(), 2);
+   EXPECT_EQ(moved_fetch->child().kind(), operators::NodeKind::TABLE_SCAN);
 }
 
 // An offset-only Fetch (no count) keeps its fields after the Map is pulled above it.
@@ -92,10 +90,10 @@ TEST(MapPullupPass, pullsMapUpThroughOffsetOnlyFetch) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::MAP);
    auto* map = dynamic_cast<operators::MapNode*>(result.get());
-   ASSERT_EQ(map->child->kind(), operators::NodeKind::FETCH);
-   auto* moved_fetch = dynamic_cast<operators::FetchNode*>(map->child.get());
-   EXPECT_FALSE(moved_fetch->count.has_value());
-   EXPECT_EQ(moved_fetch->offset, 7);
+   ASSERT_EQ(map->child().kind(), operators::NodeKind::FETCH);
+   auto* moved_fetch = dynamic_cast<const operators::FetchNode*>(&map->child());
+   EXPECT_FALSE(moved_fetch->count().has_value());
+   EXPECT_EQ(moved_fetch->offset(), 7);
 }
 
 // A MapNode with no assignments is still pulled up (it is a no-op pass-through; the pass
@@ -112,8 +110,8 @@ TEST(MapPullupPass, pullsEmptyMapUpThroughFetch) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::MAP);
    auto* result_map = dynamic_cast<operators::MapNode*>(result.get());
-   EXPECT_TRUE(result_map->assignments.empty());
-   EXPECT_EQ(result_map->child->kind(), operators::NodeKind::FETCH);
+   EXPECT_TRUE(result_map->assignments().empty());
+   EXPECT_EQ(result_map->child().kind(), operators::NodeKind::FETCH);
 }
 
 // --- A zstd-decompression MapNode (the real motivating case) is pulled above a Fetch ---
@@ -130,7 +128,7 @@ TEST(MapPullupPass, pullsDecompressMapUpThroughFetch) {
    });
    auto map = std::make_unique<operators::MapNode>(
       std::make_unique<operators::TableScanNode>(
-         makeTable(), trueFilter(), std::vector<ColumnIdentifier>{seq_column}
+         makeTable({seq_column}), trueFilter(), std::vector<ColumnIdentifier>{seq_column}
       ),
       std::move(assignments)
    );
@@ -141,14 +139,14 @@ TEST(MapPullupPass, pullsDecompressMapUpThroughFetch) {
    // Decompression now runs above the limit, so only the retained row is decompressed.
    ASSERT_EQ(result->kind(), operators::NodeKind::MAP);
    auto* result_map = dynamic_cast<operators::MapNode*>(result.get());
-   ASSERT_EQ(result_map->assignments.size(), 1);
+   ASSERT_EQ(result_map->assignments().size(), 1);
    EXPECT_EQ(
-      result_map->assignments.front().expression->kind(),
+      result_map->assignments().front().expression->kind(),
       scalar_expressions::ZstdDecompressScalar::KIND
    );
-   ASSERT_EQ(result_map->child->kind(), operators::NodeKind::FETCH);
-   auto* moved_fetch = dynamic_cast<operators::FetchNode*>(result_map->child.get());
-   EXPECT_EQ(moved_fetch->child->kind(), operators::NodeKind::TABLE_SCAN);
+   ASSERT_EQ(result_map->child().kind(), operators::NodeKind::FETCH);
+   auto* moved_fetch = dynamic_cast<const operators::FetchNode*>(&result_map->child());
+   EXPECT_EQ(moved_fetch->child().kind(), operators::NodeKind::TABLE_SCAN);
 }
 
 // --- FetchNode(FetchNode(MapNode(...))): the map bubbles up through both ---
@@ -161,11 +159,11 @@ TEST(MapPullupPass, bubblesMapUpThroughStackedFetch) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::MAP);
    auto* map = dynamic_cast<operators::MapNode*>(result.get());
-   ASSERT_EQ(map->child->kind(), operators::NodeKind::FETCH);
-   auto* outer = dynamic_cast<operators::FetchNode*>(map->child.get());
-   ASSERT_EQ(outer->child->kind(), operators::NodeKind::FETCH);
-   auto* inner = dynamic_cast<operators::FetchNode*>(outer->child.get());
-   EXPECT_EQ(inner->child->kind(), operators::NodeKind::TABLE_SCAN);
+   ASSERT_EQ(map->child().kind(), operators::NodeKind::FETCH);
+   auto* outer = dynamic_cast<const operators::FetchNode*>(&map->child());
+   ASSERT_EQ(outer->child().kind(), operators::NodeKind::FETCH);
+   auto* inner = dynamic_cast<const operators::FetchNode*>(&outer->child());
+   EXPECT_EQ(inner->child().kind(), operators::NodeKind::TABLE_SCAN);
 }
 
 TEST(MapPullupPass, leavesFetchOverNonMapInPlace) {
@@ -175,8 +173,8 @@ TEST(MapPullupPass, leavesFetchOverNonMapInPlace) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::FETCH);
    auto* fetch_node = dynamic_cast<operators::FetchNode*>(result.get());
-   EXPECT_EQ(fetch_node->count, 5);
-   EXPECT_EQ(fetch_node->child->kind(), operators::NodeKind::TABLE_SCAN);
+   EXPECT_EQ(fetch_node->count(), 5);
+   EXPECT_EQ(fetch_node->child().kind(), operators::NodeKind::TABLE_SCAN);
 }
 
 // --- MapNode(FetchNode(MapNode(...))): the inner map is pulled above the fetch, which brings it
@@ -192,11 +190,11 @@ TEST(MapPullupPass, pullsInnerMapUpUnderRootMapAndMerges) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::MAP);
    auto* merged_map = dynamic_cast<operators::MapNode*>(result.get());
-   ASSERT_EQ(merged_map->assignments.size(), 1);
-   EXPECT_EQ(merged_map->assignments.front().output_column.name, "x");
-   ASSERT_EQ(merged_map->child->kind(), operators::NodeKind::FETCH);
-   auto* fetch = dynamic_cast<operators::FetchNode*>(merged_map->child.get());
-   EXPECT_EQ(fetch->child->kind(), operators::NodeKind::TABLE_SCAN);
+   ASSERT_EQ(merged_map->assignments().size(), 1);
+   EXPECT_EQ(merged_map->assignments().front().output_column.name, "x");
+   ASSERT_EQ(merged_map->child().kind(), operators::NodeKind::FETCH);
+   auto* fetch = dynamic_cast<const operators::FetchNode*>(&merged_map->child());
+   EXPECT_EQ(fetch->child().kind(), operators::NodeKind::TABLE_SCAN);
 }
 
 // --- Two stacked maps are contracted into one: the upper `at` over the lower in-place decompress
@@ -217,7 +215,7 @@ TEST(MapPullupPass, mergesAtOverDecompressIntoOneMap) {
    });
    auto lower_map = std::make_unique<operators::MapNode>(
       std::make_unique<operators::TableScanNode>(
-         makeTable(), trueFilter(), std::vector<ColumnIdentifier>{seq_column}
+         makeTable({seq_column}), trueFilter(), std::vector<ColumnIdentifier>{seq_column}
       ),
       std::move(lower_assignments)
    );
@@ -239,12 +237,12 @@ TEST(MapPullupPass, mergesAtOverDecompressIntoOneMap) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::MAP);
    auto* merged = dynamic_cast<operators::MapNode*>(result.get());
-   EXPECT_EQ(merged->child->kind(), operators::NodeKind::TABLE_SCAN);
+   EXPECT_EQ(merged->child().kind(), operators::NodeKind::TABLE_SCAN);
 
-   const auto symbol = std::ranges::find_if(merged->assignments, [](const auto& assignment) {
+   const auto symbol = std::ranges::find_if(merged->assignments(), [](const auto& assignment) {
       return assignment.output_column.name == "symbol";
    });
-   ASSERT_NE(symbol, merged->assignments.end());
+   ASSERT_NE(symbol, merged->assignments().end());
    const auto* at_expression =
       scalar_expressions::dynCast<scalar_expressions::At>(symbol->expression.get());
    ASSERT_NE(at_expression, nullptr);
@@ -274,7 +272,7 @@ TEST(MapPullupPass, doesNotMergeWhenUpperReferencesProducedColumnUnsubstitutably
    });
    auto lower_map = std::make_unique<operators::MapNode>(
       std::make_unique<operators::TableScanNode>(
-         makeTable(), trueFilter(), std::vector<ColumnIdentifier>{seq_column}
+         makeTable({seq_column}), trueFilter(), std::vector<ColumnIdentifier>{seq_column}
       ),
       std::move(lower_assignments)
    );
@@ -300,7 +298,7 @@ TEST(MapPullupPass, doesNotMergeWhenUpperReferencesProducedColumnUnsubstitutably
 
    ASSERT_EQ(result->kind(), operators::NodeKind::MAP);
    auto* upper = dynamic_cast<operators::MapNode*>(result.get());
-   EXPECT_EQ(upper->child->kind(), operators::NodeKind::MAP);
+   EXPECT_EQ(upper->child().kind(), operators::NodeKind::MAP);
 }
 
 // Blocked: FilterNode. Should be handled by the filter pushdown
@@ -312,7 +310,7 @@ TEST(MapPullupPass, doesNotPullMapUpThroughFilter) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::FILTER);
    auto* filter_node = dynamic_cast<operators::FilterNode*>(result.get());
-   EXPECT_EQ(filter_node->child->kind(), operators::NodeKind::MAP);
+   EXPECT_EQ(filter_node->child().kind(), operators::NodeKind::MAP);
 }
 
 // --- Blocked: ProjectNode is the root over the MapNode ---
@@ -326,7 +324,7 @@ TEST(MapPullupPass, doesNotPullMapUpThroughProject) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::PROJECT);
    auto* project_node = dynamic_cast<operators::ProjectNode*>(result.get());
-   EXPECT_EQ(project_node->child->kind(), operators::NodeKind::MAP);
+   EXPECT_EQ(project_node->child().kind(), operators::NodeKind::MAP);
 }
 
 // --- FetchNode(ProjectNode(MapNode(...))) → ProjectNode(MapNode(FetchNode(...))): the fetch moves
@@ -345,9 +343,9 @@ std::unique_ptr<operators::ProjectNode> makeProjectIdAndX(operators::QueryNodePt
 void expectProjectIdAndX(const operators::QueryNode& node) {
    ASSERT_EQ(node.kind(), operators::NodeKind::PROJECT);
    const auto& project = dynamic_cast<const operators::ProjectNode&>(node);
-   ASSERT_EQ(project.fields.size(), 2);
-   EXPECT_EQ(project.fields[0].name, "x");
-   EXPECT_EQ(project.fields[1].name, "id");
+   ASSERT_EQ(project.fields().size(), 2);
+   EXPECT_EQ(project.fields()[0].name, "x");
+   EXPECT_EQ(project.fields()[1].name, "id");
 }
 
 TEST(MapPullupPass, pullsMapUpThroughFetchOverProject) {
@@ -358,13 +356,13 @@ TEST(MapPullupPass, pullsMapUpThroughFetchOverProject) {
 
    expectProjectIdAndX(*result);
    auto* project = dynamic_cast<operators::ProjectNode*>(result.get());
-   ASSERT_EQ(project->child->kind(), operators::NodeKind::MAP);
-   auto* map = dynamic_cast<operators::MapNode*>(project->child.get());
-   ASSERT_EQ(map->child->kind(), operators::NodeKind::FETCH);
-   auto* moved_fetch = dynamic_cast<operators::FetchNode*>(map->child.get());
-   EXPECT_EQ(moved_fetch->count, 5);
-   EXPECT_EQ(moved_fetch->offset, 2);
-   EXPECT_EQ(moved_fetch->child->kind(), operators::NodeKind::TABLE_SCAN);
+   ASSERT_EQ(project->child().kind(), operators::NodeKind::MAP);
+   auto* map = dynamic_cast<const operators::MapNode*>(&project->child());
+   ASSERT_EQ(map->child().kind(), operators::NodeKind::FETCH);
+   auto* moved_fetch = dynamic_cast<const operators::FetchNode*>(&map->child());
+   EXPECT_EQ(moved_fetch->count(), 5);
+   EXPECT_EQ(moved_fetch->offset(), 2);
+   EXPECT_EQ(moved_fetch->child().kind(), operators::NodeKind::TABLE_SCAN);
 }
 
 TEST(MapPullupPass, leavesFetchOverProjectOverNonMapInPlace) {
@@ -380,7 +378,7 @@ TEST(MapPullupPass, leavesFetchOverProjectOverNonMapInPlace) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::FETCH);
    auto* fetch_node = dynamic_cast<operators::FetchNode*>(result.get());
-   EXPECT_EQ(fetch_node->child->kind(), operators::NodeKind::PROJECT);
+   EXPECT_EQ(fetch_node->child().kind(), operators::NodeKind::PROJECT);
 }
 
 // The shape LAPIS sends for sorted sequence requests:
@@ -401,16 +399,16 @@ TEST(MapPullupPass, pullsMapUpThroughFetchAndOrderByOverProject) {
 
    expectProjectIdAndX(*result);
    auto* project = dynamic_cast<operators::ProjectNode*>(result.get());
-   ASSERT_EQ(project->child->kind(), operators::NodeKind::MAP);
-   auto* map = dynamic_cast<operators::MapNode*>(project->child.get());
-   ASSERT_EQ(map->child->kind(), operators::NodeKind::FETCH);
-   auto* moved_fetch = dynamic_cast<operators::FetchNode*>(map->child.get());
-   EXPECT_EQ(moved_fetch->count, 40);
-   ASSERT_EQ(moved_fetch->child->kind(), operators::NodeKind::ORDER_BY);
-   auto* moved_order_by = dynamic_cast<operators::OrderByNode*>(moved_fetch->child.get());
-   ASSERT_EQ(moved_order_by->fields.size(), 1);
-   EXPECT_EQ(moved_order_by->fields.front().field.name, "id");
-   EXPECT_EQ(moved_order_by->child->kind(), operators::NodeKind::TABLE_SCAN);
+   ASSERT_EQ(project->child().kind(), operators::NodeKind::MAP);
+   auto* map = dynamic_cast<const operators::MapNode*>(&project->child());
+   ASSERT_EQ(map->child().kind(), operators::NodeKind::FETCH);
+   auto* moved_fetch = dynamic_cast<const operators::FetchNode*>(&map->child());
+   EXPECT_EQ(moved_fetch->count(), 40);
+   ASSERT_EQ(moved_fetch->child().kind(), operators::NodeKind::ORDER_BY);
+   auto* moved_order_by = dynamic_cast<const operators::OrderByNode*>(&moved_fetch->child());
+   ASSERT_EQ(moved_order_by->fields().size(), 1);
+   EXPECT_EQ(moved_order_by->fields().front().field.name, "id");
+   EXPECT_EQ(moved_order_by->child().kind(), operators::NodeKind::TABLE_SCAN);
 }
 
 // Ordering by a produced column blocks the pullup through a projection just as it does directly.
@@ -427,10 +425,10 @@ TEST(MapPullupPass, doesNotPullMapUpThroughOrderByOverProjectOnProducedColumn) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::ORDER_BY);
    auto* order_by_node = dynamic_cast<operators::OrderByNode*>(result.get());
-   ASSERT_EQ(order_by_node->fields.size(), 1);
-   expectProjectIdAndX(*order_by_node->child);
-   auto* project = dynamic_cast<operators::ProjectNode*>(order_by_node->child.get());
-   EXPECT_EQ(project->child->kind(), operators::NodeKind::MAP);
+   ASSERT_EQ(order_by_node->fields().size(), 1);
+   expectProjectIdAndX(order_by_node->child());
+   auto* project = dynamic_cast<const operators::ProjectNode*>(&order_by_node->child());
+   EXPECT_EQ(project->child().kind(), operators::NodeKind::MAP);
 }
 
 // --- OrderByNode(MapNode(...)) → MapNode(OrderByNode(...)) when the order-by fields do not
@@ -448,12 +446,12 @@ TEST(MapPullupPass, pullsMapUpThroughOrderBy) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::MAP);
    auto* map = dynamic_cast<operators::MapNode*>(result.get());
-   ASSERT_EQ(map->child->kind(), operators::NodeKind::ORDER_BY);
-   auto* moved_order_by = dynamic_cast<operators::OrderByNode*>(map->child.get());
-   ASSERT_EQ(moved_order_by->fields.size(), 1);
-   EXPECT_EQ(moved_order_by->fields.front().field.name, "id");
-   EXPECT_TRUE(moved_order_by->fields.front().ascending);
-   EXPECT_EQ(moved_order_by->child->kind(), operators::NodeKind::TABLE_SCAN);
+   ASSERT_EQ(map->child().kind(), operators::NodeKind::ORDER_BY);
+   auto* moved_order_by = dynamic_cast<const operators::OrderByNode*>(&map->child());
+   ASSERT_EQ(moved_order_by->fields().size(), 1);
+   EXPECT_EQ(moved_order_by->fields().front().field.name, "id");
+   EXPECT_TRUE(moved_order_by->fields().front().ascending);
+   EXPECT_EQ(moved_order_by->child().kind(), operators::NodeKind::TABLE_SCAN);
 }
 
 // The randomize seed is preserved when the OrderBy moves below the Map.
@@ -470,10 +468,10 @@ TEST(MapPullupPass, pullsMapUpThroughOrderByPreservingRandomizeSeed) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::MAP);
    auto* map = dynamic_cast<operators::MapNode*>(result.get());
-   ASSERT_EQ(map->child->kind(), operators::NodeKind::ORDER_BY);
-   auto* moved_order_by = dynamic_cast<operators::OrderByNode*>(map->child.get());
-   ASSERT_TRUE(moved_order_by->randomize_seed.has_value());
-   EXPECT_EQ(moved_order_by->randomize_seed.value(), 42);
+   ASSERT_EQ(map->child().kind(), operators::NodeKind::ORDER_BY);
+   auto* moved_order_by = dynamic_cast<const operators::OrderByNode*>(&map->child());
+   ASSERT_TRUE(moved_order_by->randomizeSeed().has_value());
+   EXPECT_EQ(moved_order_by->randomizeSeed().value(), 42);
 }
 
 // --- Blocked: an order-by field references a column the MapNode produces, so swapping would
@@ -492,7 +490,7 @@ TEST(MapPullupPass, doesNotPullMapUpThroughOrderByOnProducedColumn) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::ORDER_BY);
    auto* order_by_node = dynamic_cast<operators::OrderByNode*>(result.get());
-   EXPECT_EQ(order_by_node->child->kind(), operators::NodeKind::MAP);
+   EXPECT_EQ(order_by_node->child().kind(), operators::NodeKind::MAP);
 }
 
 // --- Blocked: AggregateNode ---
@@ -510,7 +508,7 @@ TEST(MapPullupPass, doesNotPullMapUpThroughAggregate) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::AGGREGATE);
    auto* aggregate_node = dynamic_cast<operators::AggregateNode*>(result.get());
-   EXPECT_EQ(aggregate_node->child->kind(), operators::NodeKind::MAP);
+   EXPECT_EQ(aggregate_node->child().kind(), operators::NodeKind::MAP);
 }
 
 // --- Blocked: a MapNode at the root is left untouched ---
@@ -522,7 +520,7 @@ TEST(MapPullupPass, leavesRootMapInPlace) {
 
    ASSERT_EQ(result->kind(), operators::NodeKind::MAP);
    auto* root_map = dynamic_cast<operators::MapNode*>(result.get());
-   EXPECT_EQ(root_map->child->kind(), operators::NodeKind::TABLE_SCAN);
+   EXPECT_EQ(root_map->child().kind(), operators::NodeKind::TABLE_SCAN);
 }
 
 }  // namespace

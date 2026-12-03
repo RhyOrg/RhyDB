@@ -67,24 +67,24 @@ void FilterPushdownPass::addFilter(std::unique_ptr<scalar_expressions::ScalarExp
 
 // NOLINTNEXTLINE(misc-no-recursion)
 operators::QueryNodePtr FilterPushdownPass::operator()(operators::FilterNode& node) {
-   addFilter(std::move(node.filter));
-   auto child = std::move(node.child);
+   addFilter(node.releaseFilter());
+   auto child = node.releaseChild();
    propagateToNode(child);
    return child;
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
 operators::QueryNodePtr FilterPushdownPass::operator()(operators::ProjectNode& node) {
-   propagateToNode(node.child);
+   propagateToChild(node);
    return nullptr;
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
 operators::QueryNodePtr FilterPushdownPass::operator()(operators::OrderByNode& node) {
-   if (node.randomize_seed.has_value()) {
-      barrier(node.child);
+   if (node.randomizeSeed().has_value()) {
+      barrier(node);
    } else {
-      propagateToNode(node.child);
+      propagateToChild(node);
    }
    return nullptr;
 }
@@ -104,7 +104,7 @@ operators::QueryNodePtr FilterPushdownPass::operator()(operators::MapNode& node)
    //
    // TODO(#1433): instead of blocking, fold the producing map's expression into the filter
    std::unordered_set<std::string> blocking_columns;
-   for (const auto& assignment : node.assignments) {
+   for (const auto& assignment : node.assignments()) {
       if (!isFieldRef(assignment)) {
          blocking_columns.insert(assignment.output_column.name);
       }
@@ -127,7 +127,7 @@ operators::QueryNodePtr FilterPushdownPass::operator()(operators::MapNode& node)
    }
 
    current_filters = std::move(filters_to_push_down);
-   propagateToNode(node.child);
+   propagateToChild(node);
 
    // Leave the blocking filters in `current_filters`; propagateToNode retains them above this map.
    current_filters = std::move(filters_staying_above);
@@ -135,8 +135,8 @@ operators::QueryNodePtr FilterPushdownPass::operator()(operators::MapNode& node)
 }
 
 operators::QueryNodePtr FilterPushdownPass::operator()(operators::TableScanNode& node) {
-   current_filters.push_back(std::move(node.filter));
-   node.filter = std::make_unique<And>(std::move(current_filters));
+   current_filters.push_back(node.releaseFilter());
+   node.setFilter(std::make_unique<And>(std::move(current_filters)));
    current_filters.clear();
    return nullptr;
 }
@@ -152,6 +152,13 @@ void FilterPushdownPass::barrier(operators::QueryNodePtr& child) {
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
+void FilterPushdownPass::barrier(operators::UnaryNode& node) {
+   auto child = node.releaseChild();
+   barrier(child);
+   node.setChild(std::move(child));
+}
+
+// NOLINTNEXTLINE(misc-no-recursion)
 operators::QueryNodePtr FilterPushdownPass::operator()(operators::JoinNode& node) {
    // A filter sitting above a join is not turned into a pre-join filter. Which input a
    // predicate belongs to could be derived from freeIUs(), but pushing is only
@@ -164,8 +171,11 @@ operators::QueryNodePtr FilterPushdownPass::operator()(operators::JoinNode& node
    // The child subtrees may still contain FilterNodes of their own (e.g.
    // `join(data.filter(...), ...)`); each input is a barrier of its own so no state leaks
    // between the two branches or with the filters left above the join.
-   barrier(node.left);
-   barrier(node.right);
+   auto left = node.releaseLeft();
+   auto right = node.releaseRight();
+   barrier(left);
+   barrier(right);
+   node.setChildren(std::move(left), std::move(right));
    return nullptr;
 }
 
@@ -180,8 +190,11 @@ operators::QueryNodePtr FilterPushdownPass::operator()(operators::UnionAllNode& 
    left_pass.current_filters = std::move(current_filters);
    current_filters.clear();
 
-   left_pass.propagateToNode(node.left);
-   right_pass.propagateToNode(node.right);
+   auto left = node.releaseLeft();
+   auto right = node.releaseRight();
+   left_pass.propagateToNode(left);
+   right_pass.propagateToNode(right);
+   node.setChildren(std::move(left), std::move(right));
    return nullptr;
 }
 

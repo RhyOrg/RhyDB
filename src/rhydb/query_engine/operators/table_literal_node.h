@@ -38,6 +38,9 @@ class TableLiteralNode final : public QueryNode {
    [[nodiscard]] nlohmann::json toJson() const override;
 
   private:
+   // Reads no input
+   void verifyColumnReferences() const override {}
+
    std::vector<schema::ColumnIdentifier> columns_;
    std::shared_ptr<arrow::Table> table_;
 };

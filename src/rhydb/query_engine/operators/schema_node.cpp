@@ -40,7 +40,7 @@ arrow::Result<arrow::ExecBatch> buildSchemaBatch(
 }  // namespace
 
 SchemaNode::SchemaNode(QueryNodePtr child)
-    : child(std::move(child)) {}
+    : UnaryNode(std::move(child)) {}
 
 std::vector<schema::ColumnIdentifier> SchemaNode::getOutputSchema() const {
    return {
@@ -55,7 +55,7 @@ arrow::Result<arrow::acero::ExecNode*> SchemaNode::addToExecPlan(
    const config::QueryOptions& /*query_options*/
 ) const {
    exec_node::BatchProducer producer =
-      [input_schema = child->getOutputSchema(),
+      [input_schema = child().getOutputSchema(),
        already_produced = false] mutable -> arrow::Result<std::optional<arrow::ExecBatch>> {
       if (already_produced) {
          return std::nullopt;
@@ -77,7 +77,7 @@ arrow::Result<arrow::acero::ExecNode*> SchemaNode::addToExecPlan(
 nlohmann::json SchemaNode::toJson() const {
    return {
       {"type", nodeKindToString(kind())},
-      {"child", child->toJson()},
+      {"child", child().toJson()},
    };
 }
 
