@@ -73,6 +73,11 @@ The point is that (3) recovers the query performance of (1) from the same scatte
 prints a summary of ingestion and query time per scenario; no environment variables or rebuilds are
 needed to switch between them.
 
+## Range filters over many chunks (`many_chunks_range_filter_benchmark`)
+
+`many_chunks_range_filter_benchmark` times `between` filters on a sorted date column of a table with
+10 000 chunks (8 rows each).
+
 ## Mutation-coverage query (`real_data_mutations_benchmark`)
 
 `real_data_mutations_benchmark` times a co-occurrence `group` over the ~141 real SARS-CoV-2 mutation
