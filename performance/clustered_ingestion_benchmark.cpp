@@ -1,24 +1,17 @@
 #include <array>
-#include <chrono>
 #include <cstddef>
-#include <cstdlib>
-#include <exception>
-#include <fstream>
 #include <memory>
-#include <random>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-#include <arrow/compute/initialize.h>
-#include <fmt/format.h>
 #include <gtest/gtest.h>
 #include <spdlog/spdlog.h>
 
+#include "benchmark_utils.h"
 #include "rhydb/append/table_inserter.h"
-#include "rhydb/query_engine/exec_node/ndjson_sink.h"
-#include "rhydb/query_engine/planner.h"
+#include "rhydb/schema/database_schema.h"
 #include "sequence_generator.h"
 
 // Demonstrates what N-way clustered ingestion buffering buys on amplicon-coverage short reads.
@@ -38,7 +31,6 @@
 // environment variables or rebuilds are needed to switch between them.
 
 using rhydb::Database;
-using rhydb::query_engine::Planner;
 
 namespace {
 
@@ -70,59 +62,11 @@ std::pair<std::shared_ptr<Database>, double> buildDatabase(
    SPDLOG_INFO("Reading short read NDJSON data from {}", scenario.dataset_path);
 
    auto database = initializeDatabaseWithShortReadSchema(reference);
-   const auto start = std::chrono::high_resolution_clock::now();
-   database->appendData(rhydb::schema::TableName::getDefault(), input_file, scenario.clustering);
-   const auto end = std::chrono::high_resolution_clock::now();
-   const double seconds = std::chrono::duration<double>(end - start).count();
-   return {database, seconds};
+   const double ingest_ms = elapsedMs([&] {
+      database->appendData(rhydb::schema::TableName::getDefault(), input_file, scenario.clustering);
+   });
+   return {database, ingest_ms / 1000};
 }
-
-class QueryGenerator {
-   std::mt19937 rng;
-   size_t reference_length;
-   size_t query_counter = 0;
-   static constexpr std::array<char, 5> SYMBOLS = {'A', 'C', 'G', 'T', '-'};
-
-  public:
-   explicit QueryGenerator(size_t ref_length, uint64_t seed = 42)
-       : rng(seed),
-         reference_length(ref_length) {}
-
-   std::string generateQuery() {
-      std::uniform_int_distribution<size_t> pos_dist(1, reference_length - 1);
-      const size_t position = pos_dist(rng);
-
-      const bool use_all_symbols = (query_counter++ % 2 == 1);
-
-      if (use_all_symbols) {
-         return fmt::format(
-            "data.filter("
-            "locationName = 'generated' && "
-            "samplingDate.between('2024-01-01'::date, '2024-01-07'::date) && "
-            "(nucleotideEquals(position:={0}, symbol:='A', sequenceName:='main') || "
-            "nucleotideEquals(position:={0}, symbol:='C', sequenceName:='main') || "
-            "nucleotideEquals(position:={0}, symbol:='G', sequenceName:='main') || "
-            "nucleotideEquals(position:={0}, symbol:='T', sequenceName:='main') || "
-            "nucleotideEquals(position:={0}, symbol:='-', sequenceName:='main')) && "
-            "samplingDate.between('2024-01-01'::date, '2024-01-07'::date)"
-            ").group(by:={{}}, aggs:={{count:=count()}})",
-            position
-         );
-      }
-      std::uniform_int_distribution<size_t> sym_dist(0, SYMBOLS.size() - 1);
-      const char symbol = SYMBOLS[sym_dist(rng)];
-      return fmt::format(
-         "data.filter("
-         "locationName = 'generated' && "
-         "samplingDate.between('2024-01-01'::date, '2024-01-07'::date) && "
-         "nucleotideEquals(position:={}, symbol:='{}', sequenceName:='main') && "
-         "samplingDate.between('2024-01-01'::date, '2024-01-07'::date)"
-         ").group(by:={{}}, aggs:={{count:=count()}})",
-         position,
-         symbol
-      );
-   }
-};
 
 // Runs the fixed query set against the database and returns how long it took.
 double executeAllQueries(
@@ -130,21 +74,21 @@ double executeAllQueries(
    size_t reference_length,
    size_t query_count = DEFAULT_QUERY_COUNT
 ) {
-   QueryGenerator query_gen(reference_length);
-   const auto start = std::chrono::high_resolution_clock::now();
-   for (size_t query_num = 1; query_num <= query_count; ++query_num) {
-      if (query_num % 1000 == 0) {
-         SPDLOG_INFO("Executing query number {}", query_num);
+   ShortReadQueryGenerator query_gen(reference_length);
+   const double duration_ms = elapsedMs([&] {
+      for (size_t query_num = 1; query_num <= query_count; ++query_num) {
+         if (query_num % 1000 == 0) {
+            SPDLOG_INFO("Executing query number {}", query_num);
+         }
+         executeQuery(
+            *database,
+            query_gen.generateQuery(),
+            /*timeout_in_seconds=*/20,
+            rhydb::config::QueryOptions{}
+         );
       }
-      std::string query_string = query_gen.generateQuery();
-      auto query_plan = Planner::planSaneqlQuery(query_string, database->tables, {}, "test_query");
-
-      std::ofstream null_output("/dev/null");
-      rhydb::query_engine::exec_node::NdjsonSink sink{&null_output, query_plan.results_schema};
-      query_plan.executeAndWrite(sink, /*timeout_in_seconds=*/20);
-   }
-   const auto end = std::chrono::high_resolution_clock::now();
-   return std::chrono::duration<double>(end - start).count();
+   });
+   return duration_ms / 1000;
 }
 
 struct ScenarioResult {
