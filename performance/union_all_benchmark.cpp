@@ -62,8 +62,10 @@ void run() {
    const std::string query = buildUnionQuery();
    SPDLOG_INFO("Query: {}", query);
 
-   const Timing timing =
-      measure(ITERATIONS, [&] { executeQuery(*database, query, /*timeout_in_seconds=*/600); });
+   const auto query_options = rhydb::config::RuntimeConfig::withDefaults().query_options;
+   const Timing timing = measure(ITERATIONS, [&] {
+      executeQuery(*database, query, /*timeout_in_seconds=*/600, query_options);
+   });
    SPDLOG_INFO(
       "unionall of {} inputs, over {} iterations: avg {:.1f} ms, min {:.1f} ms",
       NUM_INPUTS,

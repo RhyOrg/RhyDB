@@ -116,8 +116,13 @@ std::string countQuery(const std::string& lineage, std::string_view recombinant_
    );
 }
 
-int64_t executeCount(const std::shared_ptr<Database>& database, const std::string& query) {
-   const std::string line = executeQuery(*database, query, /*timeout_in_seconds=*/300);
+int64_t executeCount(
+   const std::shared_ptr<Database>& database,
+   const std::string& query,
+   const rhydb::config::QueryOptions& query_options
+) {
+   const std::string line =
+      executeQuery(*database, query, /*timeout_in_seconds=*/300, query_options);
    if (line.empty()) {
       return 0;
    }
@@ -143,6 +148,7 @@ void run() {
    };
 
    constexpr int ITERATIONS = 5;
+   const auto query_options = rhydb::config::RuntimeConfig::withDefaults().query_options;
    const std::vector<size_t> row_counts{10'000, 100'000, 500'000};
 
    for (const size_t num_rows : row_counts) {
@@ -159,8 +165,9 @@ void run() {
          for (const std::string_view mode :
               {"doNotFollow", "followIfFullyContainedInClade", "alwaysFollow"}) {
             const std::string query = countQuery(target, mode);
-            const int64_t matches = executeCount(database, query);
-            const Timing timing = measure(ITERATIONS, [&] { executeCount(database, query); });
+            const int64_t matches = executeCount(database, query, query_options);
+            const Timing timing =
+               measure(ITERATIONS, [&] { executeCount(database, query, query_options); });
 
             SPDLOG_INFO(
                "{:<14} '{}' [{:<30}] matches={:<7} | avg={:.3f}ms min={:.3f}ms",

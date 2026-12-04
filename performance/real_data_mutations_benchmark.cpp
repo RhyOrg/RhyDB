@@ -127,9 +127,11 @@ std::shared_ptr<Database> ingest() {
 
 /// Runs `query` ITERATIONS times, logging avg/min wall time and the result row count.
 void timeQuery(const std::string& label, const std::string& query, const Database& database) {
+   const auto query_options = rhydb::config::RuntimeConfig::withDefaults().query_options;
    size_t result_rows = 0;
    const Timing timing = measure(ITERATIONS, [&] {
-      result_rows = countRows(executeQuery(database, query, /*timeout_in_seconds=*/600));
+      result_rows =
+         countRows(executeQuery(database, query, /*timeout_in_seconds=*/600, query_options));
    });
 
    SPDLOG_INFO("[{}] Result rows: {}", label, result_rows);

@@ -66,9 +66,10 @@ void benchmarkQuery(const Database& database, const std::string& name, const std
       fmt::format("data.filter({}).group(by:={{}}, aggs:={{count:=count()}})", filter);
    SPDLOG_INFO("{}: {}", name, query);
 
+   const auto query_options = rhydb::config::RuntimeConfig::withDefaults().query_options;
    std::string result;
    const Timing timing = measure(ITERATIONS, [&] {
-      result = executeQuery(database, query, /*timeout_in_seconds=*/600);
+      result = executeQuery(database, query, /*timeout_in_seconds=*/600, query_options);
    });
    SPDLOG_INFO(
       "{} over {} iterations: avg {:.1f} ms, min {:.1f} ms, result {}",

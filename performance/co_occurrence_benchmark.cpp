@@ -84,9 +84,11 @@ void run() {
    const std::string query = buildQuery();
    SPDLOG_INFO("Query: {}", query);
 
+   const auto query_options = rhydb::config::RuntimeConfig::withDefaults().query_options;
    size_t result_rows = 0;
    const Timing timing = measure(ITERATIONS, [&] {
-      result_rows = countRows(executeQuery(*database, query, /*timeout_in_seconds=*/600));
+      result_rows =
+         countRows(executeQuery(*database, query, /*timeout_in_seconds=*/600, query_options));
    });
 
    SPDLOG_INFO("Result rows: {}", result_rows);
