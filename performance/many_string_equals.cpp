@@ -1,6 +1,4 @@
-#include <chrono>
 #include <memory>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -10,9 +8,8 @@
 
 #include <gtest/gtest.h>
 
+#include "benchmark_utils.h"
 #include "rhydb/append/table_inserter.h"
-#include "rhydb/initialize/initializer.h"
-#include "rhydb/query_engine/exec_node/ndjson_sink.h"
 #include "rhydb/query_engine/operators/aggregate_node.h"
 #include "rhydb/query_engine/operators/filter_node.h"
 #include "rhydb/query_engine/operators/query_node.h"
@@ -28,6 +25,7 @@
 namespace {
 
 using rhydb::Database;
+using rhydb::config::QueryOptions;
 using rhydb::query_engine::Planner;
 using rhydb::query_engine::operators::AggregateDefinition;
 using rhydb::query_engine::operators::AggregateFunction;
@@ -58,8 +56,11 @@ std::unique_ptr<ScalarExpression> makeStringEquals(
    );
 }
 
-std::shared_ptr<Database> initializeDatabase() {
-   auto database_config = rhydb::config::DatabaseConfig::getValidatedConfig(R"(
+/// Create a database from the generated accession/country records on disk
+std::shared_ptr<Database> setupTestDatabase() {
+   auto input_buffer = openTestDataInput(STRING_EQUALS_NDJSON);
+   auto database = createDatabase(
+      R"(
 schema:
   instanceName: test
   metadata:
@@ -69,28 +70,9 @@ schema:
       type: string
       generateIndex: true
   primaryKey: accession
-)");
-
-   rhydb::ReferenceGenomes reference_genomes{{}, {}};
-
-   auto database = std::make_shared<rhydb::Database>();
-   database->createTable(
-      rhydb::schema::TableName::getDefault(),
-      rhydb::initialize::Initializer::createSchemaFromConfigFiles(
-         database_config,
-         std::move(reference_genomes),
-         // NOLINTNEXTLINE(readability-trailing-comma): false positive on empty brace, llvm#223646
-         rhydb::common::PhyloTree{},
-         /*without_unaligned_sequences=*/true
-      )
+)",
+      rhydb::ReferenceGenomes{{}, {}}
    );
-   return database;
-}
-
-/// Create a database from the generated accession/country records on disk
-std::shared_ptr<Database> setupTestDatabase() {
-   auto input_buffer = openTestDataInput(STRING_EQUALS_NDJSON);
-   auto database = initializeDatabase();
    database->appendData(rhydb::schema::TableName::getDefault(), input_buffer);
 
    return database;
@@ -157,53 +139,29 @@ void executeCountWithFilter(
    auto root = std::make_unique<AggregateNode>(
       std::move(filter_node), std::vector<rhydb::schema::ColumnIdentifier>{}, std::move(aggregates)
    );
-   auto query_plan = Planner::planQuery(std::move(root), database->tables, {}, "benchmark_query");
-   std::stringstream result;
-   rhydb::query_engine::exec_node::NdjsonSink sink{&result, query_plan.results_schema};
-   query_plan.executeAndWrite(sink, /*timeout_in_seconds=*/60);
+   auto query_plan =
+      Planner::planQuery(std::move(root), database->tables, QueryOptions{}, "benchmark_query");
+   executePlan(query_plan, /*timeout_in_seconds=*/60);
 }
 
-struct BenchmarkResult {
-   double avg_ms;
-   double min_ms;
-   double max_ms;
-};
-
 template <typename FilterBuilder>
-BenchmarkResult runBenchmark(
+Timing runBenchmark(
    const std::shared_ptr<Database>& database,
    FilterBuilder build_filter,
    int iterations
 ) {
-   std::vector<int64_t> durations;
-   durations.reserve(iterations);
+   std::vector<double> durations_ms;
+   durations_ms.reserve(iterations);
 
    for (int i = 0; i < iterations; ++i) {
-      // Build a fresh filter for each iteration
+      // Build a fresh filter for each iteration, outside of the timed part
       auto filter = build_filter();
-
-      auto start = std::chrono::high_resolution_clock::now();
-      executeCountWithFilter(database, std::move(filter));
-      auto end = std::chrono::high_resolution_clock::now();
-      auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
-      durations.push_back(duration);
+      durations_ms.push_back(elapsedMs([&] {
+         executeCountWithFilter(database, std::move(filter));
+      }));
    }
 
-   // Calculate statistics
-   int64_t sum = 0;
-   int64_t min_val = durations[0];
-   int64_t max_val = durations[0];
-   for (const int64_t duration : durations) {
-      sum += duration;
-      min_val = std::min(min_val, duration);
-      max_val = std::max(max_val, duration);
-   }
-
-   return BenchmarkResult{
-      .avg_ms = static_cast<double>(sum) / static_cast<double>(iterations) / 1000.0,
-      .min_ms = static_cast<double>(min_val) / 1000.0,
-      .max_ms = static_cast<double>(max_val) / 1000.0,
-   };
+   return summarize(durations_ms);
 }
 
 void run() {
@@ -214,14 +172,9 @@ void run() {
    constexpr int ITERATIONS = 5;
 
    SPDLOG_INFO("Setting up test database with {} records...", NUM_RECORDS);
-   auto start_setup = std::chrono::high_resolution_clock::now();
-   auto database = setupTestDatabase();
-   auto end_setup = std::chrono::high_resolution_clock::now();
-   auto setup_duration =
-      std::chrono::duration_cast<std::chrono::milliseconds>(end_setup - start_setup).count();
-   SPDLOG_INFO(
-      "Database setup completed in {}.{:03} seconds", setup_duration / 1000, setup_duration % 1000
-   );
+   std::shared_ptr<Database> database;
+   const double setup_ms = elapsedMs([&] { database = setupTestDatabase(); });
+   SPDLOG_INFO("Database setup completed in {:.3f} seconds", setup_ms / 1000);
    SPDLOG_INFO("");
 
    std::vector<size_t> test_sizes = {10, 100, 500, 1000, 5000};

@@ -1,7 +1,4 @@
-#include <algorithm>
-#include <chrono>
 #include <filesystem>
-#include <limits>
 #include <map>
 #include <memory>
 #include <random>
@@ -15,16 +12,13 @@
 #include <spdlog/spdlog.h>
 #include <nlohmann/json.hpp>
 
+#include "benchmark_utils.h"
 #include "rhydb/common/lineage_tree.h"
 #include "rhydb/common/phylo_tree.h"
 #include "rhydb/config/database_config.h"
-#include "rhydb/config/runtime_config.h"
 #include "rhydb/database.h"
 #include "rhydb/initialize/initializer.h"
 #include "rhydb/preprocessing/lineage_definition_file.h"
-#include "rhydb/query_engine/exec_node/ndjson_sink.h"
-#include "rhydb/query_engine/planner.h"
-#include "rhydb/query_engine/query_plan.h"
 #include "rhydb/storage/reference_genomes.h"
 #include "sequence_generator.h"
 
@@ -39,9 +33,7 @@ using rhydb::ReferenceGenomes;
 using rhydb::common::LineageTreeAndIdMap;
 using rhydb::common::PhyloTree;
 using rhydb::config::DatabaseConfig;
-using rhydb::config::RuntimeConfig;
 using rhydb::initialize::Initializer;
-using rhydb::query_engine::Planner;
 using rhydb::schema::TableName;
 
 const std::filesystem::path LINEAGE_DEFINITION_PATH =
@@ -124,41 +116,17 @@ std::string countQuery(const std::string& lineage, std::string_view recombinant_
    );
 }
 
-int64_t executeCount(const std::shared_ptr<Database>& database, const std::string& query) {
-   auto query_plan = Planner::planSaneqlQuery(
-      query, database->tables, RuntimeConfig::withDefaults().query_options, "benchmark"
-   );
-   std::stringstream result;
-   rhydb::query_engine::exec_node::NdjsonSink sink{&result, query_plan.results_schema};
-   query_plan.executeAndWrite(sink, /*timeout_in_seconds=*/300);
-   const std::string line = result.str();
+int64_t executeCount(
+   const std::shared_ptr<Database>& database,
+   const std::string& query,
+   const rhydb::config::QueryOptions& query_options
+) {
+   const std::string line =
+      executeQuery(*database, query, /*timeout_in_seconds=*/300, query_options);
    if (line.empty()) {
       return 0;
    }
    return nlohmann::json::parse(line).at("count").get<int64_t>();
-}
-
-struct Timing {
-   double avg_ms;
-   double min_ms;
-};
-
-Timing timeQuery(
-   const std::shared_ptr<Database>& database,
-   const std::string& query,
-   int iterations
-) {
-   double sum_ms = 0;
-   double min_ms = std::numeric_limits<double>::max();
-   for (int i = 0; i < iterations; ++i) {
-      const auto start = std::chrono::high_resolution_clock::now();
-      executeCount(database, query);
-      const auto end = std::chrono::high_resolution_clock::now();
-      const double elapsed_ms = std::chrono::duration<double, std::milli>(end - start).count();
-      sum_ms += elapsed_ms;
-      min_ms = std::min(min_ms, elapsed_ms);
-   }
-   return {.avg_ms = sum_ms / iterations, .min_ms = min_ms};
 }
 
 void run() {
@@ -180,6 +148,7 @@ void run() {
    };
 
    constexpr int ITERATIONS = 5;
+   const auto query_options = rhydb::config::RuntimeConfig::withDefaults().query_options;
    const std::vector<size_t> row_counts{10'000, 100'000, 500'000};
 
    for (const size_t num_rows : row_counts) {
@@ -187,21 +156,18 @@ void run() {
       SPDLOG_INFO("--- {} rows ---", num_rows);
       const std::string ndjson = generateNdjson(names, num_rows, /*seed=*/42);
 
-      const auto start_build = std::chrono::high_resolution_clock::now();
-      const auto database = buildDatabase(ndjson, lineage_trees);
-      const auto build_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                               std::chrono::high_resolution_clock::now() - start_build
-      )
-                               .count();
+      std::shared_ptr<Database> database;
+      const double build_ms = elapsedMs([&] { database = buildDatabase(ndjson, lineage_trees); });
 
-      SPDLOG_INFO("build: {} ms", build_ms);
+      SPDLOG_INFO("build: {:.0f} ms", build_ms);
 
       for (const auto& [target_label, target] : targets) {
          for (const std::string_view mode :
               {"doNotFollow", "followIfFullyContainedInClade", "alwaysFollow"}) {
             const std::string query = countQuery(target, mode);
-            const int64_t matches = executeCount(database, query);
-            const Timing timing = timeQuery(database, query, ITERATIONS);
+            const int64_t matches = executeCount(database, query, query_options);
+            const Timing timing =
+               measure(ITERATIONS, [&] { executeCount(database, query, query_options); });
 
             SPDLOG_INFO(
                "{:<14} '{}' [{:<30}] matches={:<7} | avg={:.3f}ms min={:.3f}ms",

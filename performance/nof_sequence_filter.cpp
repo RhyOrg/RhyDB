@@ -1,70 +1,18 @@
-#include <algorithm>
-#include <chrono>
-#include <exception>
-#include <fstream>
 #include <memory>
-#include <numeric>
 #include <string>
 #include <string_view>
 #include <vector>
 
-#include <arrow/compute/initialize.h>
 #include <fmt/format.h>
 #include <gtest/gtest.h>
 #include <spdlog/spdlog.h>
 
-#include "rhydb/config/runtime_config.h"
-#include "rhydb/query_engine/exec_node/ndjson_sink.h"
-#include "rhydb/query_engine/planner.h"
+#include "benchmark_utils.h"
 #include "sequence_generator.h"
 
 using rhydb::Database;
-using rhydb::query_engine::Planner;
 
 namespace {
-
-// ---- Benchmark infrastructure ----
-
-struct BenchmarkResult {
-   double avg_ms;
-   double min_ms;
-   double max_ms;
-};
-
-BenchmarkResult runBenchmark(
-   const std::shared_ptr<Database>& database,
-   const std::string& query_str,
-   int iterations
-) {
-   std::vector<int64_t> durations;
-   durations.reserve(iterations);
-
-   const auto query_options = rhydb::config::RuntimeConfig::withDefaults().query_options;
-   for (int i = 0; i < iterations; ++i) {
-      // rewrite() and compile() — including the full NOf DP pass — happen inside
-      // planSaneqlQuery, so the timer must start before it.
-      const auto start = std::chrono::high_resolution_clock::now();
-      auto query_plan =
-         Planner::planSaneqlQuery(query_str, database->tables, query_options, "benchmark_query");
-      std::ofstream null_output("/dev/null");
-      rhydb::query_engine::exec_node::NdjsonSink sink{&null_output, query_plan.results_schema};
-      query_plan.executeAndWrite(sink, /*timeout_in_seconds=*/60);
-      const auto end = std::chrono::high_resolution_clock::now();
-      durations.push_back(
-         std::chrono::duration_cast<std::chrono::microseconds>(end - start).count()
-      );
-   }
-
-   const int64_t sum = std::accumulate(durations.begin(), durations.end(), int64_t{0});
-   const int64_t min_val = std::ranges::min(durations);
-   const int64_t max_val = std::ranges::max(durations);
-
-   return BenchmarkResult{
-      .avg_ms = static_cast<double>(sum) / static_cast<double>(iterations) / 1000.0,
-      .min_ms = static_cast<double>(min_val) / 1000.0,
-      .max_ms = static_cast<double>(max_val) / 1000.0,
-   };
-}
 
 // ---- Query construction ----
 
@@ -124,9 +72,14 @@ void runMutationProfileBenchmarks(
       query_sequence.size()
    );
 
+   const auto query_options = rhydb::config::RuntimeConfig::withDefaults().query_options;
    for (const uint32_t distance : distances) {
       const auto query = buildMutationProfileQuery(query_sequence, distance);
-      const auto result = runBenchmark(database, query, iterations);
+      // rewrite() and compile() — including the full NOf DP pass — happen inside planSaneqlQuery,
+      // which executeQuery includes in the timed part.
+      const Timing result = measure(iterations, [&] {
+         executeQuery(*database, query, /*timeout_in_seconds=*/60, query_options);
+      });
       SPDLOG_INFO(
          "  MutationProfile(distance={:>4}): avg={:.2f}ms  min={:.2f}ms  max={:.2f}ms",
          distance,

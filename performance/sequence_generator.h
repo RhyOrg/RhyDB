@@ -16,11 +16,9 @@
 #include <fmt/format.h>
 #include <spdlog/spdlog.h>
 
+#include "benchmark_utils.h"
 #include "rhydb/append/ndjson_line_reader.h"
-#include "rhydb/common/phylo_tree.h"
-#include "rhydb/config/database_config.h"
 #include "rhydb/database.h"
-#include "rhydb/initialize/initializer.h"
 #include "rhydb/storage/reference_genomes.h"
 
 // Header-only utilities shared between the performance benchmarks, which are all translation units
@@ -537,7 +535,8 @@ inline void writeCoOccurrenceNdjson(std::ostream& out, const std::string& refere
 inline std::shared_ptr<rhydb::Database> initializeDatabaseWithShortReadSchema(
    const std::string& reference
 ) {
-   auto database_config = rhydb::config::DatabaseConfig::getValidatedConfig(R"(
+   return createDatabase(
+      R"(
 schema:
   instanceName: test
   metadata:
@@ -548,44 +547,75 @@ schema:
     - name: locationName
       type: string
   primaryKey: readId
-)");
-   rhydb::ReferenceGenomes reference_genomes{{{"main", reference}}, {}};
-   auto database = std::make_shared<rhydb::Database>();
-   database->createTable(
-      rhydb::schema::TableName::getDefault(),
-      rhydb::initialize::Initializer::createSchemaFromConfigFiles(
-         std::move(database_config),
-         std::move(reference_genomes),
-         // NOLINTNEXTLINE(readability-trailing-comma): false positive on empty brace, llvm#223646
-         rhydb::common::PhyloTree{},
-         /*without_unaligned_sequences=*/true
-      )
+)",
+      rhydb::ReferenceGenomes{{{"main", reference}}, {}}
    );
-   return database;
 }
 
 inline std::shared_ptr<rhydb::Database> initializeDatabaseWithFullSequenceSchema(
    const std::string& reference
 ) {
-   auto database_config = rhydb::config::DatabaseConfig::getValidatedConfig(R"(
+   return createDatabase(
+      R"(
 schema:
   instanceName: test
   metadata:
     - name: key
       type: string
   primaryKey: key
-)");
-   rhydb::ReferenceGenomes reference_genomes{{{"main", reference}}, {}};
-   auto database = std::make_shared<rhydb::Database>();
-   database->createTable(
-      rhydb::schema::TableName::getDefault(),
-      rhydb::initialize::Initializer::createSchemaFromConfigFiles(
-         std::move(database_config),
-         std::move(reference_genomes),
-         // NOLINTNEXTLINE(readability-trailing-comma): false positive on empty brace, llvm#223646
-         rhydb::common::PhyloTree{},
-         /*without_unaligned_sequences=*/true
-      )
+)",
+      rhydb::ReferenceGenomes{{{"main", reference}}, {}}
    );
-   return database;
 }
+
+// --- Query generators ---
+
+// Generates single-position nucleotide queries over a short-read database (see
+// initializeDatabaseWithShortReadSchema), alternating between a query for one random symbol and a
+// query for all five symbols at a random position.
+class ShortReadQueryGenerator {
+   std::mt19937 rng;
+   size_t reference_length;
+   size_t query_counter = 0;
+   static constexpr std::array<char, 5> SYMBOLS = {'A', 'C', 'G', 'T', '-'};
+
+  public:
+   explicit ShortReadQueryGenerator(size_t ref_length, uint64_t seed = 42)
+       : rng(seed),
+         reference_length(ref_length) {}
+
+   std::string generateQuery() {
+      std::uniform_int_distribution<size_t> pos_dist(1, reference_length - 1);
+      const size_t position = pos_dist(rng);
+
+      const bool use_all_symbols = (query_counter++ % 2 == 1);
+
+      if (use_all_symbols) {
+         return fmt::format(
+            "data.filter("
+            "locationName = 'generated' && "
+            "samplingDate.between('2024-01-01'::date, '2024-01-07'::date) && "
+            "(nucleotideEquals(position:={0}, symbol:='A', sequenceName:='main') || "
+            "nucleotideEquals(position:={0}, symbol:='C', sequenceName:='main') || "
+            "nucleotideEquals(position:={0}, symbol:='G', sequenceName:='main') || "
+            "nucleotideEquals(position:={0}, symbol:='T', sequenceName:='main') || "
+            "nucleotideEquals(position:={0}, symbol:='-', sequenceName:='main')) && "
+            "samplingDate.between('2024-01-01'::date, '2024-01-07'::date)"
+            ").group(by:={{}}, aggs:={{count:=count()}})",
+            position
+         );
+      }
+      std::uniform_int_distribution<size_t> sym_dist(0, SYMBOLS.size() - 1);
+      const char symbol = SYMBOLS[sym_dist(rng)];
+      return fmt::format(
+         "data.filter("
+         "locationName = 'generated' && "
+         "samplingDate.between('2024-01-01'::date, '2024-01-07'::date) && "
+         "nucleotideEquals(position:={}, symbol:='{}', sequenceName:='main') && "
+         "samplingDate.between('2024-01-01'::date, '2024-01-07'::date)"
+         ").group(by:={{}}, aggs:={{count:=count()}})",
+         position,
+         symbol
+      );
+   }
+};

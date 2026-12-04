@@ -18,33 +18,23 @@
 // `benchmark_data` build target (a public, credential-free, sha256-verified download), which
 // `make generateTestData` builds.
 
-#include <algorithm>
 #include <cctype>
-#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <optional>
-#include <sstream>
+#include <memory>
 #include <stdexcept>
 #include <string>
-#include <string_view>
 #include <vector>
 
-#include <arrow/compute/api.h>
 #include <fmt/format.h>
 #include <gtest/gtest.h>
 #include <spdlog/spdlog.h>
 
+#include "benchmark_utils.h"
 #include "rhydb/common/input_stream_wrapper.h"
-#include "rhydb/config/database_config.h"
-#include "rhydb/config/runtime_config.h"
 #include "rhydb/database.h"
-#include "rhydb/initialize/initializer.h"
-#include "rhydb/query_engine/exec_node/ndjson_sink.h"
-#include "rhydb/query_engine/planner.h"
-#include "rhydb/query_engine/query_plan.h"
 #include "rhydb/schema/database_schema.h"
 #include "rhydb/storage/reference_genomes.h"
 #include "sequence_generator.h"
@@ -52,8 +42,6 @@
 namespace {
 
 using rhydb::Database;
-using rhydb::config::QueryOptions;
-using rhydb::query_engine::Planner;
 
 constexpr int ITERATIONS = 5;
 
@@ -98,39 +86,27 @@ std::string buildQuery(const std::vector<uint32_t>& positions) {
    );
 }
 
-Database makeEmptyDatabase() {
-   auto database_config = rhydb::config::DatabaseConfig::getValidatedConfig(R"(
+std::shared_ptr<Database> makeEmptyDatabase() {
+   // Only the `main` nucleotide sequence is needed for the mutation query; the (real) SARS-CoV-2
+   // reference is the one bundled with the example dataset, which the W-ASAP data is aligned to.
+   return createDatabase(
+      R"(
 schema:
   instanceName: real_data_mutations_benchmark
   metadata:
     - name: readId
       type: string
   primaryKey: readId
-)");
-
-   // Only the `main` nucleotide sequence is needed for the mutation query; the (real) SARS-CoV-2
-   // reference is the one bundled with the example dataset, which the W-ASAP data is aligned to.
-   rhydb::ReferenceGenomes reference_genomes{{{"main", readReferenceFromFile()}}, {}};
-
-   Database database;
-   database.createTable(
-      rhydb::schema::TableName::getDefault(),
-      rhydb::initialize::Initializer::createSchemaFromConfigFiles(
-         database_config,
-         reference_genomes,
-         // NOLINTNEXTLINE(readability-trailing-comma): false positive on empty brace, llvm#223646
-         rhydb::common::PhyloTree{},
-         /*without_unaligned_sequences=*/true
-      )
+)",
+      rhydb::ReferenceGenomes{{{"main", readReferenceFromFile()}}, {}}
    );
-   return database;
 }
 
 // `.zst` input; InputStreamWrapper decompresses on the fly, so nothing is written uncompressed to
 // disk. The reads are already position-sorted, so plain (unclustered) ingestion lands same-window
 // reads in the same 2^16 chunk, giving the tight per-chunk coverage envelopes the query relies on.
-Database ingest() {
-   Database database = makeEmptyDatabase();
+std::shared_ptr<Database> ingest() {
+   auto database = makeEmptyDatabase();
    const auto dataset = benchmarkDataPath(WASAP_MUTATION_COVERAGE_ZST);
    if (!std::filesystem::exists(dataset)) {
       throw std::runtime_error(
@@ -142,65 +118,29 @@ Database ingest() {
    }
    const auto input = rhydb::InputStreamWrapper::openFileWithEndingLookup(dataset);
 
-   const auto start = std::chrono::high_resolution_clock::now();
-   database.appendData(rhydb::schema::TableName::getDefault(), input.getInputStream());
-   const auto end = std::chrono::high_resolution_clock::now();
-   SPDLOG_INFO(
-      "Ingested {} in {:.2f} s",
-      dataset.string(),
-      std::chrono::duration<double>(end - start).count()
-   );
+   const double ingest_ms = elapsedMs([&] {
+      database->appendData(rhydb::schema::TableName::getDefault(), input.getInputStream());
+   });
+   SPDLOG_INFO("Ingested {} in {:.2f} s", dataset.string(), ingest_ms / 1000);
    return database;
 }
 
-/// Plan and execute `query` through the regular Planner, returning the number of result rows.
-size_t planAndExecute(
-   const std::string& query,
-   const Database& database,
-   const QueryOptions& query_options
-) {
-   auto query_plan = Planner::planSaneqlQuery(query, database.tables, query_options, "bench");
-   std::stringstream result;
-   rhydb::query_engine::exec_node::NdjsonSink sink{&result, query_plan.results_schema};
-   query_plan.executeAndWrite(sink, /*timeout_in_seconds=*/600);
-
-   size_t rows = 0;
-   std::stringstream stream{result.str()};
-   std::string line;
-   while (std::getline(stream, line)) {
-      if (!line.empty()) {
-         ++rows;
-      }
-   }
-   return rows;
-}
-
 /// Runs `query` ITERATIONS times, logging avg/min wall time and the result row count.
-void timeQuery(
-   const std::string& label,
-   const std::string& query,
-   const Database& database,
-   const QueryOptions& query_options
-) {
-   double sum_ms = 0;
-   double min_ms = 0;
+void timeQuery(const std::string& label, const std::string& query, const Database& database) {
+   const auto query_options = rhydb::config::RuntimeConfig::withDefaults().query_options;
    size_t result_rows = 0;
-   for (int i = 0; i < ITERATIONS; ++i) {
-      const auto start = std::chrono::high_resolution_clock::now();
-      result_rows = planAndExecute(query, database, query_options);
-      const auto end = std::chrono::high_resolution_clock::now();
-      const double elapsed_ms = std::chrono::duration<double, std::milli>(end - start).count();
-      sum_ms += elapsed_ms;
-      min_ms = (i == 0) ? elapsed_ms : std::min(min_ms, elapsed_ms);
-   }
+   const Timing timing = measure(ITERATIONS, [&] {
+      result_rows =
+         countRows(executeQuery(database, query, /*timeout_in_seconds=*/600, query_options));
+   });
 
    SPDLOG_INFO("[{}] Result rows: {}", label, result_rows);
    SPDLOG_INFO(
       "[{}] Query execution over {} iterations: avg {:.1f} ms, min {:.1f} ms",
       label,
       ITERATIONS,
-      sum_ms / ITERATIONS,
-      min_ms
+      timing.avg_ms,
+      timing.min_ms
    );
 }
 
@@ -209,34 +149,31 @@ void timeQuery(
 class RealDataMutations : public ::testing::Test {
   protected:
    static void SetUpTestSuite() {
-      if (!database.has_value()) {
-         database.emplace(ingest());
+      if (database == nullptr) {
+         database = ingest();
       }
    }
 
    static void TearDownTestSuite() { database.reset(); }
 
-   static std::optional<Database> database;
+   static std::shared_ptr<Database> database;
 };
 
-std::optional<Database> RealDataMutations::database;
+std::shared_ptr<Database> RealDataMutations::database;
 
 }  // namespace
 
 TEST_F(RealDataMutations, coverageGroupByOverWastewaterReads) {
-   const auto query_options = rhydb::config::RuntimeConfig::withDefaults().query_options;
    const auto positions = readMutationPositions("performance/mutations.csv");
    SPDLOG_INFO("Loaded {} mutation positions from performance/mutations.csv", positions.size());
-   timeQuery("coverageGroupBy", buildQuery(positions), *database, query_options);
+   timeQuery("coverageGroupBy", buildQuery(positions), *database);
 }
 
 TEST_F(RealDataMutations, bareCountGroupByOverWastewaterReads) {
-   const auto query_options = rhydb::config::RuntimeConfig::withDefaults().query_options;
-   timeQuery("bareCount", "data.group(by := {}, aggs := {n := count()})", *database, query_options);
+   timeQuery("bareCount", "data.group(by := {}, aggs := {n := count()})", *database);
 }
 
 TEST_F(RealDataMutations, coverageFilterOverWastewaterReads) {
-   const auto query_options = rhydb::config::RuntimeConfig::withDefaults().query_options;
    // Positions spread over the genome, so chunks of every kind (not covering, partially covering,
    // fully covering the position) are exercised
    for (const uint32_t position : {241U, 3037U, 14408U, 23403U, 28881U}) {
@@ -247,8 +184,7 @@ TEST_F(RealDataMutations, coverageFilterOverWastewaterReads) {
             ".group(by := {{}}, aggs := {{n := count()}})",
             position
          ),
-         *database,
-         query_options
+         *database
       );
    }
 }
