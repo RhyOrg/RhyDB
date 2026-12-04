@@ -36,13 +36,31 @@ template <typename SymbolType>
 
 /// The local reference the rows of sequence chunks are stored against: a row stores only where its
 /// text differs from this reference. It is immutable and shared (via `std::shared_ptr`) by all
-/// chunks stored against it, e.g. by all chunks of a sequence column.
+/// chunks stored against it, e.g. by the chunks of a sequence column with equal local references.
+///
+/// It is stored as a base text, shared by all references derived from it with
+/// `withSymbolsReplaced`, and the (few) positions where it differs from the base. The local
+/// references of a column's chunks are derived from the column's reference, so each costs only its
+/// differences.
 template <typename SymbolType>
 class SequenceReference {
+  public:
    using Symbol = SymbolType::Symbol;
 
-   std::string text_;
-   std::vector<Symbol> symbols_;
+   /// A `(position, symbol)` pair
+   using SymbolAt = std::pair<uint32_t, Symbol>;
+
+  private:
+   struct Base {
+      std::string text;
+      std::vector<Symbol> symbols;
+      /// The number of positions with the missing symbol
+      size_t num_missing = 0;
+   };
+
+   std::shared_ptr<const Base> base;
+   /// The positions where this reference differs from the base, with their symbols, ascending
+   std::vector<SymbolAt> differences;
    bool contains_missing_symbol = false;
 
   public:
@@ -55,19 +73,50 @@ class SequenceReference {
    }
 
    /// The reference as text, one character per position: `SymbolType::symbolToChar(symbolAt(...))`.
-   [[nodiscard]] const std::string& text() const { return text_; }
+   [[nodiscard]] std::string text() const;
 
-   [[nodiscard]] size_t length() const { return text_.size(); }
+   /// Writes the reference as text to `out`, which must hold `length()` characters.
+   void writeText(char* out) const;
 
-   [[nodiscard]] Symbol symbolAt(uint32_t position) const { return symbols_[position]; }
+   /// The reference symbol at every position.
+   [[nodiscard]] std::vector<Symbol> symbols() const;
+
+   [[nodiscard]] size_t length() const { return base->text.size(); }
+
+   [[nodiscard]] Symbol symbolAt(uint32_t position) const {
+      if (differences.empty()) {
+         return base->symbols[position];
+      }
+      return symbolAtWithDifferences(position);
+   }
 
    /// Whether some position of the reference has the missing symbol (`SymbolType::SYMBOL_MISSING`).
    [[nodiscard]] bool containsMissingSymbol() const { return contains_missing_symbol; }
 
-   /// A copy of this reference with the symbol at each `(position, symbol)` replaced.
+   /// A copy of this reference with the symbol at each `(position, symbol)` replaced (ascending
+   /// positions). It shares the base text with this reference.
    [[nodiscard]] std::shared_ptr<const SequenceReference> withSymbolsReplaced(
-      std::span<const std::pair<uint32_t, Symbol>> replacements
+      std::span<const SymbolAt> replacements
    ) const;
+
+   /// The `(position, symbol)` of every position where this reference differs from `other`, which
+   /// must have the same length, ascending.
+   [[nodiscard]] std::vector<SymbolAt> differencesFrom(const SequenceReference& other) const;
+
+   /// Bytes this reference holds in addition to its (shared) base text.
+   [[nodiscard]] size_t differencesSizeInBytes() const {
+      return differences.capacity() * sizeof(SymbolAt);
+   }
+
+   /// Whether both references have the same symbol at every position.
+   [[nodiscard]] bool operator==(const SequenceReference& other) const;
+
+  private:
+   [[nodiscard]] Symbol symbolAtWithDifferences(uint32_t position) const;
+
+   /// Whether a reference differing from the base by `differences_from_base` has the missing
+   /// symbol somewhere
+   [[nodiscard]] bool hasMissingSymbolWith(std::span<const SymbolAt> differences_from_base) const;
 };
 
 /// A set of symbols of `SymbolType`.
@@ -244,6 +293,8 @@ class SequenceChunkBuilder {
    using Symbol = SymbolType::Symbol;
 
    std::shared_ptr<const SequenceReference<SymbolType>> reference;
+   /// The reference as text, materialized by the first `addText`
+   std::string reference_text;
    HorizontalCoverageIndexBuilder coverage;
    /// Per position, `symbolId(symbol) << 16 | row` of every stored symbol, in row order. Sized
    /// lazily.
@@ -279,7 +330,26 @@ class SequenceChunkBuilder {
 
    [[nodiscard]] uint32_t numRows() const { return coverage.numRows(); }
 
+   /// The chunk, stored against the reference the builder was created with.
    [[nodiscard]] SequenceChunk<SymbolType> finish() &&;
+
+   /// The chunk, stored against its own local reference: at every position, the symbol most of
+   /// the chunk's covered rows carry there (see `mostCommonSymbols`), derived from the builder's
+   /// reference with `withSymbolsReplaced`. If that reference equals one of `known_references`,
+   /// the chunk shares it.
+   [[nodiscard]] SequenceChunk<SymbolType> finishWithLocalReference(
+      std::span<const std::shared_ptr<const SequenceReference<SymbolType>>> known_references
+   ) &&;
 };
+
+/// The symbols to replace in `chunk`'s reference so that, at every position, the reference symbol
+/// is the symbol most of the chunk's covered rows carry there (a stored missing symbol counts as
+/// carried). On a tie, the current reference symbol is kept, and among other symbols the one with
+/// the lowest `symbolId` wins. A position no row covers keeps its symbol. As `(position, symbol)`,
+/// in ascending position order.
+template <typename SymbolType>
+[[nodiscard]] std::vector<typename SequenceReference<SymbolType>::SymbolAt> mostCommonSymbols(
+   const SequenceChunk<SymbolType>& chunk
+);
 
 }  // namespace rhydb::storage::sequence
