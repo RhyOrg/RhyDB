@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <initializer_list>
 #include <iterator>
 #include <span>
@@ -1474,4 +1475,53 @@ TEST(RoaringContainerView, fromPayloadRejectsMismatchedSizeOrAlignment) {
    EXPECT_NO_THROW(
       std::ignore = RoaringContainerView::fromPayload(ContainerType::ARRAY, 1, bytes.subspan(2, 2))
    );
+}
+
+// Payloads read from outside are checked down to their content, which roaring trusts: a bitset
+// whose cardinality is not its number of set bits, or a run reaching past 2^16, would make it
+// write out of bounds.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST(RoaringContainerView, fromUntrustedPayloadChecksTheContent) {
+   // The type, the cardinality, the payload as `uint16_t`s (a bitset's padded to 8192 bytes) and
+   // the expected error, empty if the payload is valid
+   using Case = std::tuple<ContainerType, uint32_t, std::vector<uint16_t>, std::string>;
+   const std::vector<Case> cases{
+      {ContainerType::BITSET, 3, {0b1011}, ""},
+      {ContainerType::BITSET, 4, {0b1011}, "3 set bits"},
+      {ContainerType::BITSET, 0, {}, ""},
+      {ContainerType::ARRAY, 3, {1, 5, 65535}, ""},
+      {ContainerType::ARRAY, 3, {1, 5, 5}, "not strictly ascending"},
+      {ContainerType::ARRAY, 2, {5, 1}, "not strictly ascending"},
+      {ContainerType::ARRAY, 2, {1}, "does not match"},
+      // Runs as {value, length - 1} pairs
+      {ContainerType::RUN, 4, {0, 1, 3, 0, 65535, 0}, ""},
+      {ContainerType::RUN, 65536, {0, 65535}, ""},
+      {ContainerType::RUN, 4, {0, 1, 3, 0}, "runs of 3 values"},
+      {ContainerType::RUN, 4, {0, 1, 2, 0}, "not ascending, disjoint and apart"},
+      {ContainerType::RUN, 4, {0, 2, 1, 0}, "not ascending, disjoint and apart"},
+      {ContainerType::RUN, 3, {5, 0, 1, 1}, "not ascending, disjoint and apart"},
+      {ContainerType::RUN, 2, {65535, 1}, "beyond 2^16"},
+      {ContainerType::RUN, 1, {0}, "does not match"},
+      {ContainerType::ARRAY, 70000, {}, "exceeds 2^16"},
+      {static_cast<ContainerType>(SHARED_CONTAINER_TYPE), 0, {}, "unknown container type"},
+   };
+   for (const auto& [type, cardinality, values, error] : cases) {
+      std::vector<uint64_t> storage(rhydb::roaring_util::BITSET_CONTAINER_WORDS, 0);
+      std::memcpy(storage.data(), values.data(), values.size() * sizeof(uint16_t));
+      const size_t size = type == ContainerType::BITSET ? storage.size() * sizeof(uint64_t)
+                                                        : values.size() * sizeof(uint16_t);
+      const std::span<const std::byte> payload{
+         reinterpret_cast<const std::byte*>(storage.data()),  // NOLINT(*-reinterpret-cast)
+         size,
+      };
+      const auto view = RoaringContainerView::fromUntrustedPayload(type, cardinality, payload);
+      SCOPED_TRACE(::testing::Message() << "type " << static_cast<int>(type) << ", " << error);
+      if (error.empty()) {
+         ASSERT_TRUE(view.has_value()) << view.error();
+         EXPECT_EQ(iterate(*view).size(), cardinality);
+      } else {
+         ASSERT_FALSE(view.has_value());
+         EXPECT_NE(view.error().find(error), std::string::npos) << view.error();
+      }
+   }
 }

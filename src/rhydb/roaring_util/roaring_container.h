@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <iterator>
 #include <span>
 #include <stdexcept>
@@ -422,6 +423,21 @@ class RoaringContainerView {
       std::span<const std::byte> payload
    );
 
+   /// Like `fromPayload`, for a payload from outside (e.g. read from disk) that may be malformed.
+   /// Checks, in one pass over it, that `payload` is a valid container of `type` holding
+   /// `cardinality` values: its size and alignment as `fromPayload` describes them, and its
+   /// content, which roaring trusts and which could otherwise make it read or write out of bounds:
+   /// - bitset: the number of set bits is `cardinality`;
+   /// - array: the values are strictly ascending;
+   /// - run: the runs are strictly ascending, neither overlap nor touch, end at 2^16 at the latest
+   ///   and hold `cardinality` values together.
+   /// Returns a description of the first problem found instead of a view if it is not valid.
+   [[nodiscard]] static std::expected<RoaringContainerView, std::string> fromUntrustedPayload(
+      ContainerType type,
+      uint32_t cardinality,
+      std::span<const std::byte> payload
+   );
+
    explicit RoaringContainerView(const RoaringContainer& owner) {
       if (owner.container != nullptr) {
          *this = ofRawContainer(owner.container, owner.typecode, owner.cardinality);
@@ -442,6 +458,13 @@ class RoaringContainerView {
    [[nodiscard]] bool contains(uint16_t value) const {
       const detail::ContainerHeader container = header();
       return roaring::internal::container_contains(container.get(), value, typecode);
+   }
+
+   /// The largest value held. The container must not be empty.
+   [[nodiscard]] uint16_t maximum() const {
+      RHYDB_ASSERT(!empty());
+      const detail::ContainerHeader container = header();
+      return roaring::internal::container_maximum(container.get(), typecode);
    }
 
    [[nodiscard]] size_t sizeInBytes() const;
