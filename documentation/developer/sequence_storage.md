@@ -135,7 +135,7 @@ starts                            uint32_t[num_rows]
 ends                              uint32_t[num_rows]
 rows_with_missing                 uint32_t[num_rows_with_missing]      ascending row indexes
 missing_range_offsets             uint32_t[num_rows_with_missing + 1]  into missing_ranges
-missing_ranges                    MissingRange[num_missing_ranges]     ascending, disjoint per row
+missing_ranges                    MissingRange[num_missing_ranges]     sorted maximal runs per row
 null_rows                         a roaring container payload          the null rows
 ```
 
