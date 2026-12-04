@@ -2,35 +2,38 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 
-#include <roaring/roaring.hh>
-
 #include "rhydb/query_engine/filter/operators/selection.h"
-#include "rhydb/storage/column/horizontal_coverage_index.h"
+#include "rhydb/storage/sequence/sequence_chunk.h"
 
 namespace rhydb::query_engine::filter::operators {
 
+/// Whether a row of a sequence column of `SymbolType` covers a position.
+template <typename SymbolType>
 class IsInCoveredRegion : public Predicate {
   public:
    enum class Comparator : uint8_t { IS_COVERED, IS_NOT_COVERED };
 
+   /// The chunks of a sequence column, indexed by chunk id. A non-owning view: the column outlives
+   /// the filters compiled against it, and copying the chunk pointers into each filter (one filter
+   /// per queried position) would be too expensive.
+   using Chunks =
+      std::span<const std::shared_ptr<const storage::sequence::SequenceChunk<SymbolType>>>;
+
   private:
-   const storage::column::HorizontalCoverageIndex* horizontal_coverage_index;
+   Chunks chunks;
    uint32_t position_idx;
    Comparator comparator;
 
   public:
-   explicit IsInCoveredRegion(
-      const storage::column::HorizontalCoverageIndex* horizontal_coverage_index,
-      uint32_t position_idx,
-      Comparator comparator
-   );
+   explicit IsInCoveredRegion(Chunks chunks, uint32_t position_idx, Comparator comparator);
 
    ~IsInCoveredRegion() noexcept override;
 
    [[nodiscard]] std::string toString() const override;
-   [[nodiscard]] bool isCovered(uint32_t row_id) const;
+   [[nodiscard]] bool isCovered(storage::column::RowId row_id) const;
    [[nodiscard]] bool match(storage::column::RowId row_id) const override;
    [[nodiscard]] roaring_util::RoaringContainer makeChunk(
       uint16_t chunk_id,
