@@ -301,12 +301,15 @@ HorizontalCoverageIndex HorizontalCoverageIndex::fromBuffer(const common::Buffer
       uint32_t previous_end = index.starts_[row];
       for (uint32_t range_idx = begin; range_idx < end; ++range_idx) {
          const MissingRange range = index.missing_ranges[range_idx];
+         // Ranges are maximal runs: a range after the first starts after a covered position.
+         const bool touches_previous = range_idx > begin && range.begin == previous_end;
          if (
-            range.begin < previous_end || range.begin >= range.end || range.end > index.ends_[row]
+            range.begin < previous_end || touches_previous || range.begin >= range.end ||
+            range.end > index.ends_[row]
          ) {
             fail(
                fmt::format(
-                  "row {} has a missing range [{}, {}) that is not sorted, disjoint and covered",
+                  "row {} has a missing range [{}, {}) that is not sorted, separated and covered",
                   row,
                   range.begin,
                   range.end

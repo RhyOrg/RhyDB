@@ -24,7 +24,7 @@ class Coverage;
 
 namespace rhydb::storage::sequence {
 
-/// A run of missing (N) positions `[begin, end)` inside a row's covered range.
+/// A maximal run of missing (N) positions `[begin, end)` inside a row's covered range.
 struct MissingRange {
    uint32_t begin;
    uint32_t end;
@@ -69,7 +69,7 @@ static_assert(std::has_unique_object_representations_v<HorizontalCoverageIndexHe
 ///    ends                      uint32_t[num_rows]
 ///    rows_with_missing         uint32_t[num_rows_with_missing]      ascending row indexes
 ///    missing_range_offsets     uint32_t[num_rows_with_missing + 1]  into missing_ranges
-///    missing_ranges            MissingRange[num_missing_ranges]     ascending, disjoint per row
+///    missing_ranges            MissingRange[num_missing_ranges]     sorted maximal runs per row
 ///    null_rows                 null_rows_payload_size bytes         a roaring container payload
 ///
 /// The null rows are stored in roaring's own representation (bitset words, array values or runs,
@@ -102,9 +102,10 @@ class HorizontalCoverageIndex {
    static constexpr size_t ALIGNMENT = common::Buffer::ALIGNMENT;
 
    /// Views `buffer` as an index. Checks the header, the section lengths, the envelope, that the
-   /// missing ranges are sorted, disjoint and inside their row's covered range, and that the null
-   /// rows are a valid container (`RoaringContainerView::fromUntrustedPayload`) of rows with an
-   /// empty range. Throws `std::runtime_error` if `buffer` does not hold a valid index.
+   /// missing ranges are sorted, separated by covered positions and inside their row's covered
+   /// range, and that the null rows are a valid container
+   /// (`RoaringContainerView::fromUntrustedPayload`) of rows with an empty range. Throws
+   /// `std::runtime_error` if `buffer` does not hold a valid index.
    [[nodiscard]] static HorizontalCoverageIndex fromBuffer(const common::Buffer& buffer);
 
    /// A view must not outlive its buffer.
@@ -198,8 +199,8 @@ class HorizontalCoverageIndexBuilder {
    void addRow(uint32_t start, uint32_t end, std::span<const uint32_t> missing_positions);
 
    /// Adds a row covering `[start, end)` except for `missing_ranges`, which must be ascending,
-   /// disjoint, non-empty and inside the range (as `HorizontalCoverageIndex::missingRanges` returns
-   /// them).
+   /// separated by covered positions, non-empty and inside the range (as
+   /// `HorizontalCoverageIndex::missingRanges` returns them).
    void addRow(uint32_t start, uint32_t end, std::span<const MissingRange> missing_ranges);
 
    /// Adds a null row, which covers no position.

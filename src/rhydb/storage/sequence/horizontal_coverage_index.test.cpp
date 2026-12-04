@@ -343,7 +343,19 @@ TEST(HorizontalCoverageIndex, rejectsMalformedBytes) {
             const MissingRange bad{.begin = 5, .end = 6};
             std::memcpy(bytes.data() + missingRangesOffset(bytes), &bad, sizeof(bad));
          },
-         "not sorted, disjoint and covered",
+         "not sorted, separated and covered",
+      },
+      // Row 0's second missing range [30, 31) moved to touch its first one, [20, 23).
+      {
+         [](auto& bytes) {
+            const MissingRange touching{.begin = 23, .end = 24};
+            std::memcpy(
+               bytes.data() + missingRangesOffset(bytes) + sizeof(MissingRange),
+               &touching,
+               sizeof(touching)
+            );
+         },
+         "not sorted, separated and covered",
       },
       // The null rows, an array container holding row 1 at the end of the blob
       {[](auto& bytes) { setNullRow(bytes, 0); }, "the null row 0 covers [10, 40)"},
