@@ -353,6 +353,22 @@ TEST(HorizontalCoverageIndex, rejectsMalformedBytes) {
          "the null rows are not a valid container",
       },
       {header_change([](auto& header) { header.null_rows_payload_size = 4; }), "do not match"},
+      // Sizes whose sections would overflow a 32-bit `size_t`: a 64-byte blob without rows
+      // whose null rows (at offset 128) would end at 2^32 + 64.
+      {
+         [&](auto& bytes) {
+            header_change([](auto& header) {
+               header = {};
+               header.null_rows_payload_size = UINT32_MAX - 63;
+            })(bytes);
+            bytes.resize(64);
+         },
+         "do not match",
+      },
+      {
+         header_change([](auto& header) { header.num_missing_ranges = UINT64_MAX / 8; }),
+         "do not match",
+      },
    };
    for (const auto& [corrupt, message] : cases) {
       auto bytes = original;

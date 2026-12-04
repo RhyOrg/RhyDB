@@ -50,7 +50,8 @@ CoverageAndMutations<SymbolType> diffAgainst(
    uint32_t offset,
    const SequenceReference<SymbolType>& reference
 ) {
-   if (sequence.size() + offset > reference.length()) {
+   // Compared without adding, which could overflow with a 32-bit `size_t` (wasm32).
+   if (offset > reference.length() || sequence.size() > reference.length() - offset) {
       throw std::invalid_argument(
          fmt::format(
             "a sequence of length {} at offset {} does not fit into a reference of length {}",

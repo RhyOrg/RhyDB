@@ -239,6 +239,8 @@ TEST(SequenceChunk, builderRejectsSequencesThatDoNotFit) {
    SequenceChunkBuilder<Nucleotide> builder{SequenceReference<Nucleotide>::create("ACGT")};
    EXPECT_THROW(builder.addText("ACGTA"), std::invalid_argument);
    EXPECT_THROW(builder.addText("ACG", 2), std::invalid_argument);
+   // The end would wrap to 0 with a 32-bit `size_t`.
+   EXPECT_THROW(builder.addText("A", UINT32_MAX), std::invalid_argument);
    EXPECT_THROW(builder.addText("AJ"), std::invalid_argument);
 }
 

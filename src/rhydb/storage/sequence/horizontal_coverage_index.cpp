@@ -149,14 +149,17 @@ struct Layout {
 
 /// Whether the section sizes `header` describes are plausible and add up to exactly `size` bytes.
 bool sectionsMatchSize(const HorizontalCoverageIndexHeader& header, size_t size) {
-   if (header.num_rows > (1U << 16) || header.num_rows_with_missing > header.num_rows) {
+   // Bounding the rows and missing ranges keeps `Layout::of`'s offsets from overflowing, even with
+   // a 32-bit `size_t` (wasm32): `null_rows` is at most about `size` + 1 MB.
+   if (
+      header.num_rows > (1U << 16) || header.num_rows_with_missing > header.num_rows ||
+      header.num_missing_ranges > size / sizeof(MissingRange)
+   ) {
       return false;
    }
-   // Checked before `Layout::of`, so that the number of missing ranges fits into a `size_t` there.
-   if (header.num_missing_ranges > size) {
-      return false;
-   }
-   return Layout::of(header).size == size;
+   const auto layout = Layout::of(header);
+   // Compared without adding the payload size, which could overflow.
+   return layout.null_rows <= size && size - layout.null_rows == header.null_rows_payload_size;
 }
 
 /// Sets bit `row` of `bitset` for every row where `starts[row] <= position < ends[row]`, returning
