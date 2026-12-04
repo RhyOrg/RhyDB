@@ -12,6 +12,7 @@
 #include <tuple>
 #include <vector>
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <boost/archive/binary_iarchive.hpp>
 #include <boost/archive/binary_oarchive.hpp>
@@ -525,26 +526,39 @@ TEST(SequenceChunk, rejectsPartsThatDoNotFitTogether) {
          .validate(),
       std::runtime_error
    );
-   // In a chunk of rows 0 and 1: a symbol stored for row 2, the reference symbol stored, and a
-   // symbol id beyond the alphabet
-   for (const auto& [symbol, row] : {
-           std::pair{symbolId<Nucleotide>(Symbol::A), 2},
-           {symbolId<Nucleotide>(Symbol::C), 0},
-           {uint8_t{Nucleotide::COUNT}, 0},
+   // In a chunk of row 0 and row 1, which misses position 1, against the reference symbol C at
+   // position 1: a symbol stored for row 2, the reference symbol stored, a symbol id beyond the
+   // alphabet, a symbol stored where the row is missing, and two symbols stored for one row
+   const auto sym_a = symbolId<Nucleotide>(Symbol::A);
+   const auto sym_g = symbolId<Nucleotide>(Symbol::G);
+   using Stored = std::vector<std::pair<uint8_t, uint16_t>>;
+   for (const auto& [stored, message] : std::vector<std::pair<Stored, std::string>>{
+           {{{sym_a, 2}}, "is not a row"},
+           {{{symbolId<Nucleotide>(Symbol::C), 0}}, "the reference symbol"},
+           {{{uint8_t{Nucleotide::COUNT}, 0}}, "is not a nucleotide symbol"},
+           {{{sym_a, 1}}, "row 1 stores a symbol at uncovered position 1"},
+           {{{sym_a, 0}, {sym_g, 0}}, "a row stores two symbols at position 1"},
         }) {
       HorizontalCoverageIndexBuilder two_rows;
       two_rows.addRow(0, 4, std::span<const uint32_t>{});
-      two_rows.addRow(0, 4, std::span<const uint32_t>{});
+      two_rows.addRow(0, 4, std::vector<uint32_t>{1});
       VerticalSequenceIndexBuilder mutations;
-      mutations.add(1, symbol, std::vector<uint16_t>{static_cast<uint16_t>(row)});
-      EXPECT_THROW(
-         (SequenceChunk<Nucleotide>{
-            SequenceReference<Nucleotide>::create("ACGT"),
-            std::make_shared<const common::Buffer>(std::move(mutations).finish()),
-            std::make_shared<const common::Buffer>(std::move(two_rows).finish()),
+      for (const auto& [symbol, row] : stored) {
+         mutations.add(1, symbol, std::vector<uint16_t>{row});
+      }
+      const auto mutations_buffer =
+         std::make_shared<const common::Buffer>(std::move(mutations).finish());
+      const auto coverage_buffer =
+         std::make_shared<const common::Buffer>(std::move(two_rows).finish());
+      // Validates on construction in debug builds, so the construction is part of the call.
+      const auto validate = [&] {
+         SequenceChunk<Nucleotide>{
+            SequenceReference<Nucleotide>::create("ACGT"), mutations_buffer, coverage_buffer
          }
-             .validate()),
-         std::runtime_error
+            .validate();
+      };
+      EXPECT_THAT(
+         validate, testing::ThrowsMessage<std::runtime_error>(testing::HasSubstr(message))
       );
    }
 }

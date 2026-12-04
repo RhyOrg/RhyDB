@@ -171,6 +171,27 @@ void SequenceChunk<SymbolType>::validate() const {
             )
          );
       }
+      for (const uint16_t row : mutations.container(entry)) {
+         if (!coverage.covers(row, entry.position)) {
+            fail(
+               fmt::format("row {} stores a symbol at uncovered position {}", row, entry.position)
+            );
+         }
+      }
+   }
+   // A row stores at most one symbol per position. The entries are sorted by position, so the
+   // other containers at a position directly follow it.
+   for (size_t i = 0; i < entries.size(); ++i) {
+      for (size_t j = i + 1; j < entries.size() && entries[j].position == entries[i].position;
+           ++j) {
+         if (
+            roaring_util::andCardinality(
+               mutations.container(entries[i]), mutations.container(entries[j])
+            ) != 0
+         ) {
+            fail(fmt::format("a row stores two symbols at position {}", entries[i].position));
+         }
+      }
    }
    if (coverage.numRows() > 0 && coverage.maxEnd() > reference_->length()) {
       fail(
