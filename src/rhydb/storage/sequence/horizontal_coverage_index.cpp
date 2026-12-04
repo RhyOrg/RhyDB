@@ -147,6 +147,18 @@ struct Layout {
    }
 };
 
+/// Whether the section sizes `header` describes are plausible and add up to exactly `size` bytes.
+bool sectionsMatchSize(const HorizontalCoverageIndexHeader& header, size_t size) {
+   if (header.num_rows > (1U << 16) || header.num_rows_with_missing > header.num_rows) {
+      return false;
+   }
+   // Checked before `Layout::of`, so that the number of missing ranges fits into a `size_t` there.
+   if (header.num_missing_ranges > size) {
+      return false;
+   }
+   return Layout::of(header).size == size;
+}
+
 /// Sets bit `row` of `bitset` for every row where `starts[row] <= position < ends[row]`, returning
 /// the number of such rows, with the fastest kernel the CPU supports. `bitset` must be zeroed.
 uint32_t coverageScan(
@@ -208,12 +220,7 @@ HorizontalCoverageIndex HorizontalCoverageIndex::fromBuffer(const common::Buffer
          )
       );
    }
-   if (
-      header.num_rows > (1U << 16) || header.num_rows_with_missing > header.num_rows ||
-      header.num_missing_ranges > buffer.size() ||
-      // Checked first, so that the number of missing ranges fits into a `size_t` here.
-      Layout::of(header).size != buffer.size()
-   ) {
+   if (!sectionsMatchSize(header, buffer.size())) {
       fail(
          fmt::format(
             "{} rows, {} of them with {} missing ranges, and {} bytes of null rows do not match {} "
