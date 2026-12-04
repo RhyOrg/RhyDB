@@ -100,7 +100,9 @@ void reconstructSequences(
    std::span<char> texts
 ) {
    const size_t length = chunk.sequenceLength();
-   RHYDB_ASSERT_EQ(texts.size(), size_t{rows.getCardinality()} * length);
+   // Compared in 64 bits, where the product cannot overflow as it can with a 32-bit `size_t`
+   // (wasm32).
+   RHYDB_ASSERT_EQ(uint64_t{texts.size()}, uint64_t{rows.getCardinality()} * length);
    reconstructInto(chunk, rows, [&](size_t index) { return texts.subspan(index * length).data(); });
 }
 
