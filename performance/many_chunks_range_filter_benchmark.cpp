@@ -97,8 +97,8 @@ void run() {
    );
 
    // About 1% and 90% of the dates, in the middle and in the bulk of the table
-   const auto narrow = between(NUM_APPENDS / 2, NUM_APPENDS / 2 + NUM_APPENDS / 100 - 1);
-   const auto wide = between(NUM_APPENDS / 20, NUM_APPENDS - NUM_APPENDS / 20 - 1);
+   const auto narrow = between(NUM_APPENDS / 2, (NUM_APPENDS / 2) + (NUM_APPENDS / 100) - 1);
+   const auto wide = between(NUM_APPENDS / 20, NUM_APPENDS - (NUM_APPENDS / 20) - 1);
 
    benchmarkQuery(*database, "narrow between", narrow);
    benchmarkQuery(*database, "wide between", wide);
