@@ -141,6 +141,8 @@ TEST(RoaringContainer, growsFromArrayToBitset) {
    EXPECT_EQ(toRoaring(container), expected);
 }
 
+namespace {
+
 // Roaring assumes that a bitset container holds more values than an array container can. Checks
 // that invariant, among roaring's others, for a container.
 void expectValid(const RoaringContainer& container) {
@@ -151,6 +153,8 @@ void expectValid(const RoaringContainer& container) {
       )
    ) << reason;
 }
+
+}  // namespace
 
 TEST(RoaringContainer, withCapacityBeyondArrayLimitStartsAsArray) {
    auto container = RoaringContainer::withCapacity(1 << 16);
