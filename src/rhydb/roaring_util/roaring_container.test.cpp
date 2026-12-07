@@ -141,6 +141,58 @@ TEST(RoaringContainer, growsFromArrayToBitset) {
    EXPECT_EQ(toRoaring(container), expected);
 }
 
+// Roaring assumes that a bitset container holds more values than an array container can. Checks
+// that invariant, among roaring's others, for a container.
+void expectValid(const RoaringContainer& container) {
+   const char* reason = nullptr;
+   EXPECT_TRUE(
+      roaring::internal::container_internal_validate(
+         ContainerAccess::raw(container), ContainerAccess::typecode(container), &reason
+      )
+   ) << reason;
+}
+
+TEST(RoaringContainer, withCapacityBeyondArrayLimitStartsAsArray) {
+   auto container = RoaringContainer::withCapacity(1 << 16);
+   EXPECT_EQ(container.getType(), ContainerType::ARRAY);
+   container.add(1);
+   container.add(5);
+   EXPECT_EQ(container.getType(), ContainerType::ARRAY);
+   expectValid(container);
+}
+
+TEST(RoaringContainer, bitsetFilledByConvertsFewValuesToArray) {
+   const auto sparse = RoaringContainer::bitsetFilledBy([](auto words) { words[1] = 0b101; });
+   EXPECT_EQ(sparse.getType(), ContainerType::ARRAY);
+   EXPECT_EQ(sparse.getCardinality(), 2);
+   EXPECT_EQ(toRoaring(sparse), (roaring::Roaring{64, 66}));
+   expectValid(sparse);
+
+   // 4097 values, one more than an array container holds
+   const auto dense = RoaringContainer::bitsetFilledBy([](auto words) {
+      std::ranges::fill(words.first(64), ~uint64_t{0});
+      words[64] = 1;
+   });
+   EXPECT_EQ(dense.getType(), ContainerType::BITSET);
+   EXPECT_EQ(dense.getCardinality(), 4097);
+   expectValid(dense);
+}
+
+// Regression test for #1869: intersecting a run container of at most 4096 values with a sparse
+// container that was sized for a whole chunk wrote past the end of a heap buffer.
+TEST(RoaringContainer, intersectsSparseChunkSizedContainerWithSmallRun) {
+   auto sparse = RoaringContainer::withCapacity(1 << 16);
+   sparse.add(10);
+   sparse.add(100);
+   sparse.add(4000);
+   const auto run = RoaringContainer::ofRange(0, 4096);
+   ASSERT_EQ(run.getType(), ContainerType::RUN);
+
+   const auto intersection = RoaringContainerView{sparse} & RoaringContainerView{run};
+   EXPECT_EQ(toRoaring(intersection), (roaring::Roaring{10, 100, 4000}));
+   expectValid(intersection);
+}
+
 TEST(RoaringContainer, toOwningIsIndependent) {
    auto source = RoaringContainer::withCapacity(4);
    source.add(1);
@@ -924,21 +976,39 @@ std::vector<uint16_t> valuesInRanges(std::initializer_list<std::pair<uint32_t, u
 
 // Few long runs (so a run container is the most compact form), partially overlapping between the
 // two sets.
-std::vector<uint16_t> lhsValues() {
-   return valuesInRanges({{0, 50}, {1000, 1100}, {40000, 40300}});
+// For a bitset, the sets also hold every other value of a range (overlapping between the two
+// sets), so that they hold more values than an array container can and are not made of few runs.
+std::vector<uint16_t> withScatteredValuesIfBitset(
+   std::vector<uint16_t> values,
+   ContainerType type,
+   uint32_t scattered_begin
+) {
+   if (type == ContainerType::BITSET) {
+      const uint32_t scattered_count = roaring::internal::DEFAULT_MAX_SIZE + 100;
+      for (uint32_t index = 0; index < scattered_count; ++index) {
+         values.push_back(static_cast<uint16_t>(scattered_begin + (2 * index)));
+      }
+      std::ranges::sort(values);
+   }
+   return values;
 }
 
-std::vector<uint16_t> rhsValues() {
-   return valuesInRanges({{25, 75}, {1050, 1060}, {50000, 50200}});
+std::vector<uint16_t> lhsValues(ContainerType type) {
+   return withScatteredValuesIfBitset(
+      valuesInRanges({{0, 50}, {1000, 1100}, {40000, 40300}}), type, 10000
+   );
+}
+
+std::vector<uint16_t> rhsValues(ContainerType type) {
+   return withScatteredValuesIfBitset(
+      valuesInRanges({{25, 75}, {1050, 1060}, {50000, 50200}}), type, 12000
+   );
 }
 
 // Builds a container holding `values` in the representation `type`.
 RoaringContainer makeTyped(const std::vector<uint16_t>& values, ContainerType type) {
-   // Any capacity above the array limit starts out as a bitset, which adding values keeps.
-   auto container = RoaringContainer::withCapacity(
-      type == ContainerType::BITSET ? roaring::internal::DEFAULT_MAX_SIZE + 1
-                                    : static_cast<int32_t>(values.size())
-   );
+   // A bitset's values are too many for an array container, so adding them turns it into a bitset
+   auto container = RoaringContainer::withCapacity(static_cast<int32_t>(values.size()));
    for (const uint16_t value : values) {
       container.add(value);
    }
@@ -985,7 +1055,7 @@ class RoaringContainerPerTypePair
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST_P(RoaringContainerPerType, viewMirrorsContainer) {
-   const auto values = lhsValues();
+   const auto values = lhsValues(GetParam());
    const auto container = makeTyped(values, GetParam());
    const RoaringContainerView view{container};
 
@@ -1003,7 +1073,7 @@ TEST_P(RoaringContainerPerType, viewMirrorsContainer) {
 }
 
 TEST_P(RoaringContainerPerType, iteratorOutlivesTheView) {
-   const auto container = makeTyped(lhsValues(), GetParam());
+   const auto container = makeTyped(lhsValues(GetParam()), GetParam());
    RoaringContainerView::ConstIterator iterator;
    {
       const RoaringContainerView view{container};
@@ -1014,33 +1084,33 @@ TEST_P(RoaringContainerPerType, iteratorOutlivesTheView) {
    for (; iterator != RoaringContainerView::end(); ++iterator) {
       values.push_back(*iterator);
    }
-   EXPECT_EQ(values, lhsValues());
+   EXPECT_EQ(values, lhsValues(GetParam()));
 }
 
 TEST_P(RoaringContainerPerType, toOwningCopiesRepresentationAndValues) {
-   const auto container = makeTyped(lhsValues(), GetParam());
+   const auto container = makeTyped(lhsValues(GetParam()), GetParam());
    auto copy = RoaringContainerView{container}.toOwning();
 
    EXPECT_EQ(copy.getType(), GetParam());
    EXPECT_EQ(copy.getCardinality(), container.getCardinality());
-   EXPECT_EQ(toRoaring(copy), roaringOf(lhsValues()));
+   EXPECT_EQ(toRoaring(copy), roaringOf(lhsValues(GetParam())));
    copy.addChecked(60000);
    EXPECT_FALSE(container.contains(60000));
 }
 
 TEST_P(RoaringContainerPerType, complementWithinTheUniverse) {
-   const auto container = makeTyped(lhsValues(), GetParam());
+   const auto container = makeTyped(lhsValues(GetParam()), GetParam());
    const auto result = rhydb::roaring_util::complement(RoaringContainerView{container}, 1U << 16);
 
    roaring::Roaring expected;
    expected.addRange(0, 1U << 16);
-   expected -= roaringOf(lhsValues());
+   expected -= roaringOf(lhsValues(GetParam()));
    EXPECT_EQ(toRoaring(result), expected);
    EXPECT_EQ(result.getCardinality(), expected.cardinality());
 }
 
 TEST_P(RoaringContainerPerType, defaultViewAsEitherOperand) {
-   const auto values = lhsValues();
+   const auto values = lhsValues(GetParam());
    const auto container = makeTyped(values, GetParam());
    const RoaringContainerView view{container};
    const RoaringContainerView empty{};
@@ -1078,12 +1148,14 @@ namespace {
 struct Operands {
    RoaringContainer lhs;
    RoaringContainer rhs;
-   roaring::Roaring lhs_set = roaringOf(lhsValues());
-   roaring::Roaring rhs_set = roaringOf(rhsValues());
+   roaring::Roaring lhs_set;
+   roaring::Roaring rhs_set;
 
    explicit Operands(std::tuple<ContainerType, ContainerType> types)
-       : lhs(makeTyped(lhsValues(), std::get<0>(types))),
-         rhs(makeTyped(rhsValues(), std::get<1>(types))) {}
+       : lhs(makeTyped(lhsValues(std::get<0>(types)), std::get<0>(types))),
+         rhs(makeTyped(rhsValues(std::get<1>(types)), std::get<1>(types))),
+         lhs_set(roaringOf(lhsValues(std::get<0>(types)))),
+         rhs_set(roaringOf(rhsValues(std::get<1>(types)))) {}
 
    [[nodiscard]] RoaringContainerView lhsView() const { return RoaringContainerView{lhs}; }
    [[nodiscard]] RoaringContainerView rhsView() const { return RoaringContainerView{rhs}; }
@@ -1191,7 +1263,8 @@ TEST(RoaringContainer, bitsetFilledByHoldsTheWrittenBits) {
          words[1023] = uint64_t{1} << 63U;
       }
    );
-   EXPECT_EQ(container.getType(), ContainerType::BITSET);
+   // Too few values for a bitset container
+   EXPECT_EQ(container.getType(), ContainerType::ARRAY);
    EXPECT_EQ(container.getCardinality(), 4);
    EXPECT_EQ(iterate(RoaringContainerView{container}), (std::vector<uint16_t>{0, 1, 3, 65535}));
 }
@@ -1379,7 +1452,7 @@ std::vector<roaring::Roaring> applyAllOperations(
 }  // namespace
 
 TEST_P(RoaringContainerPerType, payloadRoundTripsThroughAFlatBuffer) {
-   const auto container = makeTyped(lhsValues(), GetParam());
+   const auto container = makeTyped(lhsValues(GetParam()), GetParam());
    const RoaringContainerView owned_view{container};
 
    FlatPayloadBuffer buffer;
@@ -1391,12 +1464,12 @@ TEST_P(RoaringContainerPerType, payloadRoundTripsThroughAFlatBuffer) {
    EXPECT_EQ(flat_view.getType(), GetParam());
    EXPECT_EQ(flat_view.getCardinality(), container.getCardinality());
    EXPECT_EQ(flat_view.sizeInBytes(), container.sizeInBytes());
-   EXPECT_EQ(iterate(flat_view), lhsValues());
-   EXPECT_EQ(toRoaring(flat_view.toOwning()), roaringOf(lhsValues()));
+   EXPECT_EQ(iterate(flat_view), lhsValues(GetParam()));
+   EXPECT_EQ(toRoaring(flat_view.toOwning()), roaringOf(lhsValues(GetParam())));
 }
 
 TEST_P(RoaringContainerPerType, payloadOfAContainerOwnedByARoaringBitmap) {
-   const auto container = makeTyped(lhsValues(), GetParam());
+   const auto container = makeTyped(lhsValues(GetParam()), GetParam());
    roaring::Roaring bitmap;
    rhydb::roaring_util::appendTo(bitmap, 7, RoaringContainerView{container}.toOwning());
    const auto views = rhydb::roaring_util::containerViews(bitmap);
@@ -1405,7 +1478,7 @@ TEST_P(RoaringContainerPerType, payloadOfAContainerOwnedByARoaringBitmap) {
    FlatPayloadBuffer buffer;
    const RoaringContainerView flat_view = buffer.view(buffer.append(views[0].second));
    EXPECT_TRUE(std::ranges::equal(flat_view.payload(), RoaringContainerView{container}.payload()));
-   EXPECT_EQ(iterate(flat_view), lhsValues());
+   EXPECT_EQ(iterate(flat_view), lhsValues(GetParam()));
 }
 
 TEST_P(RoaringContainerPerTypePair, flatPayloadViewsBehaveLikeOwnedViews) {
