@@ -1709,7 +1709,7 @@ std::optional<schema::ColumnIdentifier> findColumnByName(
 struct JoinKeys {
    std::vector<schema::ColumnIdentifier> left;
    std::vector<schema::ColumnIdentifier> right;
-   std::vector<arrow::acero::JoinKeyCmp> key_comparisionso;
+   std::vector<arrow::acero::JoinKeyCmp> key_comparisions;
 };
 
 /// Resolves an identifier appearing in a join condition against exactly one of the two
@@ -1836,7 +1836,7 @@ void collectJoinKeys(
       keys.left.push_back(second.column);
       keys.right.push_back(first.column);
    }
-   keys.key_comparisionso.push_back(comparison);
+   keys.key_comparisions.push_back(comparison);
 }
    
 
@@ -1912,7 +1912,7 @@ operators::QueryNodePtr handleJoin(const BoundArguments& args, const Tables& tab
    const auto join_type = parseJoinType(args);
 
    return std::make_unique<operators::JoinNode>(
-      std::move(left), std::move(right), std::move(keys.left), std::move(keys.right), join_type, std::move(keys.key_comparisionso)
+      std::move(left), std::move(right), std::move(keys.left), std::move(keys.right), join_type, std::move(keys.key_comparisions)
    );
 }
 

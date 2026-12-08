@@ -152,6 +152,37 @@ const QueryTestScenario JOIN_IS_MATCHES_NULLS_SCENARIO = {
       {{"primaryKey", "id_3"}, {"country", nullptr}, {"pk", "id_3"}, {"ctry", nullptr}},
    }),
 };
+const QueryTestScenario JOIN_LEFT_OUTER_WITH_IS = {
+   .name = "JOIN_LEFT_OUTER_WITH_IS",
+   .query = R"(join(
+      data.project({primaryKey, country}),
+      data.filter(country.isNull()).map({pk := primaryKey, ctry := country}).project({pk, ctry}),
+      country.is(ctry),
+      type := left
+   ).order(by:={asc(primaryKey), asc(pk)}))",
+   .expected_query_result = nlohmann::json({
+      {{"primaryKey", "id_0"}, {"country", "CH"}, {"pk", nullptr}, {"ctry", nullptr}},
+      {{"primaryKey", "id_1"}, {"country", "DE"}, {"pk", nullptr}, {"ctry", nullptr}},
+      {{"primaryKey", "id_2"}, {"country", nullptr}, {"pk", "id_2"}, {"ctry", nullptr}},
+      {{"primaryKey", "id_2"}, {"country", nullptr}, {"pk", "id_3"}, {"ctry", nullptr}},
+      {{"primaryKey", "id_3"}, {"country", nullptr}, {"pk", "id_2"}, {"ctry", nullptr}},
+      {{"primaryKey", "id_3"}, {"country", nullptr}, {"pk", "id_3"}, {"ctry", nullptr}},
+   }),
+};
+const QueryTestScenario JOIN_MIXED_EQUALS_AND_IS = {
+   .name = "JOIN_MIXED_EQUALS_AND_IS",
+   .query = R"(join(
+      data.project({primaryKey, country}),
+      data.map({pk := primaryKey, ctry := country}).project({pk, ctry}),
+      primaryKey = pk && country.is(ctry)
+   ).order(by:={asc(primaryKey), asc(pk)}))",
+   .expected_query_result = nlohmann::json({
+      {{"primaryKey", "id_0"}, {"country", "CH"}, {"pk", "id_0"}, {"ctry", "CH"}},
+      {{"primaryKey", "id_1"}, {"country", "DE"}, {"pk", "id_1"}, {"ctry", "DE"}},
+      {{"primaryKey", "id_2"}, {"country", nullptr}, {"pk", "id_2"}, {"ctry", nullptr}},
+      {{"primaryKey", "id_3"}, {"country", nullptr}, {"pk", "id_3"}, {"ctry", nullptr}},
+   }),
+};
 
 // Left outer join: unmatched left rows keep null values for the right columns.
 const QueryTestScenario JOIN_LEFT_OUTER_SCENARIO = {
@@ -390,6 +421,8 @@ QUERY_TEST(
    NULL_TEST_DATA,
    ::testing::Values(
       JOIN_EQUALS_IGNORES_NULL_VALUES,
-      JOIN_IS_MATCHES_NULLS_SCENARIO
+      JOIN_IS_MATCHES_NULLS_SCENARIO,
+      JOIN_LEFT_OUTER_WITH_IS,
+      JOIN_MIXED_EQUALS_AND_IS
    )
 );

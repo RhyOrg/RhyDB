@@ -29,7 +29,7 @@ class JoinNode final : public QueryNode {
    QueryNodePtr right;
    std::vector<schema::ColumnIdentifier> left_keys;
    std::vector<schema::ColumnIdentifier> right_keys;
-   std::vector<arrow::acero::JoinKeyCmp> key_comparisionso;
+   std::vector<arrow::acero::JoinKeyCmp> key_comparisions;
    arrow::acero::JoinType join_type;
 
    JoinNode(
@@ -38,7 +38,7 @@ class JoinNode final : public QueryNode {
       std::vector<schema::ColumnIdentifier> left_keys,
       std::vector<schema::ColumnIdentifier> right_keys,
       arrow::acero::JoinType join_type,
-      std::vector<arrow::acero::JoinKeyCmp> key_comparisionso
+      std::vector<arrow::acero::JoinKeyCmp> key_comparisions
    );
 
    [[nodiscard]] std::vector<schema::ColumnIdentifier> getOutputSchema() const override;
