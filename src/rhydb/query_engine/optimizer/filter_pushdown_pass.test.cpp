@@ -423,7 +423,8 @@ operators::QueryNodePtr makeJoin(operators::QueryNodePtr left, operators::QueryN
       std::move(right),
       std::vector<rhydb::schema::ColumnIdentifier>{},
       std::vector<rhydb::schema::ColumnIdentifier>{},
-      arrow::acero::JoinType::INNER
+      arrow::acero::JoinType::INNER,
+      std::vector<arrow::acero::JoinKeyCmp>{}
    );
 }
 
