@@ -1709,6 +1709,7 @@ std::optional<schema::ColumnIdentifier> findColumnByName(
 struct JoinKeys {
    std::vector<schema::ColumnIdentifier> left;
    std::vector<schema::ColumnIdentifier> right;
+   std::vector<arrow::acero::JoinKeyCmp> key_comparisions;
 };
 
 /// Resolves an identifier appearing in a join condition against exactly one of the two
@@ -1772,7 +1773,23 @@ void collectJoinKeys(
       }
       return;
    }
-   CHECK_RHYDB_QUERY(
+
+   const ast::Expression* left_expression = nullptr;
+   const ast::Expression* right_expression = nullptr;
+   auto comparison = arrow::acero::JoinKeyCmp::EQ;
+   const auto* call = std::get_if<ast::FunctionCall>(&on_expression.value);
+   if (call != nullptr && call->function_name == "is") {
+      CHECK_RHYDB_QUERY(
+         call->positional_arguments.size() == 2 && call->named_arguments.empty(),
+         "is() in a join() on-expression expects exactly one argument, at {}:{}",
+         on_expression.location.line,
+         on_expression.location.column
+      );
+      left_expression = call->positional_arguments[0].value.get();
+      right_expression = call->positional_arguments[1].value.get();
+      comparison = arrow::acero::JoinKeyCmp::IS;
+   }else{
+      CHECK_RHYDB_QUERY(
       std::holds_alternative<ast::BinaryExpr>(on_expression.value),
       "join() on-expression must be an equality between a left and a right column, or a "
       "conjunction (&&) of such equalities, at {}:{}",
@@ -1787,14 +1804,18 @@ void collectJoinKeys(
       on_expression.location.line,
       on_expression.location.column
    );
-   auto first = resolveJoinColumn(*binary.left, left_schema, right_schema);
-   auto second = resolveJoinColumn(*binary.right, left_schema, right_schema);
+   left_expression = binary.left.get();
+   right_expression=binary.right.get();
+   }
+   auto first = resolveJoinColumn(*left_expression, left_schema, right_schema);
+   auto second = resolveJoinColumn(*right_expression, left_schema, right_schema);
+   
    CHECK_RHYDB_QUERY(
       first.side != second.side,
       "join() on-expression equality must reference one column from each input, but both '{}' and "
       "'{}' resolve to the same input at {}",
-      binary.left->toString(),
-      binary.right->toString(),
+      left_expression->toString(),
+      right_expression->toString(),
       on_expression.location.toString()
    );
    CHECK_RHYDB_QUERY(
@@ -1802,8 +1823,8 @@ void collectJoinKeys(
          ->Equals(*exec_node::columnTypeToArrowType(second.column.type)),
       "join() on-expression equality must reference equal column types from each input, but "
       "'{}' and '{}' have mismatching types {} and {} at {}",
-      binary.left->toString(),
-      binary.right->toString(),
+      left_expression->toString(),
+      right_expression->toString(),
       dataTypeToString(first.column.type),
       dataTypeToString(second.column.type),
       on_expression.location.toString()
@@ -1815,7 +1836,9 @@ void collectJoinKeys(
       keys.left.push_back(second.column);
       keys.right.push_back(first.column);
    }
+   keys.key_comparisions.push_back(comparison);
 }
+   
 
 arrow::acero::JoinType parseJoinType(const BoundArguments& args) {
    if (!args.has("type")) {
@@ -1889,7 +1912,7 @@ operators::QueryNodePtr handleJoin(const BoundArguments& args, const Tables& tab
    const auto join_type = parseJoinType(args);
 
    return std::make_unique<operators::JoinNode>(
-      std::move(left), std::move(right), std::move(keys.left), std::move(keys.right), join_type
+      std::move(left), std::move(right), std::move(keys.left), std::move(keys.right), join_type, std::move(keys.key_comparisions)
    );
 }
 
