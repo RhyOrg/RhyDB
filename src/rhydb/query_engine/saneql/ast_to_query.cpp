@@ -1659,14 +1659,14 @@ operators::QueryNodePtr handleWithOrdinality(const BoundArguments& args, const T
    if (const auto* as_arg = args.get("as")) {
       column_name = extractIdentifierName(*as_arg);
    }
-   for (const auto& column : child->getOutputSchema()) {
-      CHECK_RHYDB_QUERY(
-         column.name != column_name,
-         "withOrdinality() cannot add the column '{}', the input already has a column with that "
-         "name",
-         column_name
-      );
-   }
+   const auto child_schema = child->getOutputSchema();
+   CHECK_RHYDB_QUERY(
+      std::ranges::none_of(
+         child_schema, [&](const auto& column) { return column.name == column_name; }
+      ),
+      "withOrdinality() cannot add the column '{}', the input already has a column with that name",
+      column_name
+   );
    return std::make_unique<operators::WithOrdinalityNode>(std::move(child), std::move(column_name));
 }
 

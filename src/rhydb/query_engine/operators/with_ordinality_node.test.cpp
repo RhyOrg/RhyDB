@@ -91,6 +91,40 @@ const QueryTestScenario AFTER_LIMIT = {
    ),
 };
 
+// An offset after the numbering drops the leading rows but keeps the surviving ordinals.
+const QueryTestScenario AFTER_OFFSET = {
+   .name = "WITH_ORDINALITY_AFTER_OFFSET",
+   .query = "data.project(key).withOrdinality().offset(2)",
+   .expected_query_result = json::parse(
+      R"([{"key": "id3", "ordinality": 3},
+          {"key": "id4", "ordinality": 4},
+          {"key": "id5", "ordinality": 5}])"
+   ),
+};
+
+// order().withOrdinality().limit(k) without an offset: the SelectKRewritePass pushes the prefix
+// limit below the numbering (and combines it with the order into a top-k). The result must be
+// unchanged - the first k rows in order, numbered 1..k.
+const QueryTestScenario PREFIX_LIMIT_AFTER_ORDER = {
+   .name = "WITH_ORDINALITY_PREFIX_LIMIT_AFTER_ORDER",
+   .query = "data.project(key).order(by:={key.desc()}).withOrdinality().limit(2)",
+   .expected_query_result = json::parse(
+      R"([{"key": "id5", "ordinality": 1},
+          {"key": "id4", "ordinality": 2}])"
+   ),
+};
+
+// order().withOrdinality().offset(n).limit(k): the offset blocks the prefix pushdown, so the rows
+// are numbered over the full ordered input and the window keeps their original ordinals.
+const QueryTestScenario WINDOW_AFTER_ORDER = {
+   .name = "WITH_ORDINALITY_WINDOW_AFTER_ORDER",
+   .query = "data.project(key).order(by:={key.desc()}).withOrdinality().offset(1).limit(2)",
+   .expected_query_result = json::parse(
+      R"([{"key": "id4", "ordinality": 2},
+          {"key": "id3", "ordinality": 3}])"
+   ),
+};
+
 // The ordinal column can be referenced by subsequent operators. A filter on it does not renumber.
 const QueryTestScenario FILTER_ON_ORDINAL = {
    .name = "WITH_ORDINALITY_FILTER_ON_ORDINAL",
@@ -180,6 +214,9 @@ QUERY_TEST(
       AFTER_FILTER,
       AFTER_ORDER,
       AFTER_LIMIT,
+      AFTER_OFFSET,
+      PREFIX_LIMIT_AFTER_ORDER,
+      WINDOW_AFTER_ORDER,
       FILTER_ON_ORDINAL,
       PROJECT_ONLY_ORDINAL,
       CUSTOM_NAME,

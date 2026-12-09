@@ -1021,6 +1021,19 @@ TEST(AstToQueryWithOrdinality, nonIdentifierNameThrows) {
    );
 }
 
+TEST(AstToQueryWithOrdinality, collisionWithDefaultNameThrows) {
+   auto tables = makeTablesWithDefault();
+   EXPECT_THAT(
+      [&tables]() {
+         (void)parseAndConvertToQueryTree("data.map({ordinality := id}).withOrdinality()", tables);
+      },
+      ThrowsMessage<IllegalQueryException>(::testing::HasSubstr(
+         "withOrdinality() cannot add the column 'ordinality', the input already has a column with "
+         "that name"
+      ))
+   );
+}
+
 // --- buildScanNode ---
 
 TEST(AstToQueryBuildScanNode, tableNotFoundThrows) {

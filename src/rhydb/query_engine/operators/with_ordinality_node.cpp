@@ -25,7 +25,7 @@ namespace rhydb::query_engine::operators {
 namespace {
 
 // Copies `input_batch` and appends an int64 column holding `first_ordinal, first_ordinal + 1, ...`,
-// one value per row. Preserves the batch's sequencing index.
+// one value per row.
 arrow::Result<arrow::ExecBatch> appendOrdinalityColumn(
    const arrow::ExecBatch& input_batch,
    int64_t first_ordinal
@@ -42,7 +42,6 @@ arrow::Result<arrow::ExecBatch> appendOrdinalityColumn(
    auto output_columns = input_batch.values;
    output_columns.emplace_back(std::move(ordinality_column));
    ARROW_ASSIGN_OR_RAISE(auto output_batch, arrow::ExecBatch::Make(std::move(output_columns)));
-   output_batch.index = input_batch.index;
    return output_batch;
 }
 
@@ -55,8 +54,10 @@ arrow::AsyncGenerator<std::optional<arrow::ExecBatch>> makeOrdinalityGenerator(
    return [sequenced_batches = std::move(sequenced_batches),
            next_ordinal] mutable -> arrow::Future<std::optional<arrow::ExecBatch>> {
       SPDLOG_TRACE("withOrdinality column projection awaits the next batch");
+      // `next_ordinal` is a member of this (long-lived) generator closure, so capturing it by
+      // reference into the continuation is safe: the closure outlives the future it returns.
       return sequenced_batches().Then(
-         [&](
+         [&next_ordinal](
             std::optional<arrow::ExecBatch> maybe_input_batch
          ) mutable -> arrow::Result<std::optional<arrow::ExecBatch>> {
             if (!maybe_input_batch.has_value()) {
