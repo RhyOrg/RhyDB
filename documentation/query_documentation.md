@@ -344,6 +344,23 @@ Skips the first `count` rows. Passes all input columns through unchanged.
 data.order(by:={primary_key}).offset(10).limit(10)
 ```
 
+### `withOrdinality([as:=name])`
+
+Appends a column holding the 1-based position of each row in its input, so later operators can
+reference the row number. The optional `as` argument names the output column (defaults
+to `ordinality`). Passes all input columns through unchanged. Fails if the input already has a column
+with the chosen name. The rows are numbered densely (1, 2, 3, …, no gaps) in input order.
+
+The numbering is deterministic when the input order is: after a scan, `filter`, `map`, `project`, or
+an `order` on a unique key. On an unordered input (for example the result of `group`), the rows are
+still numbered densely, but which row receives which number is arbitrary — put an `order` before
+`withOrdinality` if a specific numbering is required.
+
+```
+data.withOrdinality()
+data.order(by:={date}).withOrdinality(as:=row_number)
+```
+
 ### `randomize([seed:=n])`
 
 Returns rows in random order. An optional integer seed makes the result reproducible. Passes all input columns through unchanged.

@@ -22,6 +22,7 @@
 #include "rhydb/query_engine/operators/table_scan_node.h"
 #include "rhydb/query_engine/operators/union_all_node.h"
 #include "rhydb/query_engine/operators/unresolved_mutations_node.h"
+#include "rhydb/query_engine/operators/with_ordinality_node.h"
 #include "rhydb/query_engine/order_by_field.h"
 #include "rhydb/query_engine/scalar_expressions/field_ref.h"
 #include "rhydb/query_engine/scalar_expressions/literal.h"
@@ -392,6 +393,24 @@ TEST(FilterPushdownPass, retainsFilterAboveRandomizedOrderBy) {
    ASSERT_EQ(filter->child->kind(), operators::NodeKind::ORDER_BY);
    auto* order = dynamic_cast<operators::OrderByNode*>(filter->child.get());
    ASSERT_EQ(order->child->kind(), operators::NodeKind::TABLE_SCAN);
+}
+
+// withOrdinality numbers rows by their position at that point in the pipeline, so a filter above it
+// must be retained above it - pushing it below would reindex the surviving rows and change the
+// numbering. The node has no explicit handler and is a barrier by the pass's fail-closed default.
+TEST(FilterPushdownPass, retainsFilterAboveWithOrdinality) {
+   auto with_ordinality = std::make_unique<operators::WithOrdinalityNode>(makeScan(), "ordinality");
+   auto filter_node =
+      std::make_unique<operators::FilterNode>(std::move(with_ordinality), makeDummyFilter());
+
+   auto result = FilterPushdownPass::run(std::move(filter_node));
+
+   ASSERT_EQ(result->kind(), operators::NodeKind::FILTER);
+   auto* filter = dynamic_cast<operators::FilterNode*>(result.get());
+   EXPECT_EQ(filter->filter->toString(), "And(true)");
+   ASSERT_EQ(filter->child->kind(), operators::NodeKind::WITH_ORDINALITY);
+   auto* ordinality = dynamic_cast<operators::WithOrdinalityNode*>(filter->child.get());
+   ASSERT_EQ(ordinality->child->kind(), operators::NodeKind::TABLE_SCAN);
 }
 
 // --- FilterNode(UnionAllNode(FilterNode(TableScanNode), FilterNode(TableScanNode))) ---

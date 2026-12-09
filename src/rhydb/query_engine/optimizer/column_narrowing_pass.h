@@ -17,6 +17,7 @@ class UnionAllNode;
 class JoinNode;
 class SchemaNode;
 class TransitiveClosureNode;
+class WithOrdinalityNode;
 }  // namespace rhydb::query_engine::operators
 
 namespace rhydb::query_engine::optimizer {
@@ -51,6 +52,7 @@ class ColumnNarrowingPass : public PipelinePassBase<ColumnNarrowingPass> {
    operators::QueryNodePtr operator()(operators::JoinNode& node);
    operators::QueryNodePtr operator()(operators::SchemaNode& node);
    operators::QueryNodePtr operator()(operators::TransitiveClosureNode& node);
+   operators::QueryNodePtr operator()(operators::WithOrdinalityNode& node);
    // NOLINTEND(bugprone-derived-method-shadowing-base-method)
 };
 

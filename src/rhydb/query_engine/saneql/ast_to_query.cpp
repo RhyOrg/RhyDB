@@ -37,6 +37,7 @@
 #include "rhydb/query_engine/operators/unresolved_most_recent_common_ancestor_node.h"
 #include "rhydb/query_engine/operators/unresolved_mutations_node.h"
 #include "rhydb/query_engine/operators/unresolved_phylo_subtree_node.h"
+#include "rhydb/query_engine/operators/with_ordinality_node.h"
 #include "rhydb/query_engine/order_by_field.h"
 #include "rhydb/query_engine/saneql/ast.h"
 #include "rhydb/query_engine/saneql/function_definitions.h"
@@ -1652,6 +1653,24 @@ operators::QueryNodePtr handleOffset(const BoundArguments& args, const Tables& t
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
+operators::QueryNodePtr handleWithOrdinality(const BoundArguments& args, const Tables& tables) {
+   auto child = convertExpression(args.at("input"), tables);
+   std::string column_name = "ordinality";
+   if (const auto* as_arg = args.get("as")) {
+      column_name = extractIdentifierName(*as_arg);
+   }
+   for (const auto& column : child->getOutputSchema()) {
+      CHECK_RHYDB_QUERY(
+         column.name != column_name,
+         "withOrdinality() cannot add the column '{}', the input already has a column with that "
+         "name",
+         column_name
+      );
+   }
+   return std::make_unique<operators::WithOrdinalityNode>(std::move(child), std::move(column_name));
+}
+
+// NOLINTNEXTLINE(misc-no-recursion)
 operators::QueryNodePtr handleOrderBy(const BoundArguments& args, const Tables& tables) {
    auto child = convertExpression(args.at("input"), tables);
    auto order_fields = parseOrderByFields(args.at("by"), child->getOutputSchema());
@@ -2075,6 +2094,8 @@ FunctionRegistry::FunctionRegistry() {
    registerFunction("offset", {{pos("input"), pos("count")}}, handleOffset);
 
    registerFunction("order", {{pos("input"), pos("by")}}, handleOrderBy);
+
+   registerFunction("withOrdinality", {{pos("input"), named("as", false)}}, handleWithOrdinality);
 
    registerFunction(
       "mostRecentCommonAncestor",

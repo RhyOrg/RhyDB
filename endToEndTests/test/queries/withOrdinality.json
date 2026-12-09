@@ -1,0 +1,18 @@
+{
+  "testCaseName": "withOrdinality numbers rows after an order by",
+  "query": "data.filter((country = 'Switzerland') && (pango_lineage.lineage('B.1.1.7', includeSublineages:=true))).order(by:={primary_key}).withOrdinality().limit(3).project({primary_key, ordinality})",
+  "expectedQueryResult": [
+    {
+      "primary_key": "key_15",
+      "ordinality": 1
+    },
+    {
+      "primary_key": "key_16",
+      "ordinality": 2
+    },
+    {
+      "primary_key": "key_18",
+      "ordinality": 3
+    }
+  ]
+}
