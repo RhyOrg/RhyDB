@@ -222,6 +222,61 @@ std::vector<QueryTestScenario> createScenarios() {
    return scenarios;
 }
 
+// The lineage edge helpers of the standard library (stdlib/lineage.saneql), each with the expected
+// rows of the recombinantFollowingMode that `cladeOf` over its edges implements.
+struct EdgeHelper {
+   std::string name;
+   std::vector<std::string> ExpectedRows::* expected_rows;
+};
+
+const std::vector<EdgeHelper> EDGE_HELPERS = {
+   {
+      .name = "lineageEdges",
+      .expected_rows = &ExpectedRows::do_not_follow,
+   },
+   {
+      .name = "lineageEdgesWithRecombinants",
+      .expected_rows = &ExpectedRows::always_follow,
+   },
+   {
+      .name = "lineageEdgesWithContainedRecombinants",
+      .expected_rows = &ExpectedRows::follow_if_fully_contained_in_clade,
+   },
+};
+
+std::string cladeHelperQuery(const std::string& helper, const std::string& lineage) {
+   return fmt::format(
+      "data.filter(pango_lineage.in(pango_lineage.{}(pango_lineage_aliases).cladeOf('{}')))"
+      ".project({{primaryKey}})",
+      helper,
+      lineage
+   );
+}
+
+std::vector<QueryTestScenario> createCladeHelperScenarios() {
+   std::vector<QueryTestScenario> scenarios;
+   for (const auto& [lineage, expected] : EXPECTED_ROWS) {
+      for (const auto& helper : EDGE_HELPERS) {
+         nlohmann::json expected_result = nlohmann::json::array();
+         for (const auto& primary_key : expected.*helper.expected_rows) {
+            expected_result.push_back({{"primaryKey", primary_key}});
+         }
+         scenarios.push_back({
+            .name = fmt::format("{}_{}", lineage, helper.name),
+            .query = cladeHelperQuery(helper.name, lineage),
+            .expected_query_result = expected_result,
+         });
+      }
+   }
+   return scenarios;
+}
+
 }  // namespace
 
 QUERY_TEST(LineageRecombinantGraphTest, TEST_DATA, ::testing::ValuesIn(createScenarios()))
+
+QUERY_TEST(
+   LineageRecombinantGraphCladeHelpersTest,
+   TEST_DATA,
+   ::testing::ValuesIn(createCladeHelperScenarios())
+)

@@ -1,3 +1,7 @@
+#include <string>
+#include <vector>
+
+#include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
 #include "rhydb/preprocessing/lineage_definition_file.h"
@@ -296,6 +300,126 @@ const QueryTestScenario INVALID_RECOMBINANT_FOLLOWING_MODE = {
       "followIfFullyContainedInClade, doNotFollow",
 };
 
+// `cladeOf(lineageEdges(...), <lineage>)` resolves aliases like lineageFromTables does. The
+// recombinantFollowingModes of the edge helpers are tested in lineage_recombinant_graph.test.cpp.
+struct CladeOfCase {
+   std::string name;
+   std::string lineage;
+   std::vector<std::string> expected_primary_keys;
+};
+
+const std::vector<CladeOfCase> CLADE_OF_CASES = {
+   {
+      .name = "CANONICAL",
+      .lineage = "'BASE.1'",
+      .expected_primary_keys = {"id_0", "id_1", "id_2", "id_3", "id_4"},
+   },
+   {
+      .name = "ALIAS",
+      .lineage = "'B1'",
+      .expected_primary_keys = {"id_0", "id_1", "id_2", "id_3", "id_4"},
+   },
+   {.name = "OTHER_ALIAS", .lineage = "'C_OTHER'", .expected_primary_keys = {"id_2", "id_3"}},
+   {.name = "LEAF", .lineage = "'CHILD.2'", .expected_primary_keys = {"id_4"}},
+   {.name = "RECOMBINANT", .lineage = "'RECOMBINANT'", .expected_primary_keys = {"id_5"}},
+   {.name = "ISOLATED", .lineage = "'ISOLATED'", .expected_primary_keys = {"id_6"}},
+   {
+      .name = "ISOLATED_WITH_ALIAS",
+      .lineage = "'ISOLATED_WITH_ALIAS'",
+      .expected_primary_keys = {"id_9", "id_10"},
+   },
+   {.name = "ALIAS_OF_ISOLATED", .lineage = "'IWA'", .expected_primary_keys = {"id_9", "id_10"}},
+   {.name = "QUOTE", .lineage = "'WITH''QUOTE'", .expected_primary_keys = {"id_7"}},
+   {.name = "UNKNOWN", .lineage = "'UNKNOWN'", .expected_primary_keys = {}},
+};
+
+std::vector<QueryTestScenario> createCladeOfScenarios() {
+   std::vector<QueryTestScenario> scenarios;
+   for (const auto& clade_of_case : CLADE_OF_CASES) {
+      nlohmann::json expected_result = nlohmann::json::array();
+      for (const auto& primary_key : clade_of_case.expected_primary_keys) {
+         expected_result.push_back({{"primaryKey", primary_key}});
+      }
+      scenarios.push_back({
+         .name = fmt::format("CLADE_OF_{}", clade_of_case.name),
+         .query = fmt::format(
+            "data.filter(pango_lineage.in(cladeOf(lineageEdges(pango_lineage, "
+            "pango_lineage_aliases), {})))"
+            ".project({{primaryKey}})",
+            clade_of_case.lineage
+         ),
+         .expected_query_result = expected_result,
+      });
+   }
+   return scenarios;
+}
+
+const QueryTestScenario CLADE_OF_UNDER_AND = {
+   .name = "CLADE_OF_UNDER_AND",
+   .query =
+      "data.filter(pango_lineage.in(cladeOf(lineageEdges(pango_lineage, pango_lineage_aliases), "
+      "'BASE.1')) && (primaryKey = 'id_0' || primaryKey = 'id_5'))"
+      ".project({pango_lineage, primaryKey})",
+   .expected_query_result = nlohmann::json::parse(R"(
+[{"pango_lineage":"BASE.1","primaryKey":"id_0"}]
+)"),
+};
+
+// The helpers can be called as methods and with named arguments.
+const QueryTestScenario CLADE_OF_AS_METHOD = {
+   .name = "CLADE_OF_AS_METHOD",
+   .query =
+      "data.filter(pango_lineage.in(pango_lineage.lineageEdges(pango_lineage_aliases).cladeOf('B1')"
+      "))"
+      ".project({pango_lineage, primaryKey})",
+   .expected_query_result = nlohmann::json::parse(R"(
+[{"pango_lineage":"BASE.1","primaryKey":"id_0"},
+{"pango_lineage":"B1","primaryKey":"id_1"},
+{"pango_lineage":"CHILD","primaryKey":"id_2"},
+{"pango_lineage":"C","primaryKey":"id_3"},
+{"pango_lineage":"CHILD.2","primaryKey":"id_4"}]
+)"),
+};
+
+const QueryTestScenario CLADE_OF_WITH_NAMED_ARGUMENTS = {
+   .name = "CLADE_OF_WITH_NAMED_ARGUMENTS",
+   .query =
+      "data.filter(pango_lineage.in(cladeOf(lineageName := 'CHILD', "
+      "edges := lineageEdges(aliases := pango_lineage_aliases, lineages := pango_lineage))))"
+      ".project({pango_lineage, primaryKey})",
+   .expected_query_result = nlohmann::json::parse(R"(
+[{"pango_lineage":"CHILD","primaryKey":"id_2"},
+{"pango_lineage":"C","primaryKey":"id_3"}]
+)"),
+};
+
+// An edge set defined once with `let` can be reused.
+const QueryTestScenario CLADE_OF_EDGES_FROM_LET = {
+   .name = "CLADE_OF_EDGES_FROM_LET",
+   .query =
+      "let pango := lineageEdges(pango_lineage, pango_lineage_aliases),"
+      "data.filter(pango_lineage.in(pango.cladeOf('CHILD')))"
+      ".project({pango_lineage, primaryKey})",
+   .expected_query_result = nlohmann::json::parse(R"(
+[{"pango_lineage":"CHILD","primaryKey":"id_2"},
+{"pango_lineage":"C","primaryKey":"id_3"}]
+)"),
+};
+
+// Like lineageFromTables, the helpers reject null: transitiveClosure() reports it at the argument
+// of the call.
+const QueryTestScenario CLADE_OF_NULL = {
+   .name = "CLADE_OF_NULL",
+   .query =
+      "data.filter(pango_lineage.in(cladeOf(lineageEdges(pango_lineage, pango_lineage_aliases), "
+      "null)))"
+      ".project({pango_lineage, primaryKey})",
+   .expected_error_message =
+      "in cladeOf(...) at 1:30: a startingFrom vertex must be a literal value (int, float, "
+      "string, bool, or date), a "
+      "column reference, or a scalar function call at 1:90",
+};
+
 }  // namespace
 
 QUERY_TEST(
@@ -319,5 +443,23 @@ QUERY_TEST(
       UNKNOWN_LINEAGE_WITHOUT_SUBLINEAGES_MATCHES_NOTHING,
       NULL_LINEAGE,
       INVALID_RECOMBINANT_FOLLOWING_MODE
+   )
+)
+
+QUERY_TEST(
+   LineageFromTablesCladeOfCasesTest,
+   TEST_DATA,
+   ::testing::ValuesIn(createCladeOfScenarios())
+)
+
+QUERY_TEST(
+   LineageFromTablesCladeOfTest,
+   TEST_DATA,
+   ::testing::Values(
+      CLADE_OF_UNDER_AND,
+      CLADE_OF_AS_METHOD,
+      CLADE_OF_WITH_NAMED_ARGUMENTS,
+      CLADE_OF_EDGES_FROM_LET,
+      CLADE_OF_NULL
    )
 )

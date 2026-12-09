@@ -222,6 +222,8 @@ precedence.
 | Definition                                                    | Result                                                                                    |
 |---------------------------------------------------------------|-------------------------------------------------------------------------------------------|
 | `reference(reference_name, reference_type := 'nucleotide')`   | The sequence of `reference_genomes` with this name and type, as a one-column table `sequence` |
+| `lineageEdges(lineages, aliases)`, `lineageEdgesWithRecombinants(lineages, aliases)`, `lineageEdgesWithContainedRecombinants(lineages, aliases)` | The graph of a lineage system as an edge table, see [`cladeOf`](#cladeofedges-lineagename-and-lineage-edges) |
+| `cladeOf(edges, lineageName)` | The lineages reachable from `lineageName` in such a graph, see [`cladeOf`](#cladeofedges-lineagename-and-lineage-edges) |
 
 ```
 data.filter(sequence_text.in(reference('main')))
@@ -1082,6 +1084,31 @@ which compute the result when the query runs.
 for every lineage in the input data. But they can also be manually maintained. `lineages` stores the hierarchical lineage
 relation and requires the columns `lineage` and `parent`. `aliases` stores the alias relation and requires the columns
 `lineage` and `alias`.
+
+### `cladeOf(edges, lineageName)` and lineage edges
+
+[Standard library](#standard-library) helpers for filtering by a lineage and its sublineages.
+
+The edge helpers turn a lineage table and its alias table (see `lineageFromTables`) into the graph
+of the lineage system, as a table with the columns `edge_from` and `edge_to`: an edge from each
+parent to its child, from each lineage to itself, and in both directions between a lineage and
+each alias. `lineages` needs the columns `lineage`, `parent` and `is_recombinant_edge` (and
+`recombinant_clade_ancestor` for `lineageEdgesWithContainedRecombinants`), `aliases` the columns
+`lineage` and `alias`. The helpers differ in the edges to recombinants, one per recombinant mode:
+
+| Edges                                                      | Same as `recombinantFollowingMode` |
+|------------------------------------------------------------|------------------------------------|
+| `lineageEdges(lineages, aliases)`                          | `'doNotFollow'`                    |
+| `lineageEdgesWithRecombinants(lineages, aliases)`          | `'alwaysFollow'`                   |
+| `lineageEdgesWithContainedRecombinants(lineages, aliases)` | `'followIfFullyContainedInClade'`  |
+
+`cladeOf(edges, lineageName)` is every lineage reachable from `lineageName` along `edges` (the
+lineage, its sublineages and their aliases), as a one-column table for `column.in(...)`:
+
+```
+let pango := lineageEdges(pango_lineage, pango_lineage_aliases),
+data.filter(pango_lineage.in(pango.cladeOf('B.1.1.7')))
+```
 
 ### `phyloDescendantOf(column, node)`
 
