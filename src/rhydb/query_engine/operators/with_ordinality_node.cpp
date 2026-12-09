@@ -11,8 +11,8 @@
 #include <arrow/builder.h>
 #include <arrow/compute/ordering.h>
 #include <arrow/util/async_generator_fwd.h>
-#include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
+#include <nlohmann/json.hpp>
 
 #include "rhydb/common/size_constants.h"
 #include "rhydb/query_engine/exec_node/arrow_util.h"
@@ -22,13 +22,66 @@
 
 namespace rhydb::query_engine::operators {
 
+namespace {
+
+// Copies `input_batch` and appends an int64 column holding `first_ordinal, first_ordinal + 1, ...`,
+// one value per row. Preserves the batch's sequencing index.
+arrow::Result<arrow::ExecBatch> appendOrdinalityColumn(
+   const arrow::ExecBatch& input_batch,
+   int64_t first_ordinal
+) {
+   const int64_t rows_in_batch = input_batch.length;
+
+   arrow::Int64Builder ordinality_column_builder;
+   ARROW_RETURN_NOT_OK(ordinality_column_builder.Reserve(rows_in_batch));
+   for (int64_t i = 0; i < rows_in_batch; ++i) {
+      ordinality_column_builder.UnsafeAppend(first_ordinal + i);
+   }
+   ARROW_ASSIGN_OR_RAISE(auto ordinality_column, ordinality_column_builder.Finish());
+
+   auto output_columns = input_batch.values;
+   output_columns.emplace_back(std::move(ordinality_column));
+   ARROW_ASSIGN_OR_RAISE(auto output_batch, arrow::ExecBatch::Make(std::move(output_columns)));
+   output_batch.index = input_batch.index;
+   return output_batch;
+}
+
+// Wraps `sequenced_batches` in a generator that appends the ordinality column, numbering rows with
+// a running counter that starts at 1 and continues across batches.
+arrow::AsyncGenerator<std::optional<arrow::ExecBatch>> makeOrdinalityGenerator(
+   arrow::AsyncGenerator<std::optional<arrow::ExecBatch>> sequenced_batches
+) {
+   int64_t next_ordinal = 1;
+   return [sequenced_batches = std::move(sequenced_batches),
+           next_ordinal] mutable -> arrow::Future<std::optional<arrow::ExecBatch>> {
+      SPDLOG_TRACE("withOrdinality column projection awaits the next batch");
+      return sequenced_batches().Then(
+         [&](
+            std::optional<arrow::ExecBatch> maybe_input_batch
+         ) mutable -> arrow::Result<std::optional<arrow::ExecBatch>> {
+            if (!maybe_input_batch.has_value()) {
+               return std::nullopt;
+            }
+            const auto& input_batch = maybe_input_batch.value();
+            ARROW_ASSIGN_OR_RAISE(
+               auto output_batch, appendOrdinalityColumn(input_batch, next_ordinal)
+            );
+            next_ordinal += input_batch.length;
+            return output_batch;
+         }
+      );
+   };
+}
+
+}  // namespace
+
 WithOrdinalityNode::WithOrdinalityNode(QueryNodePtr child, std::string column_name)
     : child(std::move(child)),
       column_name(std::move(column_name)) {}
 
 std::vector<schema::ColumnIdentifier> WithOrdinalityNode::getOutputSchema() const {
    auto output = child->getOutputSchema();
-   output.push_back(schema::ColumnIdentifier{column_name, schema::DataType::INT64});
+   output.push_back(schema::ColumnIdentifier{.name = column_name, .type = schema::DataType::INT64});
    return output;
 }
 
@@ -77,40 +130,6 @@ arrow::Result<arrow::acero::ExecNode*> WithOrdinalityNode::addToExecPlan(
    );
    auto output_schema = arrow::schema(output_schema_fields);
 
-   int64_t next_ordinal = 1;
-   arrow::AsyncGenerator<std::optional<arrow::ExecBatch>> batches_with_ordinality =
-      [sequenced_batches, next_ordinal] mutable -> arrow::Future<std::optional<arrow::ExecBatch>> {
-      SPDLOG_TRACE("withOrdinality column projection awaits the next batch");
-      return sequenced_batches().Then(
-         [&](
-            std::optional<arrow::ExecBatch> maybe_input_batch
-         ) mutable -> arrow::Result<std::optional<arrow::ExecBatch>> {
-            if (!maybe_input_batch.has_value()) {
-               return std::nullopt;
-            }
-
-            const auto& input_batch = maybe_input_batch.value();
-            const int64_t rows_in_batch = input_batch.length;
-
-            arrow::Int64Builder ordinality_column_builder;
-            ARROW_RETURN_NOT_OK(ordinality_column_builder.Reserve(rows_in_batch));
-            for (int64_t i = 0; i < rows_in_batch; ++i) {
-               ordinality_column_builder.UnsafeAppend(next_ordinal + i);
-            }
-            next_ordinal += rows_in_batch;
-
-            ARROW_ASSIGN_OR_RAISE(auto ordinality_column, ordinality_column_builder.Finish());
-            auto output_columns = input_batch.values;
-            output_columns.emplace_back(std::move(ordinality_column));
-            ARROW_ASSIGN_OR_RAISE(
-               auto output_batch, arrow::ExecBatch::Make(std::move(output_columns))
-            );
-            output_batch.index = input_batch.index;
-            return output_batch;
-         }
-      );
-   };
-
    ARROW_ASSIGN_OR_RAISE(
       auto* source_node,
       arrow::acero::MakeExecNode(
@@ -118,7 +137,9 @@ arrow::Result<arrow::acero::ExecNode*> WithOrdinalityNode::addToExecPlan(
          &plan,
          {},
          arrow::acero::SourceNodeOptions{
-            std::move(output_schema), std::move(batches_with_ordinality), std::move(output_ordering)
+            std::move(output_schema),
+            makeOrdinalityGenerator(std::move(sequenced_batches)),
+            std::move(output_ordering),
          }
       )
    );
