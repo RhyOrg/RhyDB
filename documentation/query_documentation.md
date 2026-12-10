@@ -245,7 +245,7 @@ data.filter(country = 'USA' && age > 30)
 
 ### `group(by, aggs)`
 
-Aggregates rows, producing counts or other aggregate values. `by` is a set of expressions to group by (`{}` aggregates all rows into a single group); `aggs` is a record literal of named aggregates.
+Aggregates rows, producing counts or other aggregate values. `by` is a set of expressions to group by (`{}` aggregates all rows into a single group, see also [`aggregate(aggregate)`](#aggregateaggregate)); `aggs` is a record literal of named aggregates.
 
 Currently supported aggregate functions:
 
@@ -273,6 +273,18 @@ data.group(by:={country, date.isoWeek()}, aggs:={count:=count()})
 {"count": 48, "pango_lineage": "B.1.1.7"}
 {"count": 1,  "pango_lineage": null}
 ```
+
+### `aggregate(aggregate)`
+
+The value of one [aggregate function](#groupby-aggs) over all rows of the input, e.g. `data.aggregate(count())`. It can be used wherever a value can, e.g. in `filter` or `map`:
+
+```
+data.filter(age > data.aggregate(min(age)))
+```
+
+It is evaluated once, before the query runs, and acts like a literal, so it cannot refer to the row being filtered or mapped. A null value (e.g. `min` over no rows) acts like a literal `null`: a comparison with it is an error, `map` assigns it.
+
+As a whole query, it returns one row with one column, named after the aggregate (e.g. `count()`).
 
 ### `project(expressions)`
 

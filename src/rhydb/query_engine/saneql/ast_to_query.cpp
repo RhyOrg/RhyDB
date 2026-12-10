@@ -1053,12 +1053,12 @@ operators::AggregateFunction parseAggregateFunctionName(const std::string& funct
 }
 
 /// Checks the arguments of `count()` / `count(column)`: at most one source column, of any type
-void validateCountArguments(const ast::RecordField& field, const ast::FunctionCall& func) {
+void validateCountArguments(std::string_view name, const ast::FunctionCall& func) {
    CHECK_RHYDB_QUERY(
       func.positional_arguments.size() <= 1 && func.named_arguments.empty(),
       "aggregate '{}': count expects no argument or exactly one column argument, e.g. count() or "
       "count(age)",
-      field.name
+      name
    );
 }
 
@@ -1070,19 +1070,19 @@ bool isNumericColumnType(const DataTypePtr& type) {
 
 /// Checks the arguments of `sum(column)`: exactly one source column, which must be numeric
 void validateSumArguments(
-   const ast::RecordField& field,
+   std::string_view name,
    const ast::FunctionCall& func,
    const std::optional<schema::ColumnIdentifier>& source_column
 ) {
    CHECK_RHYDB_QUERY(
       func.positional_arguments.size() == 1 && func.named_arguments.empty(),
       "aggregate '{}': sum expects exactly one column argument, e.g. sum(age)",
-      field.name
+      name
    );
    CHECK_RHYDB_QUERY(
       isNumericColumnType(source_column->type),
       "aggregate '{}': sum requires a numeric (int, int64 or float) column, but '{}' has type {}",
-      field.name,
+      name,
       source_column->name,
       dataTypeToString(source_column->type)
    );
@@ -1097,21 +1097,21 @@ bool isOrderedColumnType(const DataTypePtr& type) {
 /// Checks the arguments of `min(column)` / `max(column)`: exactly one source column, whose
 /// values must be ordered (i.e. not a sequence)
 void validateMinMaxArguments(
-   const ast::RecordField& field,
+   std::string_view name,
    const ast::FunctionCall& func,
    const std::optional<schema::ColumnIdentifier>& source_column
 ) {
    CHECK_RHYDB_QUERY(
       func.positional_arguments.size() == 1 && func.named_arguments.empty(),
       "aggregate '{}': {} expects exactly one column argument, e.g. {}(age)",
-      field.name,
+      name,
       func.function_name,
       func.function_name
    );
    CHECK_RHYDB_QUERY(
       isOrderedColumnType(source_column->type),
       "aggregate '{}': {} requires a numeric, date, string or boolean column, but '{}' has type {}",
-      field.name,
+      name,
       func.function_name,
       source_column->name,
       dataTypeToString(source_column->type)
@@ -1123,16 +1123,18 @@ struct GroupByArgs {
    std::vector<operators::AggregateDefinition> aggregates;
 };
 
+/// Parses the aggregate `value` (e.g. `count()` or `sum(col)`) whose output column is `name`
 operators::AggregateDefinition parseAggregateDefinition(
-   const ast::RecordField& field,
+   const std::string& name,
+   const ast::Expression& value,
    const std::vector<schema::ColumnIdentifier>& schema
 ) {
    CHECK_RHYDB_QUERY(
-      std::holds_alternative<ast::FunctionCall>(field.value->value),
+      std::holds_alternative<ast::FunctionCall>(value.value),
       "aggregate definition '{}' must be a function call (e.g. count(), sum(col))",
-      field.name
+      name
    );
-   const auto& func = std::get<ast::FunctionCall>(field.value->value);
+   const auto& func = std::get<ast::FunctionCall>(value.value);
    auto agg_func = parseAggregateFunctionName(func.function_name);
    std::optional<schema::ColumnIdentifier> source_column;
    if (!func.positional_arguments.empty()) {
@@ -1148,18 +1150,18 @@ operators::AggregateDefinition parseAggregateDefinition(
       source_column = *found;
    }
    if (agg_func == operators::AggregateFunction::COUNT) {
-      validateCountArguments(field, func);
+      validateCountArguments(name, func);
    }
    if (agg_func == operators::AggregateFunction::SUM) {
-      validateSumArguments(field, func, source_column);
+      validateSumArguments(name, func, source_column);
    }
    if (
       agg_func == operators::AggregateFunction::MIN || agg_func == operators::AggregateFunction::MAX
    ) {
-      validateMinMaxArguments(field, func, source_column);
+      validateMinMaxArguments(name, func, source_column);
    }
    return {
-      .output_name = field.name,
+      .output_name = name,
       .function = agg_func,
       .source_column = std::move(source_column),
    };
@@ -1240,7 +1242,7 @@ GroupByArgs parseGroupBySpecs(
    );
    const auto& record = std::get<ast::RecordLiteral>(agg_expr.value);
    for (const auto& field : record.fields) {
-      result.aggregates.push_back(parseAggregateDefinition(field, child_schema));
+      result.aggregates.push_back(parseAggregateDefinition(field.name, *field.value, child_schema));
    }
 
    return result;
@@ -1462,6 +1464,67 @@ operators::QueryNodePtr handleGroupBy(const BoundArguments& args, const Tables& 
    return std::make_unique<operators::AggregateNode>(
       std::move(child), std::move(group_by_fields), std::move(aggregates)
    );
+}
+
+/// `T.aggregate(agg)` as a relation: `T.group(by:={}, aggs:={<agg> := agg})`, a single row whose
+/// single column is named after the source text of `agg` (as a group key, see groupByColumnName)
+// NOLINTNEXTLINE(misc-no-recursion)
+operators::QueryNodePtr handleAggregate(const BoundArguments& args, const Tables& tables) {
+   const auto& aggregate = args.at("aggregate");
+   CHECK_RHYDB_QUERY(
+      std::holds_alternative<ast::FunctionCall>(aggregate.value),
+      "aggregate() expects a single aggregate function call like count() or min(age), got {} at {}",
+      aggregate.toString(),
+      aggregate.location.toString()
+   );
+   auto child = convertExpression(args.at("input"), tables);
+   auto definition =
+      parseAggregateDefinition(groupByColumnName(aggregate), aggregate, child->getOutputSchema());
+   return std::make_unique<operators::AggregateNode>(
+      std::move(child),
+      std::vector<schema::ColumnIdentifier>{},
+      std::vector<operators::AggregateDefinition>{std::move(definition)}
+   );
+}
+
+/// Rejects an error of an aggregate() subquery that stems from a column of the outer table, which
+/// the subquery cannot see: it is evaluated once, before the outer query runs.
+void checkNotCorrelated(
+   const IllegalQueryException& exception,
+   const std::vector<schema::ColumnIdentifier>& outer_schema
+) {
+   const std::string_view message = exception.what();
+   for (const auto& column : outer_schema) {
+      const bool is_unresolved_outer_column =
+         message.contains(fmt::format("unknown column '{}'", column.name)) ||
+         message.contains(fmt::format("source column {} is not present", column.name)) ||
+         message.contains(fmt::format("does not contain the column '{}'", column.name));
+      CHECK_RHYDB_QUERY(
+         !is_unresolved_outer_column,
+         "aggregate() cannot refer to '{}', a column of the outer table: only uncorrelated "
+         "subqueries are supported ({})",
+         column.name,
+         message
+      );
+   }
+}
+
+/// `T.aggregate(agg)` as a value: the uncorrelated subquery is run while the query is converted,
+/// and its single value becomes a literal (a null literal for a null result)
+// NOLINTNEXTLINE(misc-no-recursion)
+ScalarExpressionPtr handleAggregateValue(
+   const BoundArguments& args,
+   const std::vector<schema::ColumnIdentifier>& schema,
+   const ScalarConversionContext& context
+) {
+   operators::QueryNodePtr subquery;
+   try {
+      subquery = handleAggregate(args, context.tables);
+   } catch (const IllegalQueryException& exception) {
+      checkNotCorrelated(exception, schema);
+      throw;
+   }
+   return materializeSubqueryValue(std::move(subquery), context.tables, "aggregate_subquery");
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
@@ -2044,6 +2107,8 @@ FunctionRegistry::FunctionRegistry() {
 
    registerFunction("group", {{pos("input"), pos("by"), pos("aggs")}}, handleGroupBy);
 
+   registerFunction("aggregate", {{pos("input"), pos("aggregate")}}, handleAggregate);
+
    registerFunction("project", {{pos("input"), pos("expressions")}}, handleProject);
 
    registerFunction("projectout", {{pos("input"), pos("remove")}}, handleProjectout);
@@ -2125,6 +2190,8 @@ ScalarFunctionRegistry::ScalarFunctionRegistry() {
    registerFunction("between", {{pos("column"), pos("from"), pos("to")}}, handleBetween);
 
    registerFunction("in", {{pos("column"), pos("values")}}, handleIn);
+
+   registerFunction("aggregate", {{pos("input"), pos("aggregate")}}, handleAggregateValue);
 
    registerFunction("isNull", {{pos("column")}}, handleIsNull);
    registerFunction("isNotNull", {{pos("column")}}, handleIsNotNull);
