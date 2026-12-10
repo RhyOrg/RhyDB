@@ -1,8 +1,10 @@
 #include "rhydb/query_engine/optimizer/aggregation_rewrite_pass.h"
 
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -82,11 +84,12 @@ std::shared_ptr<rhydb::storage::Table> tableWithColumns() {
    return std::make_shared<rhydb::storage::Table>(rhydb::schema::TableName::getDefault(), schema);
 }
 
+/// A scan outputting every column of its table, as one does before ColumnNarrowingPass
 operators::QueryNodePtr makeScan() {
+   auto table = tableWithColumns();
+   auto fields = table->schema->getColumnIdentifiers();
    return std::make_unique<operators::TableScanNode>(
-      tableWithColumns(),
-      std::make_unique<scalar_expressions::BoolLiteral>(true),
-      std::vector<ColumnIdentifier>{}
+      std::move(table), std::make_unique<scalar_expressions::BoolLiteral>(true), std::move(fields)
    );
 }
 
@@ -159,12 +162,14 @@ operators::QueryNodePtr makeMapWithFieldRef(
 /// sequence-position key next to whatever the map already computes.
 operators::QueryNodePtr withSequencePosition(operators::QueryNodePtr map) {
    auto& map_node = dynamic_cast<operators::MapNode&>(*map);
-   map_node.assignments.push_back({
+   auto assignments = map_node.releaseAssignments();
+   assignments.push_back({
       .output_column = {.name = "s", .type = DataType::STRING},
       .expression = std::make_unique<scalar_expressions::At>(
          std::make_unique<scalar_expressions::FieldRef>(NUC_COLUMN), 1
       ),
    });
+   map_node.setAssignments(std::move(assignments));
    return map;
 }
 
@@ -189,10 +194,16 @@ operators::QueryNodePtr makeGroupByCount(
    const std::vector<std::string>& fields,
    std::optional<ColumnIdentifier> count_source = std::nullopt
 ) {
+   // The group keys are the columns of these names that `child` outputs, as ast_to_query resolves
+   const auto input = child->getOutputSchema();
    std::vector<ColumnIdentifier> group_by;
    group_by.reserve(fields.size());
    for (const auto& field : fields) {
-      group_by.push_back({.name = field, .type = DataType::STRING});
+      const auto column = std::ranges::find(input, field, &ColumnIdentifier::name);
+      if (column == input.end()) {
+         throw std::logic_error("makeGroupByCount: the child has no column " + field);
+      }
+      group_by.push_back(*column);
    }
    std::vector<operators::AggregateDefinition> aggregates{
       {

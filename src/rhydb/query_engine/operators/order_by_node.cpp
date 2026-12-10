@@ -68,12 +68,21 @@ OrderByNode::OrderByNode(
    std::vector<OrderByField> fields,
    std::optional<uint32_t> randomize_seed
 )
-    : child(std::move(child)),
-      fields(std::move(fields)),
-      randomize_seed(randomize_seed) {}
+    : UnaryNode(std::move(child)),
+      fields_(std::move(fields)),
+      randomize_seed_(randomize_seed) {
+   verifyColumnReferencesInDebugBuilds();
+}
 
 std::vector<schema::ColumnIdentifier> OrderByNode::getOutputSchema() const {
-   return child->getOutputSchema();
+   return child().getOutputSchema();
+}
+
+void OrderByNode::verifyColumnReferences() const {
+   const auto input = referenceableColumns(child());
+   for (const auto& field : fields_) {
+      verifyColumnProvided(*this, field.field, input);
+   }
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
@@ -83,27 +92,27 @@ arrow::Result<arrow::acero::ExecNode*> OrderByNode::addToExecPlan(
    const config::QueryOptions& query_options
 ) const {
    // Validate order-by fields exist in child output schema
-   auto child_schema = child->getOutputSchema();
+   auto child_schema = child().getOutputSchema();
    std::vector<std::string> field_names;
    field_names.reserve(child_schema.size());
    for (const auto& identifier : child_schema) {
       field_names.push_back(identifier.name);
    }
 
-   ARROW_ASSIGN_OR_RAISE(auto* top_node, child->addToExecPlan(plan, tables, query_options));
+   ARROW_ASSIGN_OR_RAISE(auto* top_node, child().addToExecPlan(plan, tables, query_options));
 
    using arrow::compute::NullPlacement;
    using arrow::compute::SortOrder;
 
    std::vector<arrow::compute::SortKey> sort_keys;
-   for (const auto& order_by_field : fields) {
+   for (const auto& order_by_field : fields_) {
       auto sort_order = order_by_field.ascending ? SortOrder::Ascending : SortOrder::Descending;
       // order nulls as smallest element
       const auto null_placement =
          order_by_field.ascending ? NullPlacement::AtStart : NullPlacement::AtEnd;
       sort_keys.emplace_back(order_by_field.field.name, sort_order, null_placement);
    }
-   if (randomize_seed.has_value()) {
+   if (randomize_seed_.has_value()) {
       sort_keys.emplace_back(RANDOMIZE_HASH_FIELD_NAME);
    }
 
@@ -113,13 +122,13 @@ arrow::Result<arrow::acero::ExecNode*> OrderByNode::addToExecPlan(
 
    const arrow::Ordering ordering{sort_keys};
 
-   if (randomize_seed.has_value()) {
-      ARROW_ASSIGN_OR_RAISE(top_node, addRandomizeColumn(plan, top_node, randomize_seed.value()));
+   if (randomize_seed_.has_value()) {
+      ARROW_ASSIGN_OR_RAISE(top_node, addRandomizeColumn(plan, top_node, randomize_seed_.value()));
    }
 
    ARROW_ASSIGN_OR_RAISE(top_node, addSortNode(plan, top_node, getOutputSchema(), ordering));
 
-   if (randomize_seed.has_value()) {
+   if (randomize_seed_.has_value()) {
       ARROW_ASSIGN_OR_RAISE(top_node, removeRandomizeColumn(plan, top_node));
    }
 
@@ -128,7 +137,7 @@ arrow::Result<arrow::acero::ExecNode*> OrderByNode::addToExecPlan(
 
 nlohmann::json OrderByNode::toJson() const {
    nlohmann::json fields_json = nlohmann::json::array();
-   for (const auto& order_by_field : fields) {
+   for (const auto& order_by_field : fields_) {
       fields_json.push_back({
          {"field", columnToJson(order_by_field.field)},
          {"ascending", order_by_field.ascending},
@@ -137,10 +146,10 @@ nlohmann::json OrderByNode::toJson() const {
    nlohmann::json result{
       {"type", nodeKindToString(kind())},
       {"fields", std::move(fields_json)},
-      {"child", child->toJson()},
+      {"child", child().toJson()},
    };
-   if (randomize_seed.has_value()) {
-      result["randomizeSeed"] = randomize_seed.value();
+   if (randomize_seed_.has_value()) {
+      result["randomizeSeed"] = randomize_seed_.value();
    }
    return result;
 }

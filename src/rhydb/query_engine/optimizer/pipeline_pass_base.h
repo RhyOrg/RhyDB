@@ -65,60 +65,60 @@ class PipelinePassBase {
 
    // NOLINTNEXTLINE(misc-no-recursion)
    operators::QueryNodePtr operator()(operators::FilterNode& node) {
-      propagateToNode(node.child);
+      propagateToChild(node);
       return nullptr;
    }
    // NOLINTNEXTLINE(misc-no-recursion)
    operators::QueryNodePtr operator()(operators::AggregateNode& node) {
-      propagateToNode(node.child);
+      propagateToChild(node);
       return nullptr;
    }
    // NOLINTNEXTLINE(misc-no-recursion)
    operators::QueryNodePtr operator()(operators::ProjectNode& node) {
-      propagateToNode(node.child);
+      propagateToChild(node);
       return nullptr;
    }
    // NOLINTNEXTLINE(misc-no-recursion)
    operators::QueryNodePtr operator()(operators::MapNode& node) {
-      propagateToNode(node.child);
+      propagateToChild(node);
       return nullptr;
    }
    // NOLINTNEXTLINE(misc-no-recursion)
    operators::QueryNodePtr operator()(operators::OrderByNode& node) {
-      propagateToNode(node.child);
+      propagateToChild(node);
       return nullptr;
    }
    // NOLINTNEXTLINE(misc-no-recursion)
    operators::QueryNodePtr operator()(operators::OrderByWithLimitNode& node) {
-      propagateToNode(node.child);
+      propagateToChild(node);
       return nullptr;
    }
    // NOLINTNEXTLINE(misc-no-recursion)
    operators::QueryNodePtr operator()(operators::FetchNode& node) {
-      propagateToNode(node.child);
+      propagateToChild(node);
       return nullptr;
    }
 
    template <typename SymbolType>
    // NOLINTNEXTLINE(misc-no-recursion)
    operators::QueryNodePtr operator()(operators::UnresolvedMutationsNode<SymbolType>& node) {
-      propagateToNode(node.child);
+      propagateToChild(node);
       return nullptr;
    }
    template <typename SymbolType>
    // NOLINTNEXTLINE(misc-no-recursion)
    operators::QueryNodePtr operator()(operators::UnresolvedInsertionsNode<SymbolType>& node) {
-      propagateToNode(node.child);
+      propagateToChild(node);
       return nullptr;
    }
    // NOLINTNEXTLINE(misc-no-recursion)
    operators::QueryNodePtr operator()(operators::UnresolvedMostRecentCommonAncestorNode& node) {
-      propagateToNode(node.child);
+      propagateToChild(node);
       return nullptr;
    }
    // NOLINTNEXTLINE(misc-no-recursion)
    operators::QueryNodePtr operator()(operators::UnresolvedPhyloSubtreeNode& node) {
-      propagateToNode(node.child);
+      propagateToChild(node);
       return nullptr;
    }
 
@@ -127,8 +127,7 @@ class PipelinePassBase {
    // A stateful pass MUST override this.
    // NOLINTNEXTLINE(misc-no-recursion)
    operators::QueryNodePtr operator()(operators::UnionAllNode& node) {
-      propagateToNode(node.left);
-      propagateToNode(node.right);
+      propagateToChildren(node);
       return nullptr;
    }
 
@@ -137,8 +136,7 @@ class PipelinePassBase {
    // A stateful pass MUST override this.
    // NOLINTNEXTLINE(misc-no-recursion)
    operators::QueryNodePtr operator()(operators::JoinNode& node) {
-      propagateToNode(node.left);
-      propagateToNode(node.right);
+      propagateToChildren(node);
       return nullptr;
    }
 
@@ -147,7 +145,7 @@ class PipelinePassBase {
    // default is only correct for stateless passes; a stateful pass MUST override this.
    // NOLINTNEXTLINE(misc-no-recursion)
    operators::QueryNodePtr operator()(operators::TransitiveClosureNode& node) {
-      propagateToNode(node.child);
+      propagateToChild(node);
       return nullptr;
    }
 
@@ -166,6 +164,26 @@ class PipelinePassBase {
       if (auto replacement = operators::visit(*node, derived)) {
          node = std::move(replacement);
       }
+   }
+
+   /// Applies this pass to the child of `node` (with `Derived::propagateToNode`, which a pass may
+   /// shadow) and gives the result back to `node`
+   // NOLINTNEXTLINE(misc-no-recursion)
+   void propagateToChild(operators::UnaryNode& node) {
+      auto child = node.releaseChild();
+      static_cast<Derived&>(*this).propagateToNode(child);
+      node.setChild(std::move(child));
+   }
+
+   /// Applies this pass to both children of `node` and gives the results back to `node` together,
+   /// see propagateToChild
+   // NOLINTNEXTLINE(misc-no-recursion)
+   void propagateToChildren(operators::BinaryNode& node) {
+      auto left = node.releaseLeft();
+      auto right = node.releaseRight();
+      static_cast<Derived&>(*this).propagateToNode(left);
+      static_cast<Derived&>(*this).propagateToNode(right);
+      node.setChildren(std::move(left), std::move(right));
    }
 };
 

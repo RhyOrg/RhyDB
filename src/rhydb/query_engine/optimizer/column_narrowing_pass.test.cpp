@@ -18,6 +18,7 @@
 #include "rhydb/query_engine/operators/order_by_node.h"
 #include "rhydb/query_engine/operators/project_node.h"
 #include "rhydb/query_engine/operators/table_scan_node.h"
+#include "rhydb/query_engine/operators/test_table.test.h"
 #include "rhydb/query_engine/operators/union_all_node.h"
 #include "rhydb/query_engine/order_by_field.h"
 #include "rhydb/query_engine/scalar_expressions/field_ref.h"
@@ -43,54 +44,42 @@ ColumnIdentifier colWithType(std::string name, DataTypePtr type) {
    return ColumnIdentifier{.name = std::move(name), .type = std::move(type)};
 }
 
-std::shared_ptr<rhydb::storage::Table> dummyTable() {
-   using rhydb::storage::column::ColumnMetadata;
-   using rhydb::storage::column::StringColumnMetadata;
-
-   ColumnIdentifier primary_key = col("id");
-   std::map<ColumnIdentifier, std::shared_ptr<ColumnMetadata>> col_meta{
-      {primary_key, std::make_shared<StringColumnMetadata>(primary_key.name)},
-   };
-   auto schema = std::make_shared<rhydb::schema::TableSchema>(std::move(col_meta), primary_key);
-   return std::make_shared<rhydb::storage::Table>(rhydb::schema::TableName::getDefault(), schema);
-}
-
-// The narrowing pass only inspects the scan's field list, so the table identity is irrelevant.
+// The narrowing pass only inspects the scan's field list, so the table only needs these columns.
 std::unique_ptr<operators::TableScanNode> makeScan(std::vector<ColumnIdentifier> fields) {
    return std::make_unique<operators::TableScanNode>(
-      dummyTable(),
+      operators::test::tableWithColumns(fields),
       std::make_unique<rhydb::query_engine::scalar_expressions::BoolLiteral>(true),
       std::move(fields)
    );
 }
 
 std::vector<ColumnIdentifier> scanSchema(const operators::TableScanNode& node) {
-   return node.fields;
+   return node.fields();
 }
 
 // Extracts the TableScanNode from the bottom of a chain of unary nodes.
 // NOLINTNEXTLINE(misc-no-recursion)
-operators::TableScanNode& leafScan(operators::QueryNode& node) {
-   if (auto* scan = dynamic_cast<operators::TableScanNode*>(&node)) {
+const operators::TableScanNode& leafScan(const operators::QueryNode& node) {
+   if (const auto* scan = dynamic_cast<const operators::TableScanNode*>(&node)) {
       return *scan;
    }
-   if (auto* proj = dynamic_cast<operators::ProjectNode*>(&node)) {
-      return leafScan(*proj->child);
+   if (const auto* proj = dynamic_cast<const operators::ProjectNode*>(&node)) {
+      return leafScan(proj->child());
    }
-   if (auto* fetch = dynamic_cast<operators::FetchNode*>(&node)) {
-      return leafScan(*fetch->child);
+   if (const auto* fetch = dynamic_cast<const operators::FetchNode*>(&node)) {
+      return leafScan(fetch->child());
    }
-   if (auto* order = dynamic_cast<operators::OrderByNode*>(&node)) {
-      return leafScan(*order->child);
+   if (const auto* order = dynamic_cast<const operators::OrderByNode*>(&node)) {
+      return leafScan(order->child());
    }
-   if (auto* agg = dynamic_cast<operators::AggregateNode*>(&node)) {
-      return leafScan(*agg->child);
+   if (const auto* agg = dynamic_cast<const operators::AggregateNode*>(&node)) {
+      return leafScan(agg->child());
    }
-   if (auto* flt = dynamic_cast<operators::FilterNode*>(&node)) {
-      return leafScan(*flt->child);
+   if (const auto* flt = dynamic_cast<const operators::FilterNode*>(&node)) {
+      return leafScan(flt->child());
    }
-   if (auto* map = dynamic_cast<operators::MapNode*>(&node)) {
-      return leafScan(*map->child);
+   if (const auto* map = dynamic_cast<const operators::MapNode*>(&node)) {
+      return leafScan(map->child());
    }
    throw std::logic_error("unexpected node type in leafScan");
 }
@@ -229,7 +218,7 @@ TEST(ColumnNarrowingPassProject, collapsesWhenScanNarrowedToProjectFields) {
    pass(*fetch);
 
    // The ProjectNode should be removed; FetchNode's child is now directly the TableScanNode.
-   EXPECT_NE(dynamic_cast<operators::TableScanNode*>(fetch->child.get()), nullptr);
+   EXPECT_NE(dynamic_cast<const operators::TableScanNode*>(&fetch->child()), nullptr);
    EXPECT_THAT(scanSchema(leafScan(*fetch)), ::testing::ElementsAre(col("a"), col("b")));
 }
 
@@ -266,7 +255,7 @@ TEST(ColumnNarrowingPassProject, stackedProjectsAreCollapsedAfterNarrowing) {
    ColumnNarrowingPass pass({col("a"), col("b")});
    pass(*fetch);
 
-   EXPECT_NE(dynamic_cast<operators::TableScanNode*>(fetch->child.get()), nullptr);
+   EXPECT_NE(dynamic_cast<const operators::TableScanNode*>(&fetch->child()), nullptr);
    EXPECT_THAT(scanSchema(leafScan(*fetch)), ::testing::ElementsAre(col("a"), col("b")));
 }
 
@@ -349,7 +338,7 @@ TEST(ColumnNarrowingPassMap, eliminatesNodeWhenNoAssignmentIsRequired) {
    // The MapNode should be replaced by its child (TableScanNode).
    EXPECT_NE(dynamic_cast<operators::TableScanNode*>(node.get()), nullptr);
    EXPECT_THAT(
-      dynamic_cast<operators::TableScanNode*>(node.get())->fields, ::testing::ElementsAre(id_col)
+      dynamic_cast<operators::TableScanNode*>(node.get())->fields(), ::testing::ElementsAre(id_col)
    );
 }
 
@@ -383,9 +372,9 @@ TEST(ColumnNarrowingPassMap, preservesAssignmentOrderForAddedColumns) {
    // Both assignments survive in their original order, so getOutputSchema appends x then y.
    auto* map = dynamic_cast<operators::MapNode*>(node.get());
    ASSERT_NE(map, nullptr);
-   ASSERT_EQ(map->assignments.size(), 2);
-   EXPECT_EQ(map->assignments[0].output_column.name, "x");
-   EXPECT_EQ(map->assignments[1].output_column.name, "y");
+   ASSERT_EQ(map->assignments().size(), 2);
+   EXPECT_EQ(map->assignments()[0].output_column.name, "x");
+   EXPECT_EQ(map->assignments()[1].output_column.name, "y");
 }
 
 // --- FetchNode -> TableScanNode ---
@@ -447,8 +436,8 @@ TEST(ColumnNarrowingPassUnionAll, narrowsBothBranchesIndependently) {
    ColumnNarrowingPass pass({col("a")});
    pass(*union_all);
 
-   EXPECT_THAT(scanSchema(leafScan(*union_all->left)), ::testing::ElementsAre(col("a")));
-   EXPECT_THAT(scanSchema(leafScan(*union_all->right)), ::testing::ElementsAre(col("a")));
+   EXPECT_THAT(scanSchema(leafScan(union_all->left())), ::testing::ElementsAre(col("a")));
+   EXPECT_THAT(scanSchema(leafScan(union_all->right())), ::testing::ElementsAre(col("a")));
 }
 
 }  // namespace
@@ -469,9 +458,9 @@ TEST(ColumnNarrowingPass, narrowsSemiJoinInputs) {
    root = ColumnNarrowingPass::run(std::move(root));
 
    auto& project = dynamic_cast<operators::ProjectNode&>(*root);
-   auto& join_node = dynamic_cast<operators::JoinNode&>(*project.child);
-   EXPECT_EQ(scanSchema(leafScan(*join_node.left)), (std::vector{col("a"), col("key")}));
-   EXPECT_EQ(scanSchema(leafScan(*join_node.right)), (std::vector{col("right_key")}));
+   const auto& join_node = dynamic_cast<const operators::JoinNode&>(project.child());
+   EXPECT_EQ(scanSchema(leafScan(join_node.left())), (std::vector{col("a"), col("key")}));
+   EXPECT_EQ(scanSchema(leafScan(join_node.right())), (std::vector{col("right_key")}));
 }
 
 // An outer join outputs both inputs: each keeps its required columns plus its key.
@@ -489,7 +478,7 @@ TEST(ColumnNarrowingPass, narrowsOuterJoinInputs) {
    root = ColumnNarrowingPass::run(std::move(root));
 
    auto& project = dynamic_cast<operators::ProjectNode&>(*root);
-   auto& join_node = dynamic_cast<operators::JoinNode&>(*project.child);
-   EXPECT_EQ(scanSchema(leafScan(*join_node.left)), (std::vector{col("b"), col("key")}));
-   EXPECT_EQ(scanSchema(leafScan(*join_node.right)), (std::vector{col("d"), col("right_key")}));
+   const auto& join_node = dynamic_cast<const operators::JoinNode&>(project.child());
+   EXPECT_EQ(scanSchema(leafScan(join_node.left())), (std::vector{col("b"), col("key")}));
+   EXPECT_EQ(scanSchema(leafScan(join_node.right())), (std::vector{col("d"), col("right_key")}));
 }

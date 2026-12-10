@@ -21,12 +21,16 @@ namespace rhydb::query_engine::operators {
 /// exec node over the child's materialized output. Its filter expression must therefore have an
 /// Arrow translation (see ScalarExpression::toArrowExpression); bitmap-only predicates such as
 /// hasMutation() have none and can only be executed when pushed into a source.
-class FilterNode final : public QueryNode {
+class FilterNode final : public UnaryNode {
   public:
-   QueryNodePtr child;
-   std::unique_ptr<scalar_expressions::ScalarExpression> filter;
-
    FilterNode(QueryNodePtr child, std::unique_ptr<scalar_expressions::ScalarExpression> filter);
+
+   [[nodiscard]] const scalar_expressions::ScalarExpression& filter() const { return *filter_; }
+
+   /// Takes the filter out of this node, which may then only be destroyed
+   [[nodiscard]] std::unique_ptr<scalar_expressions::ScalarExpression> releaseFilter() {
+      return std::move(filter_);
+   }
 
    [[nodiscard]] std::vector<schema::ColumnIdentifier> getOutputSchema() const override;
 
@@ -39,6 +43,11 @@ class FilterNode final : public QueryNode {
    [[nodiscard]] NodeKind kind() const override { return NodeKind::FILTER; }
 
    [[nodiscard]] nlohmann::json toJson() const override;
+
+  private:
+   void verifyColumnReferences() const override;
+
+   std::unique_ptr<scalar_expressions::ScalarExpression> filter_;
 };
 
 }  // namespace rhydb::query_engine::operators

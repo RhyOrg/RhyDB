@@ -71,20 +71,26 @@ PhyloSubtreeNode::PhyloSubtreeNode(
    bool print_nodes_not_in_tree,
    bool contract_unary_nodes
 )
-    : table(std::move(table)),
-      filter(std::move(filter)),
-      column_name(std::move(column_name)),
-      print_nodes_not_in_tree(print_nodes_not_in_tree),
-      contract_unary_nodes(contract_unary_nodes) {}
+    : table_(std::move(table)),
+      filter_(std::move(filter)),
+      column_name_(std::move(column_name)),
+      print_nodes_not_in_tree_(print_nodes_not_in_tree),
+      contract_unary_nodes_(contract_unary_nodes) {
+   verifyColumnReferencesInDebugBuilds();
+}
 
 std::vector<schema::ColumnIdentifier> PhyloSubtreeNode::getOutputSchema() const {
    std::vector<schema::ColumnIdentifier> output_fields;
    output_fields.emplace_back("missingNodeCount", schema::DataType::INT32);
-   if (print_nodes_not_in_tree) {
+   if (print_nodes_not_in_tree_) {
       output_fields.emplace_back("missingFromTree", schema::DataType::STRING);
    }
    output_fields.emplace_back("subtreeNewick", schema::DataType::STRING);
    return output_fields;
+}
+
+void PhyloSubtreeNode::verifyColumnReferences() const {
+   verifyColumnsProvided(*this, *filter_, filterableColumns(*table_));
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
@@ -93,34 +99,34 @@ arrow::Result<arrow::acero::ExecNode*> PhyloSubtreeNode::addToExecPlan(
    const std::map<schema::TableName, std::shared_ptr<storage::Table>>& /*tables*/,
    const config::QueryOptions& /*query_options*/
 ) const {
-   auto compiled_filter = compileFilter(filter, table);
+   auto compiled_filter = compileFilter(filter_, table_);
 
    CHECK_RHYDB_QUERY(
-      table->schema->getColumn(column_name).has_value(),
+      table_->schema->getColumn(column_name_).has_value(),
       "Column '{}' not found in table schema",
-      column_name
+      column_name_
    );
    CHECK_RHYDB_QUERY(
-      table->schema->getColumn(column_name).value().type == schema::DataType::STRING,
+      table_->schema->getColumn(column_name_).value().type == schema::DataType::STRING,
       "PhyloSubtree action cannot be called on column '{}' as it is not a column of type STRING",
-      column_name
+      column_name_
    );
    const auto& optional_table_metadata =
-      table->schema->getColumnMetadata<storage::column::StringColumn>(column_name);
+      table_->schema->getColumnMetadata<storage::column::StringColumn>(column_name_);
    CHECK_RHYDB_QUERY(
       optional_table_metadata.has_value() &&
          optional_table_metadata.value()->phylo_tree.has_value(),
       "PhyloSubtree action cannot be called on Column '{}' as it does not have a "
       "phylogenetic tree associated with it",
-      column_name
+      column_name_
    );
    const auto& phylo_tree = optional_table_metadata.value()->phylo_tree.value();
 
    const std::vector<schema::ColumnIdentifier> output_fields = getOutputSchema();
 
-   auto table_handle = table;
-   const auto column_name_copy = column_name;
-   const bool contract = contract_unary_nodes;
+   auto table_handle = table_;
+   const auto column_name_copy = column_name_;
+   const bool contract = contract_unary_nodes_;
 
    exec_node::BatchProducer producer =
       [table_handle,
@@ -176,11 +182,11 @@ arrow::Result<arrow::acero::ExecNode*> PhyloSubtreeNode::addToExecPlan(
 nlohmann::json PhyloSubtreeNode::toJson() const {
    return {
       {"type", nodeKindToString(kind())},
-      {"table", table->logTable()},
-      {"filter", filter->toString()},
-      {"columnName", column_name},
-      {"printNodesNotInTree", print_nodes_not_in_tree},
-      {"contractUnaryNodes", contract_unary_nodes},
+      {"table", table_->logTable()},
+      {"filter", filter_->toString()},
+      {"columnName", column_name_},
+      {"printNodesNotInTree", print_nodes_not_in_tree_},
+      {"contractUnaryNodes", contract_unary_nodes_},
    };
 }
 

@@ -148,16 +148,28 @@ AggregateNode::AggregateNode(
    std::vector<schema::ColumnIdentifier> group_by_fields,
    std::vector<AggregateDefinition> aggregates
 )
-    : child(std::move(child)),
-      group_by_fields(std::move(group_by_fields)),
-      aggregates(std::move(aggregates)) {}
+    : UnaryNode(std::move(child)),
+      group_by_fields_(std::move(group_by_fields)),
+      aggregates_(std::move(aggregates)) {
+   verifyColumnReferencesInDebugBuilds();
+}
 
 std::vector<schema::ColumnIdentifier> AggregateNode::getOutputSchema() const {
-   auto output_fields = group_by_fields;
-   for (const auto& agg : aggregates) {
+   auto output_fields = group_by_fields_;
+   for (const auto& agg : aggregates_) {
       output_fields.emplace_back(agg.output_name, getType(agg));
    }
    return output_fields;
+}
+
+void AggregateNode::verifyColumnReferences() const {
+   const auto input = referenceableColumns(child());
+   verifyColumnsProvided(*this, group_by_fields_, input);
+   for (const auto& aggregate : aggregates_) {
+      if (aggregate.source_column.has_value()) {
+         verifyColumnProvided(*this, aggregate.source_column.value(), input);
+      }
+   }
 }
 
 arrow::Result<arrow::acero::ExecNode*> AggregateNode::addToExecPlan(
@@ -165,19 +177,19 @@ arrow::Result<arrow::acero::ExecNode*> AggregateNode::addToExecPlan(
    const std::map<schema::TableName, std::shared_ptr<storage::Table>>& tables,
    const config::QueryOptions& query_options
 ) const {
-   ARROW_ASSIGN_OR_RAISE(auto* child_node, child->addToExecPlan(plan, tables, query_options));
+   ARROW_ASSIGN_OR_RAISE(auto* child_node, child().addToExecPlan(plan, tables, query_options));
 
    auto input_schema = child_node->output_schema();
 
    const arrow::acero::AggregateNodeOptions aggregate_node_options =
-      buildAggregateOptions(group_by_fields, aggregates, *input_schema);
+      buildAggregateOptions(group_by_fields_, aggregates_, *input_schema);
 
    return arrow::acero::MakeExecNode("aggregate", &plan, {child_node}, aggregate_node_options);
 }
 
 nlohmann::json AggregateNode::toJson() const {
    nlohmann::json aggregates_json = nlohmann::json::array();
-   for (const auto& agg : aggregates) {
+   for (const auto& agg : aggregates_) {
       nlohmann::json agg_json{
          {"outputName", agg.output_name},
          {"function", displayName(agg.function)},
@@ -189,9 +201,9 @@ nlohmann::json AggregateNode::toJson() const {
    }
    return {
       {"type", nodeKindToString(kind())},
-      {"groupByFields", columnsToJson(group_by_fields)},
+      {"groupByFields", columnsToJson(group_by_fields_)},
       {"aggregates", std::move(aggregates_json)},
-      {"child", child->toJson()},
+      {"child", child().toJson()},
    };
 }
 

@@ -13,11 +13,17 @@ FilterNode::FilterNode(
    QueryNodePtr child,
    std::unique_ptr<scalar_expressions::ScalarExpression> filter
 )
-    : child(std::move(child)),
-      filter(std::move(filter)) {}
+    : UnaryNode(std::move(child)),
+      filter_(std::move(filter)) {
+   verifyColumnReferencesInDebugBuilds();
+}
 
 std::vector<schema::ColumnIdentifier> FilterNode::getOutputSchema() const {
-   return child->getOutputSchema();
+   return child().getOutputSchema();
+}
+
+void FilterNode::verifyColumnReferences() const {
+   verifyColumnsProvided(*this, *filter_, referenceableColumns(child()));
 }
 
 arrow::Result<arrow::acero::ExecNode*> FilterNode::addToExecPlan(
@@ -25,8 +31,8 @@ arrow::Result<arrow::acero::ExecNode*> FilterNode::addToExecPlan(
    const std::map<schema::TableName, std::shared_ptr<storage::Table>>& tables,
    const config::QueryOptions& query_options
 ) const {
-   ARROW_ASSIGN_OR_RAISE(auto* child_node, child->addToExecPlan(plan, tables, query_options));
-   ARROW_ASSIGN_OR_RAISE(auto filter_expression, filter->toArrowExpression());
+   ARROW_ASSIGN_OR_RAISE(auto* child_node, child().addToExecPlan(plan, tables, query_options));
+   ARROW_ASSIGN_OR_RAISE(auto filter_expression, filter_->toArrowExpression());
    const arrow::acero::FilterNodeOptions options{std::move(filter_expression)};
    return arrow::acero::MakeExecNode("filter", &plan, {child_node}, options);
 }
@@ -34,8 +40,8 @@ arrow::Result<arrow::acero::ExecNode*> FilterNode::addToExecPlan(
 nlohmann::json FilterNode::toJson() const {
    return {
       {"type", nodeKindToString(kind())},
-      {"filter", filter->toString()},
-      {"child", child->toJson()},
+      {"filter", filter_->toString()},
+      {"child", child().toJson()},
    };
 }
 

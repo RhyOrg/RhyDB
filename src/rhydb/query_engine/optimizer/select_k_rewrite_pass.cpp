@@ -12,30 +12,32 @@ namespace rhydb::query_engine::optimizer {
 
 // NOLINTNEXTLINE(misc-no-recursion)
 operators::QueryNodePtr SelectKRewritePass::operator()(operators::FetchNode& node) {
-   propagateToNode(node.child);
+   propagateToChild(node);
 
    // select_k needs a bounded number of rows to keep; an offset-only fetch has none.
-   if (!node.count.has_value()) {
+   if (!node.count().has_value()) {
       return nullptr;
    }
-   if (node.child->kind() != operators::NodeKind::ORDER_BY) {
+   if (node.child().kind() != operators::NodeKind::ORDER_BY) {
       return nullptr;
    }
-   auto& order_by = static_cast<operators::OrderByNode&>(*node.child);
+   const auto& order_by = static_cast<const operators::OrderByNode&>(node.child());
 
    // An order-by with neither sort fields nor a randomize seed performs no ordering at all, so
    // there is nothing to combine. A randomize seed (with or without fields) is fine: the combined
    // node applies the same random-hash top-k.
-   if (order_by.fields.empty() && !order_by.randomize_seed.has_value()) {
+   if (order_by.fields().empty() && !order_by.randomizeSeed().has_value()) {
       return nullptr;
    }
 
+   auto order_by_owner = node.releaseChild();
+   auto& owned_order_by = static_cast<operators::OrderByNode&>(*order_by_owner);
    return std::make_unique<operators::OrderByWithLimitNode>(
-      std::move(order_by.child),
-      std::move(order_by.fields),
-      node.count.value(),
-      node.offset,
-      order_by.randomize_seed
+      owned_order_by.releaseChild(),
+      owned_order_by.fields(),
+      node.count().value(),
+      node.offset(),
+      owned_order_by.randomizeSeed()
    );
 }
 

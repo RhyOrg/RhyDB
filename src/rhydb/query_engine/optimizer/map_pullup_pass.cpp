@@ -107,8 +107,9 @@ operators::QueryNodePtr pullMapAboveFetch(
    const operators::FetchNode& fetch
 ) {
    auto& map = static_cast<operators::MapNode&>(*map_owner);
-   map.child =
-      std::make_unique<operators::FetchNode>(std::move(map.child), fetch.count, fetch.offset);
+   map.setChild(
+      std::make_unique<operators::FetchNode>(map.releaseChild(), fetch.count(), fetch.offset())
+   );
    return map_owner;
 }
 
@@ -117,23 +118,25 @@ operators::QueryNodePtr pullMapAboveFetch(
 /// value (a replaced column) or a column that does not exist yet (a newly added one).
 bool canPullMapAboveOrderBy(const operators::MapNode& map, const operators::OrderByNode& order_by) {
    std::unordered_set<std::string> produced_columns;
-   for (const auto& assignment : map.assignments) {
+   for (const auto& assignment : map.assignments()) {
       produced_columns.insert(assignment.output_column.name);
    }
-   return std::ranges::none_of(order_by.fields, [&](const auto& field) {
+   return std::ranges::none_of(order_by.fields(), [&](const auto& field) {
       return produced_columns.contains(field.field.name);
    });
 }
 
 /// `OrderBy(Map(child))` → `Map(OrderBy(child))`; the caller checks `canPullMapAboveOrderBy`.
-/// Returns the MapNode, now owning a new OrderByNode that takes over `order_by`'s fields.
+/// Returns the MapNode, now owning a new OrderByNode with `order_by`'s fields.
 operators::QueryNodePtr pullMapAboveOrderBy(
    operators::QueryNodePtr map_owner,
-   operators::OrderByNode& order_by
+   const operators::OrderByNode& order_by
 ) {
    auto& map = static_cast<operators::MapNode&>(*map_owner);
-   map.child = std::make_unique<operators::OrderByNode>(
-      std::move(map.child), std::move(order_by.fields), order_by.randomize_seed
+   map.setChild(
+      std::make_unique<operators::OrderByNode>(
+         map.releaseChild(), order_by.fields(), order_by.randomizeSeed()
+      )
    );
    return map_owner;
 }
@@ -149,51 +152,60 @@ operators::QueryNodePtr pullMapAboveOrderBy(
 /// Swapping P and the projection is valid because the projection neither changes nor reorders
 /// rows, and every column P references is an output of the projection and hence also available
 /// below it. The projection stays on top, so the output schema (and column order) is unchanged.
-operators::MapNode* mapBelowProject(operators::QueryNode& node) {
+const operators::MapNode* mapBelowProject(const operators::QueryNode& node) {
    if (node.kind() != operators::NodeKind::PROJECT) {
       return nullptr;
    }
-   auto& project = static_cast<operators::ProjectNode&>(node);
-   if (project.child->kind() != operators::NodeKind::MAP) {
+   const auto& project = static_cast<const operators::ProjectNode&>(node);
+   if (project.child().kind() != operators::NodeKind::MAP) {
       return nullptr;
    }
-   return static_cast<operators::MapNode*>(project.child.get());
+   return &static_cast<const operators::MapNode&>(project.child());
+}
+
+/// Replaces the child of the ProjectNode `project_owner` by `pull(child)`, returning the
+/// ProjectNode
+template <typename Pull>
+operators::QueryNodePtr pullBelowProject(operators::QueryNodePtr project_owner, const Pull& pull) {
+   auto& project = static_cast<operators::ProjectNode&>(*project_owner);
+   project.setChild(pull(project.releaseChild()));
+   return project_owner;
 }
 
 }  // namespace
 
 // NOLINTNEXTLINE(misc-no-recursion)
 operators::QueryNodePtr MapPullupPass::operator()(operators::FetchNode& node) {
-   propagateToNode(node.child);
+   propagateToChild(node);
 
-   if (node.child->kind() == operators::NodeKind::MAP) {
-      return pullMapAboveFetch(std::move(node.child), node);
+   if (node.child().kind() == operators::NodeKind::MAP) {
+      return pullMapAboveFetch(node.releaseChild(), node);
    }
-   if (mapBelowProject(*node.child) != nullptr) {
-      auto& project = static_cast<operators::ProjectNode&>(*node.child);
-      project.child = pullMapAboveFetch(std::move(project.child), node);
-      return std::move(node.child);
+   if (mapBelowProject(node.child()) != nullptr) {
+      return pullBelowProject(node.releaseChild(), [&](operators::QueryNodePtr map_owner) {
+         return pullMapAboveFetch(std::move(map_owner), node);
+      });
    }
    return nullptr;
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
 operators::QueryNodePtr MapPullupPass::operator()(operators::OrderByNode& node) {
-   propagateToNode(node.child);
+   propagateToChild(node);
 
-   if (node.child->kind() == operators::NodeKind::MAP) {
-      if (!canPullMapAboveOrderBy(static_cast<operators::MapNode&>(*node.child), node)) {
+   if (node.child().kind() == operators::NodeKind::MAP) {
+      if (!canPullMapAboveOrderBy(static_cast<const operators::MapNode&>(node.child()), node)) {
          return nullptr;
       }
-      return pullMapAboveOrderBy(std::move(node.child), node);
+      return pullMapAboveOrderBy(node.releaseChild(), node);
    }
-   if (const auto* map = mapBelowProject(*node.child)) {
+   if (const auto* map = mapBelowProject(node.child())) {
       if (!canPullMapAboveOrderBy(*map, node)) {
          return nullptr;
       }
-      auto& project = static_cast<operators::ProjectNode&>(*node.child);
-      project.child = pullMapAboveOrderBy(std::move(project.child), node);
-      return std::move(node.child);
+      return pullBelowProject(node.releaseChild(), [&](operators::QueryNodePtr map_owner) {
+         return pullMapAboveOrderBy(std::move(map_owner), node);
+      });
    }
    return nullptr;
 }
@@ -201,18 +213,18 @@ operators::QueryNodePtr MapPullupPass::operator()(operators::OrderByNode& node) 
 // NOLINTNEXTLINE(misc-no-recursion)
 operators::QueryNodePtr MapPullupPass::operator()(operators::MapNode& node) {
    // Merge child-first, so a chain of maps collapses bottom-up into `node`'s child before we merge.
-   propagateToNode(node.child);
+   propagateToChild(node);
 
-   if (node.child->kind() != operators::NodeKind::MAP) {
+   if (node.child().kind() != operators::NodeKind::MAP) {
       return nullptr;
    }
-   auto& lower = static_cast<operators::MapNode&>(*node.child);
+   const auto& lower = static_cast<const operators::MapNode&>(node.child());
 
    // The columns the lower map produces, mapped to their defining expressions: an upper expression
    // referencing one of these reads the lower map's computed value, so it must be inlined.
    std::unordered_map<std::string, const ScalarExpression*>
       lower_produced_expressions_by_output_name;
-   for (const auto& assignment : lower.assignments) {
+   for (const auto& assignment : lower.assignments()) {
       lower_produced_expressions_by_output_name.emplace(
          assignment.output_column.name, assignment.expression.get()
       );
@@ -222,8 +234,8 @@ operators::QueryNodePtr MapPullupPass::operator()(operators::MapNode& node) {
    // safely rewritten, decline the merge and leave both maps untouched (nothing has been moved
    // yet).
    std::vector<std::unique_ptr<ScalarExpression>> substituted_expressions;
-   substituted_expressions.reserve(node.assignments.size());
-   for (const auto& assignment : node.assignments) {
+   substituted_expressions.reserve(node.assignments().size());
+   for (const auto& assignment : node.assignments()) {
       auto expression =
          substituteColumns(*assignment.expression, lower_produced_expressions_by_output_name);
       if (expression == nullptr) {
@@ -233,28 +245,31 @@ operators::QueryNodePtr MapPullupPass::operator()(operators::MapNode& node) {
    }
 
    std::unordered_set<std::string> upper_outputs;
-   for (const auto& assignment : node.assignments) {
+   for (const auto& assignment : node.assignments()) {
       upper_outputs.insert(assignment.output_column.name);
    }
 
+   auto lower_owner = node.releaseChild();
+   auto& lower_map = static_cast<operators::MapNode&>(*lower_owner);
+   auto lower_assignments = lower_map.releaseAssignments();
    std::vector<operators::MapNode::Assignment> merged;
-   merged.reserve(lower.assignments.size() + node.assignments.size());
+   merged.reserve(lower_assignments.size() + node.assignments().size());
    // Keep the lower map's assignments the upper map does not overwrite: they are lower-produced
    // columns the upper map passes through, and they read the (now shared) grandchild directly.
-   for (auto& assignment : lower.assignments) {
+   for (auto& assignment : lower_assignments) {
       if (!upper_outputs.contains(assignment.output_column.name)) {
          merged.push_back(std::move(assignment));
       }
    }
    // The upper map's assignments, with references to lower-produced columns now inlined.
-   for (size_t i = 0; i < node.assignments.size(); ++i) {
+   for (size_t i = 0; i < node.assignments().size(); ++i) {
       merged.push_back({
-         .output_column = node.assignments[i].output_column,
+         .output_column = node.assignments()[i].output_column,
          .expression = std::move(substituted_expressions[i]),
       });
    }
 
-   return std::make_unique<operators::MapNode>(std::move(lower.child), std::move(merged));
+   return std::make_unique<operators::MapNode>(lower_map.releaseChild(), std::move(merged));
 }
 
 }  // namespace rhydb::query_engine::optimizer

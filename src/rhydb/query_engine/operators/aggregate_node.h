@@ -25,17 +25,18 @@ struct AggregateDefinition {
    std::optional<schema::ColumnIdentifier> source_column;
 };
 
-class AggregateNode final : public QueryNode {
+class AggregateNode final : public UnaryNode {
   public:
-   QueryNodePtr child;
-   std::vector<schema::ColumnIdentifier> group_by_fields;
-   std::vector<AggregateDefinition> aggregates;
-
    AggregateNode(
       QueryNodePtr child,
       std::vector<schema::ColumnIdentifier> group_by_fields,
       std::vector<AggregateDefinition> aggregates
    );
+
+   [[nodiscard]] const std::vector<schema::ColumnIdentifier>& groupByFields() const {
+      return group_by_fields_;
+   }
+   [[nodiscard]] const std::vector<AggregateDefinition>& aggregates() const { return aggregates_; }
 
    [[nodiscard]] std::vector<schema::ColumnIdentifier> getOutputSchema() const override;
 
@@ -48,6 +49,12 @@ class AggregateNode final : public QueryNode {
    [[nodiscard]] NodeKind kind() const override { return NodeKind::AGGREGATE; }
 
    [[nodiscard]] nlohmann::json toJson() const override;
+
+  private:
+   void verifyColumnReferences() const override;
+
+   std::vector<schema::ColumnIdentifier> group_by_fields_;
+   std::vector<AggregateDefinition> aggregates_;
 };
 
 }  // namespace rhydb::query_engine::operators
