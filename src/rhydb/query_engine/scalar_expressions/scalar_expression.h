@@ -79,10 +79,11 @@ class ScalarExpression {
    [[nodiscard]] virtual std::string toString() const = 0;
 
    /// The columns ("identifiable units") this expression references and that an
-   /// upstream node must therefore provide. Literals reference none; a column
-   /// reference yields that column. Used by column narrowing to keep the child
-   /// columns a scalar expression depends on alive.
-   [[nodiscard]] virtual std::vector<schema::ColumnIdentifier> freeIUs() const { return {}; }
+   /// upstream node must therefore provide, once per occurrence, in order. A column
+   /// reference is a `FieldRef` or the column a leaf predicate (e.g. `StringSearch`,
+   /// `IntBetween`, `IsNull`, `HasMutation`) reads; literals reference none. Used by
+   /// column narrowing to keep the child columns a scalar expression depends on alive.
+   [[nodiscard]] virtual std::vector<schema::ColumnIdentifier> freeIUs() const = 0;
 
    /// Translates this expression into an Arrow compute expression.
    /// The default returns `NotImplemented`;
