@@ -9,8 +9,8 @@ A sequence column (`storage::column::SequenceColumn<SymbolType>`, with `SymbolTy
 chunk of up to 2^16 rows (see `RowId`: the global row id of row `r` of chunk `k` is `k << 16 | r`).
 The chunks, their indexes and the algorithms on them live in `storage/sequence/` (namespace
 `storage::sequence`).
-Every chunk stores its rows as differences from its own **local reference**, which the chunk
-chooses from its rows when it is built (see [Local References](#local-references)):
+Every chunk stores its rows as differences from its own **local reference** (see
+[Local References](#local-references)):
 
 - **Columnar storage** for mutations: per position, the rows whose symbol differs from the local
   reference, one roaring container per symbol (the vertical sequence index).
@@ -58,8 +58,7 @@ Invariants:
 - A finished chunk is never modified. `SequenceChunkBuilder` creates chunks row by row (from a
   coverage and a list of `(position, symbol)` mutations, from coverage ranges, or by diffing a
   text against the reference with `addText`); changed chunks are new chunk objects that share the
-  unchanged buffers (`withMutations`, `rebasedOnto`, `compacted`). A chunk stored in a column is
-  never replaced by appends.
+  unchanged buffers (`withMutations`, `rebasedOnto`, `compacted`).
 - The vertical index never stores a row under the reference symbol of its position (not even where
   that is the missing symbol), and only stores non-empty containers. A stored symbol may be the
   missing symbol (when the chunk's local reference differs from the column's reference at a position
@@ -171,76 +170,52 @@ The selected rows may include null rows, which cover no position (`reconstructSe
 the missing symbol everywhere for them); callers that distinguish them consult
 `SequenceChunk::nullRows()`.
 
-Every algorithm treats the reference symbol of a position as the chunk's own local reference symbol
-there, so the column-level operations work on chunks with different local references by calling
-them chunk by chunk: the mutations operator sums `addSymbolCounts` over the chunks of the filter,
-the `seq.at(p)` dimension index of the bitmap aggregation calls `groupRowsBySymbolAt`,
-`IsInCoveredRegion` uses `coveredRows`, mutation profiles reconstruct single rows, and the table
-scan reconstructs the texts of the scanned rows per chunk.
-
-A symbol filter (`SymbolInSet`, which `SymbolEquals`, `HasMutation`, ambiguity handling and
-mutation profiles compile to) selects the rows whose symbol at a position is in a set. If all
-chunks agree on whether their local reference symbol at the position is in the set, it is compiled
-as before from `storedSymbolsAt` views (`SequenceColumn::storedRowsWithSymbolsAt`), complemented or
-combined with `IsInCoveredRegion` when the reference symbol is in the set. Otherwise, it is the
-`HasSymbolInSet` predicate, which evaluates `rowsWithSymbolsAt` on every chunk against the chunk's
-own local reference.
+The column-level operations call them chunk by chunk, each against the chunk's local reference:
+the mutations operator sums `addSymbolCounts` over the chunks of the filter, the `seq.at(p)`
+dimension index of the bitmap aggregation calls `groupRowsBySymbolAt`, `IsInCoveredRegion` uses
+`coveredRows`, mutation profiles reconstruct single rows, and the table scan reconstructs the texts
+of the scanned rows per chunk. Symbol filters assemble their row sets from `storedSymbolsAt` views
+(`SequenceColumn::storedRowsWithSymbolsAt`) if all chunks agree on whether their reference symbol at
+the position is in the set; otherwise the `HasSymbolInSet` predicate evaluates `rowsWithSymbolsAt`
+per chunk.
 
 ## Sequence Column
 
 `SequenceColumn<SymbolType>` holds `std::vector<std::shared_ptr<const SequenceChunk<SymbolType>>>`,
-one per appended ingestion chunk and indexed by chunk id, the column's reference (the reference
-sequence of the column's metadata) and the insertion index.
+one per appended ingestion chunk and indexed by chunk id, the column's reference and the insertion
+index.
 
 - **Appending** (`appendChunk`): the table chunk builder diffs every inserted sequence against the
   column's reference (`BufferedSequence`); the column turns the buffered rows into one new
-  `SequenceChunk` stored against the chunk's local reference (see below). Appending never touches
-  the stored chunks, and `finalize` only updates the column info.
+  `SequenceChunk` with its own local reference. The stored chunks are never changed.
 - **Deleting rows** (`deleteRows`, see `RowCompaction`): a chunk that loses all rows is dropped, a
-  chunk that loses some is rebuilt through the builders without them (`SequenceChunk::compacted`),
-  and every other chunk is kept as it is (the same object). A compacted chunk keeps its local
-  reference, even though another reference might suit its remaining rows better.
-- **Serialization**: the distinct local references of the chunks are written once each, as their
-  differences from the column's reference, then per chunk the index of its local reference, the two
-  index blobs as their size followed by their raw bytes (as `Buffer`s). Loading reads each blob
-  into a new 64-byte aligned `Buffer` and validates the chunk once (`SequenceChunk::validate`);
-  nothing is rebuilt. The loaded chunks share their references as before (a reference without
-  differences is the column's reference object).
+  chunk that loses some is rebuilt through the builders without them (`SequenceChunk::compacted`,
+  keeping its local reference), and every other chunk is kept as it is (the same object).
+- **Serialization**: the distinct local references are written once each, as their differences
+  from the column's reference, then per chunk the index of its local reference and the two index
+  blobs as their size followed by their raw bytes (as `Buffer`s). Loading reads each blob into a
+  new 64-byte aligned `Buffer` and validates the chunk once (`SequenceChunk::validate`); nothing is
+  rebuilt.
 
 ### Local References
 
-`SequenceChunkBuilder::finishWithLocalReference` builds the chunk against the column's reference,
-then chooses the chunk's local reference (`mostCommonSymbols`): at every position, the symbol most
-of the chunk's covered rows carry there (counted by `addSymbolCounts`). On a tie, the column's
-reference symbol is kept, and among other symbols the one with the lowest `symbolId` wins; a
-position no row covers keeps the column's reference symbol. If any position changes, the chunk is rebased onto the
-local reference (`rebasedOnto`): at the changed positions, the rows that carried the old reference
-symbol (covered and storing nothing) come to store it, and the rows storing the new reference
-symbol no longer do.
+When a chunk is built (`SequenceChunkBuilder::finishWithLocalReference`), its local reference is,
+at every position, the symbol most of its covered rows carry (`mostCommonSymbols`); ties prefer
+the column's reference symbol, which uncovered positions keep. The chunk is then rebased onto it
+(`rebasedOnto`). Choosing the reference per chunk means:
 
-Choosing the reference per chunk instead of per column has two effects:
-
-- A chunk's representation depends only on its own rows, so appending never rebases (or
-  otherwise changes) the stored chunks.
+- A chunk depends only on its own rows, so appending never changes the stored chunks.
 - The local reference adapts to local variation: when similar sequences are ingested together
-  (e.g. ordered by lineage or date), a chunk's local reference is close to its rows, and its
-  vertical index can be smaller than with one reference for the whole column. Datasets that do not
-  cluster variants by chunk keep about the same index size.
+  (e.g. ordered by lineage or date), the vertical indexes can get smaller.
 
-A `SequenceReference` is a base text (with its symbols) and the sorted `(position, symbol)` pairs
-where the reference differs from it. `withSymbolsReplaced` derives a reference that shares the base,
-so every local reference of a column shares the column's reference text and only holds its own
-differences (8 bytes each); `symbolAt` looks a position up among them by binary search, and the
-algorithms that visit every position materialize the symbols once (`symbols()`). Chunks whose local
-reference equals the column's reference or the local reference of a stored chunk also share that
-`SequenceReference` object. On real wastewater short reads (173 chunks of SARS-CoV-2 reads), the
-chunks have 112 distinct local references that differ from the column's reference at 969 positions
-in total, so the local references take about 18 KB beside the shared 60 KB reference, where full
-copies would take 6.7 MB.
+A `SequenceReference` is a base text plus the sorted `(position, symbol)` pairs where it differs
+from it (`withSymbolsReplaced`), so a local reference shares the column's reference text and only
+costs its differences. Chunks with equal local references share one `SequenceReference`. For
+example, 173 chunks of SARS-CoV-2 wastewater reads have 112 distinct local references, which take
+about 18 KB beside the shared 60 KB reference (6.7 MB as full copies).
 
 ## Reading Sequences in Queries
 
 The table scan reconstructs the texts of the scanned rows chunk by chunk: the non-null rows of each
 chunk are passed to `reconstructSequences` as one container, and each text is compressed with zstd
-against the column's reference sequence, whatever the chunk's local reference (the null rows are
-output as nulls).
+against the column's reference sequence (the null rows are output as nulls).
