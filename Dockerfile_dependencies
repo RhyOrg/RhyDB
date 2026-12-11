@@ -21,7 +21,7 @@ SHELL ["/bin/bash", "--login", "-c"]
 RUN python3 -m pipx install uv==0.13.1
 
 WORKDIR /src
-COPY conanfile.py ./
+COPY conanfile.py conan.lock ./
 COPY buildScripts/ ./buildScripts/
 
 RUN bash buildScripts/create-conanprofile

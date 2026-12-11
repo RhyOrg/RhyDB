@@ -118,7 +118,7 @@ jobs:
 
       - name: Generate dependency files hash
         run: |
-          DIR_HASH=$(echo -n ${{ hashFiles('conanfile.py', 'buildScripts/install-dependencies', 'buildScripts/create-conanprofile', './Dockerfile_dependencies') }})
+          DIR_HASH=$(echo -n ${{ hashFiles('conanfile.py', 'conan.lock', 'buildScripts/install-dependencies', 'buildScripts/create-conanprofile', './Dockerfile_dependencies') }})
           echo "DIR_HASH=$DIR_HASH" >> $GITHUB_ENV
 
       - name: Check if dependency image exists
@@ -141,8 +141,8 @@ jobs:
           file: Dockerfile_dependencies
           push: true
           tags: ${{ env.DOCKER_DEPENDENCY_IMAGE_NAME }}:filehash-${{ env.DIR_HASH }}-${{ matrix.arch }}
-          cache-from: type=gha,ref=dependency-image-cache-${{ matrix.arch }}-${{ hashFiles('conanfile.py', 'Dockerfile_dependencies') }}
-          cache-to: type=gha,mode=min,ref=dependency-image-cache-${{ hashFiles('conanfile.py', 'Dockerfile_dependencies') }}
+          cache-from: type=gha,ref=dependency-image-cache-${{ matrix.arch }}-${{ hashFiles('conanfile.py', 'conan.lock', 'Dockerfile_dependencies') }}
+          cache-to: type=gha,mode=min,ref=dependency-image-cache-${{ hashFiles('conanfile.py', 'conan.lock', 'Dockerfile_dependencies') }}
 
       - name: Tag dependency image with commit hash
         run: |
@@ -604,7 +604,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.conan2
-          key: conan-macos-${{ matrix.arch }}-${{ hashFiles('conanfile.py', 'Dockerfile_dependencies') }}
+          key: conan-macos-${{ matrix.arch }}-${{ hashFiles('conanfile.py', 'conan.lock', 'Dockerfile_dependencies') }}
           restore-keys: |
             conan-macos-${{ matrix.arch }}-
 
@@ -725,7 +725,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.conan2
-          key: conan-wasm-${{ hashFiles('conanfile.py', 'buildScripts/install-wasm-dependencies', 'buildScripts/create-wasm-conanprofile') }}
+          key: conan-wasm-${{ hashFiles('conanfile.py', 'conan.lock', 'buildScripts/install-wasm-dependencies', 'buildScripts/create-wasm-conanprofile') }}
           restore-keys: |
             conan-wasm-
 

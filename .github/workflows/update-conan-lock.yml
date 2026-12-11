@@ -1,0 +1,38 @@
+name: Update Conan lockfile
+
+# Opens (or updates) a pull request that moves conan.lock to the newest recipe revisions and
+# transitive dependency versions. The direct dependency versions stay as pinned in conanfile.py.
+
+on:
+  schedule:
+    # 04:00 UTC every Monday
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+jobs:
+  updateConanLock:
+    name: Update conan.lock
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v7
+
+      - name: Resolve dependencies afresh
+        run: buildScripts/update-conan-lock --upgrade
+
+      # Pull requests opened with GITHUB_TOKEN do not trigger other workflows: close and reopen the
+      # pull request to run CI on it.
+      - name: Open pull request
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: build/update-conan-lock
+          commit-message: "build(deps): update conan.lock"
+          title: "build(deps): update conan.lock"
+          body: |
+            `buildScripts/update-conan-lock --upgrade` resolved the Conan dependencies afresh. The diff of `conan.lock` shows which recipe revisions and transitive versions changed.
+          add-paths: conan.lock
+          delete-branch: true
