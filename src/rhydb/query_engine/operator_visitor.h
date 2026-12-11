@@ -27,6 +27,7 @@
 #include "rhydb/query_engine/operators/unresolved_most_recent_common_ancestor_node.h"
 #include "rhydb/query_engine/operators/unresolved_mutations_node.h"
 #include "rhydb/query_engine/operators/unresolved_phylo_subtree_node.h"
+#include "rhydb/query_engine/operators/with_ordinality_node.h"
 
 namespace rhydb::query_engine::operators {
 
@@ -100,6 +101,8 @@ decltype(auto) visit(QueryNode& node, Func&& func) {
          return std::forward<Func>(func)(static_cast<BitmapAggregationNode&>(node));
       case NodeKind::TRANSITIVE_CLOSURE:
          return std::forward<Func>(func)(static_cast<TransitiveClosureNode&>(node));
+      case NodeKind::WITH_ORDINALITY:
+         return std::forward<Func>(func)(static_cast<WithOrdinalityNode&>(node));
    }
    RHYDB_UNREACHABLE();
 }

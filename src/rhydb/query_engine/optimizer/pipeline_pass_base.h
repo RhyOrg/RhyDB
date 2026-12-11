@@ -18,6 +18,7 @@
 #include "rhydb/query_engine/operators/unresolved_most_recent_common_ancestor_node.h"
 #include "rhydb/query_engine/operators/unresolved_mutations_node.h"
 #include "rhydb/query_engine/operators/unresolved_phylo_subtree_node.h"
+#include "rhydb/query_engine/operators/with_ordinality_node.h"
 
 namespace rhydb::query_engine::optimizer {
 
@@ -95,6 +96,11 @@ class PipelinePassBase {
    }
    // NOLINTNEXTLINE(misc-no-recursion)
    operators::QueryNodePtr operator()(operators::FetchNode& node) {
+      propagateToNode(node.child);
+      return nullptr;
+   }
+   // NOLINTNEXTLINE(misc-no-recursion)
+   operators::QueryNodePtr operator()(operators::WithOrdinalityNode& node) {
       propagateToNode(node.child);
       return nullptr;
    }

@@ -44,6 +44,7 @@ enum class NodeKind : uint8_t {
    TABLE_LITERAL,
    BITMAP_AGGREGATION,
    TRANSITIVE_CLOSURE,
+   WITH_ORDINALITY,
 };
 
 class QueryNode {
