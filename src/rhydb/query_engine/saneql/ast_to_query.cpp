@@ -55,6 +55,7 @@
 #include "rhydb/query_engine/scalar_expressions/has_mutation.h"
 #include "rhydb/query_engine/scalar_expressions/insertion_contains.h"
 #include "rhydb/query_engine/scalar_expressions/int_between.h"
+#include "rhydb/query_engine/scalar_expressions/is.h"
 #include "rhydb/query_engine/scalar_expressions/is_null.h"
 #include "rhydb/query_engine/scalar_expressions/iso_week.h"
 #include "rhydb/query_engine/scalar_expressions/literal.h"
@@ -550,6 +551,32 @@ ScalarExpressionPtr handleIn(
          materializeSubqueryColumnLiterals(std::move(subquery), context.tables, "in_subquery");
    }
    return buildValueSetPredicate(column, std::move(value_literals));
+}
+
+ScalarExpressionPtr handleIs(
+   const BoundArguments& args,
+   const std::vector<schema::ColumnIdentifier>& schema,
+   const ScalarConversionContext& context
+) {
+   const auto& left_ast = args.at("left");
+   const auto& right_ast = args.at("right");
+   const bool left_is_null = isNullLiteral(left_ast);
+   const bool right_is_null = isNullLiteral(right_ast);
+   if (left_is_null && right_is_null) {
+      return std::make_unique<scalar_expressions::BoolLiteral>(true);
+   }
+   // Unlike in a comparison, a bare `null` is allowed. It takes the type of the other side.
+   ScalarExpressionPtr left =
+      left_is_null ? nullptr : convertToScalar(left_ast, schema, "is() left argument", context);
+   ScalarExpressionPtr right =
+      right_is_null ? nullptr : convertToScalar(right_ast, schema, "is() right argument", context);
+   if (left_is_null) {
+      left = std::make_unique<scalar_expressions::NullLiteral>(right->type()->getPlainType());
+   }
+   if (right_is_null) {
+      right = std::make_unique<scalar_expressions::NullLiteral>(left->type()->getPlainType());
+   }
+   return std::make_unique<scalar_expressions::Is>(std::move(left), std::move(right));
 }
 
 ScalarExpressionPtr handleIsNull(
@@ -2126,6 +2153,7 @@ ScalarFunctionRegistry::ScalarFunctionRegistry() {
 
    registerFunction("in", {{pos("column"), pos("values")}}, handleIn);
 
+   registerFunction("is", {{pos("left"), pos("right")}}, handleIs);
    registerFunction("isNull", {{pos("column")}}, handleIsNull);
    registerFunction("isNotNull", {{pos("column")}}, handleIsNotNull);
 

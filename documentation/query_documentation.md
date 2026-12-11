@@ -84,6 +84,7 @@ Notes:
 - One side must be a column identifier; the other a literal value. The column may
   be on either side (`age > 30` equals `30 < age`).
 - The literal operand must **not** be `null`; use `isNull()` or `isNotNull()` instead.
+- To compare so that nulls are equal to each other, use [`is()`](#isleft-right) instead of `=`.
 - Ordering operators are **not** supported for boolean columns.
 - Comparisons **exclude** null values: a null cell never matches any comparison,
   including `<>`. So `country <> 'Germany'` does not return rows where `country`
@@ -1016,6 +1017,31 @@ Instead of a set literal, the values may be given by a subquery: any table expre
 
 ```
 data.filter(country.in(data.filter(region = 'Asia').project({country})))
+```
+
+### `is(left, right)`
+
+Null-safe equality (SQL `IS NOT DISTINCT FROM`): like `left = right`, but it is never null. Two
+nulls are equal, and a null is not equal to any other value.
+
+| `left` | `right` | `left = right` | `left.is(right)` |
+|--------|---------|----------------|------------------|
+| `'a'`  | `'a'`   | true           | true             |
+| `'a'`  | `'b'`   | false          | false            |
+| `'a'`  | null    | null           | false            |
+| null   | null    | null           | true             |
+
+So `!(country.is('Germany'))` also returns the rows where `country` is null, and
+`country.is(null)` is the same as `country.isNull()`. A bare `null` operand takes the type of the
+other side.
+
+In a `filter` directly on a table, one side must be a column and the other a literal value, as for
+`=`. In `map` and in filters on computed columns, both sides can be any expression.
+
+```
+country.is('Germany')
+!(country.is('Germany'))
+data.map({sameCountry := country.is(origin_country)})
 ```
 
 ### `isNull(column)`
