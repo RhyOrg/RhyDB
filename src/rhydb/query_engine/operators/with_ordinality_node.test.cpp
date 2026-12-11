@@ -220,14 +220,15 @@ const QueryTestData MANY_ROWS_TEST_DATA{
    .ndjson_input_data =
       [] {
          std::vector<json> rows;
+         rows.reserve(MANY_ROWS_COUNT);
          for (int i = 0; i < MANY_ROWS_COUNT; ++i) {
-            rows.push_back(
-               {{"key", manyRowsKey(i)},
-                {"col", i % 2 == 0 ? "A" : "B"},
-                {"segment1", nullptr},
-                {"unaligned_segment1", nullptr},
-                {"gene1", nullptr}}
-            );
+            rows.push_back({
+               {"key", manyRowsKey(i)},
+               {"col", i % 2 == 0 ? "A" : "B"},
+               {"segment1", nullptr},
+               {"unaligned_segment1", nullptr},
+               {"gene1", nullptr},
+            });
          }
          return rows;
       }(),
