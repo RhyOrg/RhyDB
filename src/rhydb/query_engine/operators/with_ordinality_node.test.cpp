@@ -1,6 +1,6 @@
-#include <format>
 #include <vector>
 
+#include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
 #include "rhydb/test/query_fixture.test.h"
@@ -213,7 +213,7 @@ const QueryTestScenario AFTER_GROUP = {
 constexpr int MANY_ROWS_COUNT = 200;
 
 std::string manyRowsKey(int index) {
-   return std::format("id{:03}", index);
+   return fmt::format("id{:03}", index);
 }
 
 const QueryTestData MANY_ROWS_TEST_DATA{
