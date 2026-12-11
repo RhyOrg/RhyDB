@@ -1,3 +1,6 @@
+#include <format>
+#include <vector>
+
 #include <nlohmann/json.hpp>
 
 #include "rhydb/test/query_fixture.test.h"
@@ -204,6 +207,49 @@ const QueryTestScenario AFTER_GROUP = {
    ),
 };
 
+// Enough rows that, with small batches, the filtered scan reaches withOrdinality in many batches.
+// The numbering must continue across them in storage order, and the ordinals must stay attached to
+// their rows when a later order reverses them.
+constexpr int MANY_ROWS_COUNT = 200;
+
+std::string manyRowsKey(int index) {
+   return std::format("id{:03}", index);
+}
+
+const QueryTestData MANY_ROWS_TEST_DATA{
+   .ndjson_input_data =
+      [] {
+         std::vector<json> rows;
+         for (int i = 0; i < MANY_ROWS_COUNT; ++i) {
+            rows.push_back(
+               {{"key", manyRowsKey(i)},
+                {"col", i % 2 == 0 ? "A" : "B"},
+                {"segment1", nullptr},
+                {"unaligned_segment1", nullptr},
+                {"gene1", nullptr}}
+            );
+         }
+         return rows;
+      }(),
+   .database_config = DATABASE_CONFIG,
+   .reference_genomes = REFERENCE_GENOMES,
+};
+
+const QueryTestScenario REORDERED_MULTI_BATCH = {
+   .name = "WITH_ORDINALITY_REORDERED_MULTI_BATCH",
+   .query =
+      "data.filter(col='A').withOrdinality().order(by:={key.desc()}).project({key, ordinality})",
+   .expected_query_result =
+      [] {
+         auto expected = json::array();
+         for (int i = MANY_ROWS_COUNT - 2; i >= 0; i -= 2) {
+            expected.push_back({{"key", manyRowsKey(i)}, {"ordinality", (i / 2) + 1}});
+         }
+         return expected;
+      }(),
+   .query_options = rhydb::config::QueryOptions{.materialization_cutoff = 4},
+};
+
 }  // namespace
 
 QUERY_TEST(
@@ -225,4 +271,10 @@ QUERY_TEST(
       MULTI_BATCH,
       AFTER_GROUP
    )
+);
+
+QUERY_TEST(
+   WithOrdinalityManyRowsTest,
+   MANY_ROWS_TEST_DATA,
+   ::testing::Values(REORDERED_MULTI_BATCH)
 );
