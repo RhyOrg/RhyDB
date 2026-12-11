@@ -1,6 +1,7 @@
 #include "rhydb/query_engine/exec_node/stop_forwarding_node.h"
 
 #include <cstdint>
+#include <limits>
 #include <utility>
 
 #include <arrow/acero/exec_plan.h>
@@ -59,7 +60,18 @@ class StopForwardingNode final : public arrow::acero::ExecNode {
    // `ExecNode::StopProducing` stops the bridge source (our input) after this. Stopping the sink
    // closes its generator and propagates the stop to the nodes upstream of the bridge.
    // `StopProducing` is idempotent, so the plan stopping the sink again at teardown is harmless.
-   arrow::Status StopProducingImpl() override { return bridge_sink->StopProducing(); }
+   //
+   // Stopping alone is not enough: batches that were already on their way into the sink still
+   // arrive after the stop and make it pause its input again. Arrow's `SourceNode` only releases
+   // the pause that exists when it is stopped, so a later pause leaves its loop waiting forever
+   // and the plan never finishes. Arrow ignores pause and resume calls whose counter is not
+   // larger than the last one seen, so resuming with the largest possible counter releases the
+   // current pause and turns every later pause from the sink into a no-op.
+   arrow::Status StopProducingImpl() override {
+      ARROW_RETURN_NOT_OK(bridge_sink->StopProducing());
+      bridge_sink->inputs()[0]->ResumeProducing(bridge_sink, std::numeric_limits<int32_t>::max());
+      return arrow::Status::OK();
+   }
 };
 
 }  // namespace
