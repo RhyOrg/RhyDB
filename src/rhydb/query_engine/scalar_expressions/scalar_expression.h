@@ -43,6 +43,7 @@ class ScalarExpression {
       FIELD_REF,
       FLOAT_BETWEEN,
       INT_BETWEEN,
+      IS,
       IS_NULL,
       LINEAGE_FILTER,
       PHYLO_CHILD_FILTER,
