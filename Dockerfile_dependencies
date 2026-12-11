@@ -25,4 +25,7 @@ COPY conanfile.py ./
 COPY buildScripts/ ./buildScripts/
 
 RUN bash buildScripts/create-conanprofile
-RUN bash buildScripts/install-dependencies
+# Conan keeps every dependency's source and build folders in its cache (~3.6 GB). Only the package
+# folders are needed to build RhyDB, so drop the rest in the same layer.
+RUN bash buildScripts/install-dependencies \
+    && uv run --project buildScripts conan cache clean "*" --source --build --download --temp
