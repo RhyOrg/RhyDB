@@ -1,7 +1,6 @@
 #include "lapis/lapis_output.h"
 
 #include <algorithm>
-#include <regex>
 #include <sstream>
 
 #include <Poco/DeflatingStream.h>
@@ -342,15 +341,12 @@ std::string fillFastaHeader(
    const Json& row,
    const std::string& sequence_name
 ) {
-   static const std::regex PLACEHOLDER{R"(\{([^}]+)\})"};
    std::string result;
-   auto last = header_template.cbegin();
-   for (auto iter = std::sregex_iterator(header_template.begin(), header_template.end(), PLACEHOLDER);
-        iter != std::sregex_iterator();
-        ++iter) {
-      result.append(last, header_template.cbegin() + iter->position());
-      last = header_template.cbegin() + iter->position() + iter->length();
-      auto name = (*iter)[1].str();
+   size_t last = 0;
+   for (const auto& placeholder : fastaPlaceholders(header_template)) {
+      result.append(header_template, last, placeholder.offset - last);
+      last = placeholder.offset + placeholder.length;
+      auto name = placeholder.name;
       std::ranges::transform(name, name.begin(), [](unsigned char c) { return std::tolower(c); });
       if (name == ".segment" || name == ".gene") {
          result += sequence_name;
@@ -365,7 +361,7 @@ std::string fillFastaHeader(
          }
       }
    }
-   result.append(last, header_template.cend());
+   result.append(header_template, last);
    return result;
 }
 
