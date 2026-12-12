@@ -83,6 +83,9 @@ LapisSchema introspectSchema(
    const std::string& request_id
 );
 
+/// Request parameters from a JSON POST body.
+Params paramsFromJson(const std::string& body);
+
 /// The LAPIS instance name: `schema.instanceName` of the optional LAPIS database config
 /// (env LAPIS_SHIM_DATABASE_CONFIG), else "rhydb".
 std::string instanceName();

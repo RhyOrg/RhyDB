@@ -160,23 +160,38 @@ std::optional<std::string> jsonScalar(const nlohmann::json& value) {
    if (value.is_string()) {
       return value.get<std::string>();
    }
-   if (value.is_object() && value.contains("field")) {  // orderBy {"field": x, "type": y}
-      return value["field"].get<std::string>() + ":" + value.value("type", "ascending");
-   }
-   if (value.is_object()) {
-      throw LapisBadRequest(
-         "Objects are only allowed in orderBy and need a \"field\" (and optional \"type\": "
-         "\"ascending\" or \"descending\"), got " + value.dump()
-      );
+   if (value.is_object()) {  // orderBy {"field": x, "type": y}
+      const auto field = value.find("field");
+      const auto type = value.find("type");
+      if (field == value.end() || !field->is_string() ||
+          (type != value.end() && !type->is_string())) {
+         throw LapisBadRequest(
+            "Objects are only allowed in orderBy and need a string \"field\" (and optional "
+            "\"type\": \"ascending\" or \"descending\")"
+         );
+      }
+      return field->get<std::string>() + ":" +
+             (type == value.end() ? "ascending" : type->get<std::string>());
    }
    if (value.is_array()) {
-      throw LapisBadRequest("Nested arrays are not allowed as values, got " + value.dump());
+      throw LapisBadRequest("Nested arrays are not allowed as values");
    }
-   return value.dump();
+   return value.dump();  // number or boolean
 }
 
+}  // namespace
+
 Params paramsFromJson(const std::string& body) {
-   const auto json = nlohmann::json::parse(body, nullptr, false);
+   // LAPIS request bodies are at most two levels deep (object -> list -> orderBy object)
+   constexpr int MAX_DEPTH = 8;
+   const nlohmann::json::parser_callback_t limit_depth =
+      [](int depth, nlohmann::json::parse_event_t /*event*/, nlohmann::json& /*parsed*/) {
+         if (depth > MAX_DEPTH) {
+            throw LapisBadRequest("The request body is nested too deeply");
+         }
+         return true;
+      };
+   const auto json = nlohmann::json::parse(body, limit_depth, false);
    if (!json.is_object()) {
       throw LapisBadRequest("The request body must be a JSON object");
    }
@@ -193,6 +208,8 @@ Params paramsFromJson(const std::string& body) {
    }
    return params;
 }
+
+namespace {
 
 std::string utcNow() {
    const std::time_t now = std::time(nullptr);

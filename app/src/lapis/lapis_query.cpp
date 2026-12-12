@@ -4,8 +4,9 @@
 #include <cctype>
 #include <charconv>
 #include <map>
-#include <regex>
 #include <set>
+
+#include <re2/re2.h>
 
 namespace rhydb_app::lapis {
 
@@ -101,9 +102,13 @@ std::map<std::string, AllowedKey> allowedFilterKeys(const LapisSchema& schema, s
 }
 
 bool isValidDate(const std::string& value) {
-   static const std::regex DATE{R"(^\d{4}-\d{2}-\d{2}$)"};
-   if (!std::regex_match(value, DATE)) {
+   if (value.size() != 10 || value[4] != '-' || value[7] != '-') {
       return false;
+   }
+   for (const size_t i : {0, 1, 2, 3, 5, 6, 8, 9}) {
+      if (!std::isdigit(static_cast<unsigned char>(value[i]))) {
+         return false;
+      }
    }
    const int month = std::stoi(value.substr(5, 2));
    const int day = std::stoi(value.substr(8, 2));
@@ -313,12 +318,43 @@ std::string resolveName(
    throw LapisBadRequest("Unknown " + what + ": " + requested);
 }
 
+/// Whole-string match with RE2 (linear time). Group i+1 of the pattern is result[i]; groups that
+/// did not participate are nullopt.
+std::optional<std::vector<std::optional<std::string>>> fullMatch(
+   const RE2& pattern,
+   std::string_view text
+) {
+   const int groups = pattern.NumberOfCapturingGroups();
+   std::vector<absl::string_view> pieces(groups + 1);
+   if (!pattern.Match(text, 0, text.size(), RE2::ANCHOR_BOTH, pieces.data(), groups + 1)) {
+      return std::nullopt;
+   }
+   std::vector<std::optional<std::string>> result;
+   for (int i = 1; i <= groups; ++i) {
+      if (pieces[i].data() == nullptr) {
+         result.emplace_back(std::nullopt);
+      } else {
+         result.emplace_back(std::string(pieces[i]));
+      }
+   }
+   return result;
+}
+
+/// smatch-like view of fullMatch() groups: match[i] is group i (1-based).
+struct Groups {
+   struct Group {
+      const std::optional<std::string>& value;
+      bool matched;
+      std::string str() const { return value.value_or(""); }
+   };
+   const std::vector<std::optional<std::string>>& groups;
+   Group operator[](size_t i) const { return {groups.at(i - 1), groups.at(i - 1).has_value()}; }
+};
+
 /// `MAYBE(x)` -> (x, true)
 std::pair<std::string, bool> unwrapMaybe(const std::string& token) {
-   static const std::regex MAYBE{R"(^maybe\((.*)\)$)", std::regex::icase};
-   std::smatch match;
-   if (std::regex_match(token, match, MAYBE)) {
-      return {match[1].str(), true};
+   if (token.size() >= 7 && lower(token.substr(0, 6)) == "maybe(" && token.back() == ')') {
+      return {token.substr(6, token.size() - 7), true};
    }
    return {token, false};
 }
@@ -328,12 +364,13 @@ std::string wrapMaybe(const std::string& expression, bool maybe) {
 }
 
 std::string nucleotideMutation(const std::string& raw, const LapisSchema& schema) {
-   static const std::regex REGEX{R"(^(([a-zA-Z0-9_-]+):)?[a-zA-Z]?(\d+)([a-zA-Z.-])?$)"};
+   static const RE2 REGEX{R"((([a-zA-Z0-9_-]+):)?[a-zA-Z]?(\d+)([a-zA-Z.-])?)"};
    const auto [token, maybe] = unwrapMaybe(raw);
-   std::smatch match;
-   if (!std::regex_match(token, match, REGEX)) {
+   const auto groups = fullMatch(REGEX, token);
+   if (!groups) {
       throw LapisBadRequest("Invalid nucleotide mutation: " + raw);
    }
+   const Groups match{*groups};
    std::string segment;
    if (match[2].matched) {
       segment = resolveName(schema.nucleotide_sequences, match[2].str(), "nucleotide sequence");
@@ -357,12 +394,13 @@ std::string nucleotideMutation(const std::string& raw, const LapisSchema& schema
 }
 
 std::string aminoAcidMutation(const std::string& raw, const LapisSchema& schema) {
-   static const std::regex REGEX{R"(^([a-zA-Z0-9_-]+):[a-zA-Z*]?(\d+)([a-zA-Z*.-])?$)"};
+   static const RE2 REGEX{R"(([a-zA-Z0-9_-]+):[a-zA-Z*]?(\d+)([a-zA-Z*.-])?)"};
    const auto [token, maybe] = unwrapMaybe(raw);
-   std::smatch match;
-   if (!std::regex_match(token, match, REGEX)) {
+   const auto groups = fullMatch(REGEX, token);
+   if (!groups) {
       throw LapisBadRequest("Invalid amino acid mutation: " + raw);
    }
+   const Groups match{*groups};
    const auto gene = resolveName(schema.genes, match[1].str(), "gene");
    const auto position = match[2].str();
    std::string expression;
@@ -383,13 +421,12 @@ std::string replaceAll(std::string text, std::string_view from, std::string_view
 }
 
 std::string nucleotideInsertion(const std::string& raw, const LapisSchema& schema) {
-   static const std::regex REGEX{
-      R"(^ins_(([a-zA-Z0-9_-]+):)?(\d+):(([a-zA-Z?]|(\.\*))+)$)", std::regex::icase
-   };
-   std::smatch match;
-   if (!std::regex_match(raw, match, REGEX)) {
+   static const RE2 REGEX{R"((?i)ins_(([a-zA-Z0-9_-]+):)?(\d+):(([a-zA-Z?]|(\.\*))+))"};
+   const auto groups = fullMatch(REGEX, raw);
+   if (!groups) {
       throw LapisBadRequest("Invalid nucleotide insertion: " + raw);
    }
+   const Groups match{*groups};
    std::string segment;
    if (match[2].matched) {
       segment = resolveName(schema.nucleotide_sequences, match[2].str(), "nucleotide sequence");
@@ -407,11 +444,12 @@ std::string nucleotideInsertion(const std::string& raw, const LapisSchema& schem
 }
 
 std::string aminoAcidInsertion(const std::string& raw, const LapisSchema& schema) {
-   static const std::regex REGEX{R"(^ins_([a-zA-Z0-9_-]+):(\d+):(([a-zA-Z?]|(\*))+)$)", std::regex::icase};
-   std::smatch match;
-   if (!std::regex_match(raw, match, REGEX)) {
+   static const RE2 REGEX{R"((?i)ins_([a-zA-Z0-9_-]+):(\d+):(([a-zA-Z?]|(\*))+))"};
+   const auto groups = fullMatch(REGEX, raw);
+   if (!groups) {
       throw LapisBadRequest("Invalid amino acid insertion: " + raw);
    }
+   const Groups match{*groups};
    const auto gene = resolveName(schema.genes, match[1].str(), "gene");
    const auto value = upper(replaceAll(replaceAll(match[3].str(), "*", "\\*"), "?", ".*"));
    return "aminoAcidInsertionContains(position:=" + match[2].str() + ", value:=" +
@@ -447,7 +485,9 @@ class AdvancedQueryParser {
    size_t pos = 0;
    const LapisSchema& schema;
    const std::map<std::string, AllowedKey>& allowed;
-   int maybe_depth = 0;  // inside MAYBE only mutation expressions are allowed (variantExpr)
+   int maybe_depth = 0;
+   int depth = 0;
+   static constexpr int MAX_DEPTH = 100;  // inside MAYBE only mutation expressions are allowed (variantExpr)
 
    [[noreturn]] void fail(const std::string& message) const {
       throw LapisBadRequest(
@@ -575,6 +615,13 @@ class AdvancedQueryParser {
    }
 
    Expr parseUnary() {
+      if (++depth > MAX_DEPTH) {
+         fail("expressions are nested more than " + std::to_string(MAX_DEPTH) + " levels deep");
+      }
+      struct Leave {
+         int& depth;
+         ~Leave() { --depth; }
+      } leave{depth};
       if (accept("!") || accept("not", true)) {
          return Expr::leaf("!(" + parseUnary().render() + ")");
       }
@@ -853,12 +900,8 @@ void parseSequencesRequest(
       request.fasta_header_template = value;
    }
 
-   static const std::regex PLACEHOLDER{R"(\{([^}]+)\})"};
-   const auto& text = request.fasta_header_template;
-   for (auto iter = std::sregex_iterator(text.begin(), text.end(), PLACEHOLDER);
-        iter != std::sregex_iterator();
-        ++iter) {
-      const auto name = lower((*iter)[1].str());
+   for (const auto& placeholder : fastaPlaceholders(request.fasta_header_template)) {
+      const auto name = lower(placeholder.name);
       if (name == ".segment" || name == ".gene") {
          if ((name == ".segment") != nucleotide) {
             throw LapisBadRequest(
@@ -1101,6 +1144,21 @@ std::string toSaneQl(const LapisRequest& request, const LapisSchema& schema) {
       query += ".limit(" + std::to_string(*request.limit) + ")";
    }
    return query;
+}
+
+std::vector<Placeholder> fastaPlaceholders(std::string_view text) {
+   std::vector<Placeholder> result;
+   for (size_t open = text.find('{'); open != std::string_view::npos; open = text.find('{', open + 1)) {
+      const size_t close = text.find('}', open + 1);
+      if (close == std::string_view::npos) {
+         break;
+      }
+      if (close > open + 1) {
+         result.push_back({open, close - open + 1, std::string(text.substr(open + 1, close - open - 1))});
+         open = close;
+      }
+   }
+   return result;
 }
 
 }  // namespace rhydb_app::lapis

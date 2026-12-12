@@ -3,6 +3,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 /// Translation of LAPIS `/sample/*` requests into SaneQL text (port of LAPIS'
@@ -120,5 +121,14 @@ std::string toSaneQl(const LapisRequest& request, const LapisSchema& schema);
 std::string quoteIdentifier(std::string_view name);
 std::string quoteString(std::string_view value);
 std::string renderFloat(double value);
+
+/// A `{name}` placeholder in a FASTA header template, at text[offset, offset + length).
+struct Placeholder {
+   size_t offset;
+   size_t length;
+   std::string name;
+};
+
+std::vector<Placeholder> fastaPlaceholders(std::string_view text);
 
 }  // namespace rhydb_app::lapis

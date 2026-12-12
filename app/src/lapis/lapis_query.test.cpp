@@ -191,3 +191,63 @@ TEST(LapisQuery, sequencesProjectHeaderFieldsAndSequenceColumns) {
       LapisBadRequest
    );
 }
+
+TEST(LapisQuery, boundsHostileInput) {
+   const auto many = [](const std::string& unit, size_t count) {
+      std::string result;
+      result.reserve(unit.size() * count);
+      for (size_t i = 0; i < count; ++i) {
+         result += unit;
+      }
+      return result;
+   };
+   EXPECT_THROW(
+      translate(Endpoint::AGGREGATED, {{"advancedQuery", {many("(", 20000) + "age=1"}}}),
+      LapisBadRequest
+   );
+   EXPECT_THROW(
+      translate(Endpoint::AGGREGATED, {{"advancedQuery", {many("!", 200000) + "age=1"}}}),
+      LapisBadRequest
+   );
+   EXPECT_THROW(
+      translate(Endpoint::AGGREGATED, {{"advancedQuery", {many("maybe(", 20000) + "A1T"}}}),
+      LapisBadRequest
+   );
+   EXPECT_NO_THROW(translate(
+      Endpoint::AGGREGATED, {{"advancedQuery", {many("(", 50) + "age=1" + many(")", 50)}}}
+   ));
+   EXPECT_THROW(
+      translate(Endpoint::AGGREGATED, {{"nucleotideMutations", {"MAYBE(" + many("A", 200000) + ")"}}}),
+      LapisBadRequest
+   );
+   EXPECT_THROW(
+      translate(Endpoint::AGGREGATED, {{"nucleotideMutations", {many("x", 200000) + ":A123T"}}}),
+      LapisBadRequest
+   );
+   EXPECT_THROW(
+      translate(Endpoint::AGGREGATED, {{"aminoAcidMutations", {many("x", 200000) + ":A123T"}}}),
+      LapisBadRequest
+   );
+   EXPECT_NO_THROW(
+      translate(Endpoint::AGGREGATED, {{"nucleotideInsertions", {"ins_22:" + many("A", 20000)}}})
+   );
+   EXPECT_NO_THROW(
+      translate(Endpoint::AGGREGATED, {{"aminoAcidInsertions", {"ins_S:22:" + many("A", 20000)}}})
+   );
+   EXPECT_THROW(
+      translate(
+         Endpoint::ALIGNED_NUCLEOTIDE_SEQUENCES,
+         {{"fastaHeaderTemplate", {"{" + many("a", 200000) + "}"}}}
+      ),
+      LapisBadRequest
+   );
+}
+
+TEST(LapisQuery, fastaPlaceholders) {
+   const auto placeholders = rhydb_app::lapis::fastaPlaceholders("x{a}{}{b{c}d}");
+   ASSERT_EQ(placeholders.size(), 2);
+   EXPECT_EQ(placeholders[0].name, "a");
+   EXPECT_EQ(placeholders[0].offset, 1);
+   EXPECT_EQ(placeholders[1].name, "b{c");
+   EXPECT_EQ(placeholders[1].length, 5);
+}
