@@ -95,7 +95,7 @@ TEST(LapisQuery, mutationAndInsertionFilters) {
 TEST(LapisQuery, mutationsEndpoint) {
    EXPECT_EQ(
       translate(Endpoint::NUCLEOTIDE_MUTATIONS, {{"minProportion", {"0.0001"}}}),
-      R"("data".filter(true).mutations(minProportion:=0.0001))"
+      R"("data".filter(true).mutations(minProportion:=1e-04))"
    );
    EXPECT_EQ(
       translate(
@@ -127,12 +127,58 @@ TEST(LapisQuery, rejectsBadRequests) {
    EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"date", {"2021-01-01"}}, {"dateTo", {"2021-01-01"}}}), LapisBadRequest);
    EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"pangoLineage", {"B.1."}}}), LapisBadRequest);
    EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"aminoAcidMutations", {"X:1A"}}}), LapisBadRequest);
-   EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"advancedQuery", {"A123T"}}}), LapisBadRequest);
+   EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"variantQuery", {"A123T"}}}), LapisBadRequest);
 }
 
 TEST(LapisQuery, quotesIdentifiers) {
    EXPECT_EQ(
       translate(Endpoint::AGGREGATED, {{"orderBy", {"count\"}).filter(true"}}}),
       R"("data".filter(true).group(by:={}, aggs:={"count":=count()}).order(by:={"count""}).filter(true"}))"
+   );
+}
+
+TEST(LapisQuery, advancedQuerySubsetUsedByLoculus) {
+   EXPECT_EQ(
+      translate(
+         Endpoint::AGGREGATED,
+         {{"advancedQuery", {"(country.regex='(?i)swi' or primaryKey.regex='(?i)key') and !isNull(age)"}}}
+      ),
+      R"("data".filter(((("country".like('(?i)swi')) || ("primaryKey".like('(?i)key'))) && !(isNull("age")))).group(by:={}, aggs:={"count":=count()}))"
+   );
+}
+
+TEST(LapisQuery, advancedQueryPrecedenceAndSequenceLeaves) {
+   EXPECT_EQ(
+      translate(
+         Endpoint::AGGREGATED,
+         {{"advancedQuery", {"NOT age>=50 AND test_boolean_column=true | [2-of: 241T, S:501Y, ins_123:A]"}}}
+      ),
+      R"("data".filter(((!("age" >= 50) && ("test_boolean_column" = true)) || nOf(2, {nucleotideEquals(position:=241, symbol:='T', sequenceName:='main'), aminoAcidEquals(position:=501, symbol:='Y', sequenceName:='S'), insertionContains(position:=123, value:='A', sequenceName:='main')}))).group(by:={}, aggs:={"count":=count()}))"
+   );
+   EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"advancedQuery", {"(country=x"}}}), LapisBadRequest);
+}
+
+TEST(LapisQuery, sequencesProjectHeaderFieldsAndSequenceColumns) {
+   const auto schema = testSchema();
+   const auto request = parseRequest(
+      Endpoint::UNALIGNED_NUCLEOTIDE_SEQUENCES,
+      {{"fastaHeaderTemplate", {"{primaryKey}|{COUNTRY}"}}, {"limit", {"2"}}},
+      schema
+   );
+   EXPECT_EQ(
+      toSaneQl(request, schema),
+      R"("data".filter(true).project({"primaryKey", "country", "unaligned_main"}).limit(2))"
+   );
+   EXPECT_THROW(
+      parseRequest(Endpoint::ALIGNED_NUCLEOTIDE_SEQUENCES, {}, schema, {.route_sequence = "main"}),
+      rhydb_app::lapis::LapisNotFound
+   );
+   EXPECT_THROW(
+      parseRequest(
+         Endpoint::ALIGNED_AMINO_ACID_SEQUENCES,
+         {{"fastaHeaderTemplate", {"{.segment}"}}},
+         schema
+      ),
+      LapisBadRequest
    );
 }
