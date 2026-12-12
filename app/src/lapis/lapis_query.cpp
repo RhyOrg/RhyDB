@@ -447,6 +447,7 @@ class AdvancedQueryParser {
    size_t pos = 0;
    const LapisSchema& schema;
    const std::map<std::string, AllowedKey>& allowed;
+   int maybe_depth = 0;  // inside MAYBE only mutation expressions are allowed (variantExpr)
 
    [[noreturn]] void fail(const std::string& message) const {
       throw LapisBadRequest(
@@ -586,16 +587,24 @@ class AdvancedQueryParser {
          return nOf();
       }
       if (accept("maybe(")) {
+         ++maybe_depth;
          auto inner = parseOr();
+         --maybe_depth;
          expect(")");
          return Expr::leaf("maybe(" + inner.render() + ")");
       }
       if (accept("isnull(")) {
+         if (maybe_depth > 0) {
+            fail("metadata expressions are not allowed inside MAYBE");
+         }
          const auto name = word();
          expect(")");
          return metadata(name + ".isNull", "true");
       }
       const auto name = word();
+      if (maybe_depth > 0 && (accept(">=") || accept("<=") || accept("="))) {
+         fail("metadata expressions are not allowed inside MAYBE");
+      }
       if (accept(">=")) {
          return metadata(name + "From", value());
       }

@@ -69,6 +69,13 @@ std::string fillFastaHeader(
    const std::string& sequence_name
 );
 
+/// LAPIS' 404: an HTML page with links if the client accepts HTML, else problem+json.
+void sendNotFound(
+   Poco::Net::HTTPServerRequest& request,
+   Poco::Net::HTTPServerResponse& response,
+   const std::string& instance_name
+);
+
 void sendError(
    Poco::Net::HTTPServerResponse& response,
    Poco::Net::HTTPResponse::HTTPStatus status,

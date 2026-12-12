@@ -5,6 +5,7 @@
 #include <sstream>
 
 #include <Poco/DeflatingStream.h>
+#include <Poco/URI.h>
 #include <zstd.h>
 
 namespace rhydb_app::lapis {
@@ -419,6 +420,38 @@ void sendSequences(
       }
    }
    sendBody(request, response, lapis_request, extension, std::move(body));
+}
+
+void sendNotFound(
+   Poco::Net::HTTPServerRequest& request,
+   Poco::Net::HTTPServerResponse& response,
+   const std::string& instance_name
+) {
+   response.setStatusAndReason(Poco::Net::HTTPResponse::HTTP_NOT_FOUND);
+   const std::string accept = request.has("Accept") ? request.get("Accept") : "";
+   std::string body;
+   if (accept.contains("text/html")) {
+      const auto base = "http://" + request.getHost() + "/";
+      response.setContentType("text/html");
+      body = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n"
+             "    <title>LAPIS - Error 404</title>\n</head>\n<body>\n    <h1>LAPIS - " +
+             instance_name +
+             "</h1>\n    <h3>Page not found!</h3>\n    <div>\n        <a href=\"" + base +
+             "\">Back to landing page</a>\n    </div>\n    <div>\n        <a href=\"" + base +
+             "swagger-ui/index.html\">Visit our swagger-ui</a>\n    </div>\n</body>\n</html>";
+   } else {
+      auto path = Poco::URI(request.getURI()).getPath();
+      if (path.starts_with('/')) {
+         path.erase(0, 1);
+      }
+      Json problem;
+      problem["detail"] = "No static resource " + path + ".";
+      problem["status"] = 404;
+      problem["title"] = "Not Found";
+      response.setContentType("application/problem+json");
+      body = problem.dump();
+   }
+   response.sendBuffer(body.data(), body.size());
 }
 
 void sendError(

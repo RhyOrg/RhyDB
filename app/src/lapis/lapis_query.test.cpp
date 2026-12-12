@@ -158,6 +158,15 @@ TEST(LapisQuery, advancedQueryPrecedenceAndSequenceLeaves) {
    EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"advancedQuery", {"(country=x"}}}), LapisBadRequest);
 }
 
+TEST(LapisQuery, advancedQueryMaybeOnlyWrapsMutations) {
+   EXPECT_NO_THROW(translate(Endpoint::AGGREGATED, {{"advancedQuery", {"MAYBE(S:501Y)"}}}));
+   for (const auto* query : {"MAYBE(country=x)", "MAYBE(country.regex='x')", "MAYBE(date>=2021-01-01)",
+                             "MAYBE(isNull(age))"}) {
+      EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"advancedQuery", {query}}}), LapisBadRequest)
+         << query;
+   }
+}
+
 TEST(LapisQuery, sequencesProjectHeaderFieldsAndSequenceColumns) {
    const auto schema = testSchema();
    const auto request = parseRequest(

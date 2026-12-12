@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 
 #include <Poco/Net/HTTPServerRequest.h>
 #include <Poco/Net/HTTPServerResponse.h>
@@ -67,5 +68,23 @@ class LapisMetaHandler : public RestResource {
    void get(Poco::Net::HTTPServerRequest& request, Poco::Net::HTTPServerResponse& response)
       override;
 };
+
+/// Unknown URLs, answered like LAPIS (HTML page or problem+json).
+class LapisNotFoundHandler : public Poco::Net::HTTPRequestHandler {
+  public:
+   void handleRequest(Poco::Net::HTTPServerRequest& request, Poco::Net::HTTPServerResponse& response)
+      override;
+};
+
+/// Metadata fields, sequences and primary key, read from the loaded database.
+LapisSchema introspectSchema(
+   rhydb::Database& database,
+   const rhydb::config::QueryOptions& options,
+   const std::string& request_id
+);
+
+/// The LAPIS instance name: `schema.instanceName` of the optional LAPIS database config
+/// (env LAPIS_SHIM_DATABASE_CONFIG), else "rhydb".
+std::string instanceName();
 
 }  // namespace rhydb_app::lapis
