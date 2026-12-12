@@ -163,8 +163,14 @@ std::optional<std::string> jsonScalar(const nlohmann::json& value) {
    if (value.is_object() && value.contains("field")) {  // orderBy {"field": x, "type": y}
       return value["field"].get<std::string>() + ":" + value.value("type", "ascending");
    }
-   if (value.is_object() || value.is_array()) {
-      throw LapisBadRequest("Nested objects or arrays are not allowed as filter values");
+   if (value.is_object()) {
+      throw LapisBadRequest(
+         "Objects are only allowed in orderBy and need a \"field\" (and optional \"type\": "
+         "\"ascending\" or \"descending\"), got " + value.dump()
+      );
+   }
+   if (value.is_array()) {
+      throw LapisBadRequest("Nested arrays are not allowed as values, got " + value.dump());
    }
    return value.dump();
 }

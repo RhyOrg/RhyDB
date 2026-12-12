@@ -90,23 +90,48 @@ const std::vector<std::string> MUTATION_FIELDS = {
 /// The non-filter request properties, by name.
 Json specialProperties(const LapisSchema& schema) {
    auto names = metadataNames(schema);
-   auto order_names = names;
-   order_names.emplace_back("count");
-   const Json order_by_item{
-      {"anyOf",
-       {{{"type", "string"}},
-        {{"type", "object"},
+   auto aggregated_order = names;
+   aggregated_order.emplace_back("count");
+   for (const auto& field : schema.metadata) {
+      if (field.is_lineage) {
+         aggregated_order.push_back(field.name + "*");
+      }
+   }
+   // POST takes names or {"field", "type"} objects (LAPIS' *OrderByFields); GET takes names
+   auto order_by = [](const std::vector<std::string>& fields) {
+      const Json name{{"type", "string"}, {"enum", fields}};
+      const Json object{
+         {"type", "object"},
          {"properties",
-          {{"field", {{"type", "string"}}},
-           {"type", {{"type", "string"}, {"enum", {"ascending", "descending"}}}}}},
-         {"required", {"field"}}}}}
+          {{"field", name},
+           {"type",
+            {{"type", "string"}, {"default", "ascending"}, {"enum", {"ascending", "descending"}}}}}},
+         {"required", {"field"}},
+      };
+      // Same shape as LAPIS (oneOf list / random object), so generated clients serialize alike;
+      // the shim answers {"random": ...} with 400
+      const Json random{
+         {"type", "object"},
+         {"properties", {{"random", {{"oneOf", {{{"type", "boolean"}}, {{"type", "integer"}}}}}}}},
+         {"required", {"random"}},
+      };
+      return std::pair{
+         Json{{"oneOf", {{{"type", "array"}, {"items", {{"anyOf", {name, object}}}}}, random}}},
+         Json{{"type", "array"}, {"items", name}},
+      };
    };
-   return Json{
+   const std::vector<std::pair<std::string, std::vector<std::string>>> order_kinds = {
+      {"aggregatedOrderBy", aggregated_order},
+      {"detailsOrderBy", names},
+      {"mutationsOrderBy", MUTATION_FIELDS},
+      {"insertionsOrderBy", {"insertion", "count", "position", "sequenceName", "insertedSymbols"}},
+      {"sequencesOrderBy", names},
+   };
+   Json specials{
       {"nucleotideMutations", stringArray("Logical \"and\" concatenation of nucleotide mutations, e.g. A123T.")},
       {"aminoAcidMutations", stringArray("Logical \"and\" concatenation of amino acid mutations, e.g. S:501Y.")},
       {"nucleotideInsertions", stringArray("Logical \"and\" concatenation of insertions, e.g. ins_123:ACG.")},
       {"aminoAcidInsertions", stringArray("Logical \"and\" concatenation of insertions, e.g. ins_S:123:EPE.")},
-      {"orderBy", {{"type", "array"}, {"items", order_by_item}}},
       {"limit", {{"type", "integer"}, {"description", "The maximum number of entries to return"}}},
       {"offset", {{"type", "integer"}, {"description", "The number of entries to skip"}}},
       {"dataFormat",
@@ -127,6 +152,12 @@ Json specialProperties(const LapisSchema& schema) {
       {"segments", enumArray(schema.nucleotide_sequences)},
       {"genes", enumArray(schema.genes)},
    };
+   for (const auto& [key, fields] : order_kinds) {
+      auto [post, get] = order_by(fields);
+      specials[key] = post;
+      specials[key + "Get"] = get;
+   }
+   return specials;
 }
 
 /// Which special properties an endpoint takes; the key `fields` maps onto one of the field lists.
@@ -148,7 +179,6 @@ const std::vector<std::pair<std::string, std::string>> COMMON = {
    {"aminoAcidMutations", "aminoAcidMutations"},
    {"nucleotideInsertions", "nucleotideInsertions"},
    {"aminoAcidInsertions", "aminoAcidInsertions"},
-   {"orderBy", "orderBy"},
    {"limit", "limit"},
    {"offset", "offset"},
    {"downloadAsFile", "downloadAsFile"},
@@ -174,32 +204,32 @@ std::vector<EndpointSpec> endpointSpecs(const LapisSchema& schema) {
    std::vector<EndpointSpec> specs = {
       {"/sample/aggregated", "lapis-controller", "getAggregatedAsCsv", "postAggregated",
        "AggregatedPostRequest", "AggregatedResponse", false,
-       with({{"fields", "aggregatedFields"}, table_format}), "",
+       with({{"fields", "aggregatedFields"}, {"orderBy", "aggregatedOrderBy"}, table_format}), "",
        "Returns the number of sequences matching the specified sequence filters."},
       {"/sample/details", "lapis-controller", "getDetailsAsCsv", "postDetails",
-       "DetailsPostRequest", "DetailsResponse", false, with({{"fields", "detailsFields"}, table_format}),
+       "DetailsPostRequest", "DetailsResponse", false, with({{"fields", "detailsFields"}, {"orderBy", "detailsOrderBy"}, table_format}),
        "", "Returns the specified metadata fields of sequences matching the filter."},
       {"/sample/nucleotideMutations", "lapis-controller", "getNucleotideMutationsAsCsv",
        "postNucleotideMutations", "SequenceFiltersWithMinProportion", "NucleotideMutationsResponse",
-       false, with({{"minProportion", "minProportion"}, {"fields", "mutationsFields"}, table_format}), "",
+       false, with({{"minProportion", "minProportion"}, {"fields", "mutationsFields"}, {"orderBy", "mutationsOrderBy"}, table_format}), "",
        "Returns a list of nucleotide mutations along with their counts and proportions."},
       {"/sample/aminoAcidMutations", "lapis-controller", "getAminoAcidMutationsAsCsv",
        "postAminoAcidMutations", "SequenceFiltersWithMinProportion", "AminoAcidMutationsResponse",
-       false, with({{"minProportion", "minProportion"}, {"fields", "mutationsFields"}, table_format}), "",
+       false, with({{"minProportion", "minProportion"}, {"fields", "mutationsFields"}, {"orderBy", "mutationsOrderBy"}, table_format}), "",
        "Returns a list of amino acid mutations along with their counts and proportions."},
       {"/sample/nucleotideInsertions", "lapis-controller", "getNucleotideInsertionsAsCsv",
        "postNucleotideInsertions", "InsertionsRequest", "NucleotideInsertionsResponse", false,
-       with({table_format}), "", "Returns a list of nucleotide insertions with their counts."},
+       with({{"orderBy", "insertionsOrderBy"}, table_format}), "", "Returns a list of nucleotide insertions with their counts."},
       {"/sample/aminoAcidInsertions", "lapis-controller", "getAminoAcidInsertionsAsCsv",
        "postAminoAcidInsertions", "InsertionsRequest", "AminoAcidInsertionsResponse", false,
-       with({table_format}), "", "Returns a list of amino acid insertions with their counts."},
+       with({{"orderBy", "insertionsOrderBy"}, table_format}), "", "Returns a list of amino acid insertions with their counts."},
       {"/sample/alignedAminoAcidSequences", "lapis-controller", "getAllAlignedAminoAcidSequences",
        "postAllAlignedAminoAcidSequences", "AllAminoAcidSequenceRequest",
-       "AllAminoAcidSequencesResponse", true, with({{"genes", "genes"}, sequences_format, header}), "",
+       "AllAminoAcidSequencesResponse", true, with({{"genes", "genes"}, {"orderBy", "sequencesOrderBy"}, sequences_format, header}), "",
        "Returns the aligned amino acid sequences of all requested genes."},
       {"/sample/alignedAminoAcidSequences/{gene}", "lapis-controller", "getAlignedAminoAcidSequence",
        "postAlignedAminoAcidSequence", "AminoAcidSequenceRequest", "AminoAcidSequencesResponse", true,
-       with({sequences_format, header}), "gene", "Returns the aligned amino acid sequences of a gene."},
+       with({{"orderBy", "sequencesOrderBy"}, sequences_format, header}), "gene", "Returns the aligned amino acid sequences of a gene."},
    };
    for (const auto* kind : {"aligned", "unaligned"}) {
       const std::string name = kind == std::string("aligned") ? "Aligned" : "Unaligned";
@@ -207,18 +237,18 @@ std::vector<EndpointSpec> endpointSpecs(const LapisSchema& schema) {
       if (single) {
          specs.push_back({path, sequence_tag, "get" + name + "NucleotideSequences",
                           "post" + name + "NucleotideSequence", "NucleotideSequenceRequest",
-                          "NucleotideSequencesResponse", true, with({sequences_format, header}), "",
+                          "NucleotideSequencesResponse", true, with({{"orderBy", "sequencesOrderBy"}, sequences_format, header}), "",
                           "Returns the " + std::string(kind) + " nucleotide sequences."});
          continue;
       }
       specs.push_back({path, sequence_tag, "getAll" + name + "NucleotideSequences",
                        "postAll" + name + "NucleotideSequences", "AllNucleotideSequenceRequest",
-                       "NucleotideSequencesResponse", true,
-                       with({{"segments", "segments"}, sequences_format, header}), "",
+                       "AllNucleotideSequencesResponse", true,
+                       with({{"segments", "segments"}, {"orderBy", "sequencesOrderBy"}, sequences_format, header}), "",
                        "Returns the " + std::string(kind) + " sequences of all requested segments."});
       specs.push_back({path + "/{segment}", sequence_tag, "get" + name + "NucleotideSequence",
                        "post" + name + "NucleotideSequence", "NucleotideSequenceRequest",
-                       "NucleotideSequencesResponse", true, with({sequences_format, header}), "segment",
+                       "NucleotideSequencesResponse", true, with({{"orderBy", "sequencesOrderBy"}, sequences_format, header}), "segment",
                        "Returns the " + std::string(kind) + " sequences of a segment."});
    }
    return specs;
@@ -229,6 +259,34 @@ Json errorResponses() {
    return Json{
       {"400", {{"description", "Bad Request"}, {"content", error}}},
       {"500", {{"description", "Internal Server Error"}, {"content", error}}},
+   };
+}
+
+const std::string REQUEST_ID_DESCRIPTION =
+   "A UUID that uniquely identifies the request for tracing purposes. If none is provided in the "
+   "request, one is generated.";
+
+Json requestIdParameter() {
+   return Json{
+      {"name", "X-Request-ID"},
+      {"in", "header"},
+      {"description", REQUEST_ID_DESCRIPTION},
+      {"required", false},
+      {"schema", {{"type", "string"}}},
+   };
+}
+
+/// 200 response carrying the X-Request-ID and Lapis-Data-Version headers every response has.
+Json okResponse(const Json& content) {
+   const Json header{{"style", "simple"}, {"schema", {{"type", "string"}}}};
+   Json request_id = header;
+   request_id["description"] = REQUEST_ID_DESCRIPTION;
+   Json data_version = header;
+   data_version["description"] = "The data version of the data in RhyDB.";
+   return Json{
+      {"description", "OK"},
+      {"headers", {{"X-Request-ID", request_id}, {"Lapis-Data-Version", data_version}}},
+      {"content", content},
    };
 }
 
@@ -244,8 +302,8 @@ Json pathParameter(const std::string& name, const std::vector<std::string>& valu
 Json successContent(const EndpointSpec& spec) {
    if (spec.sequences) {
       return Json{
-         {"text/x-fasta", {{"schema", {{"type", "string"}}}}},
          {"application/json", {{"schema", {{"type", "array"}, {"items", ref(spec.response_schema)}}}}},
+         {"text/x-fasta", {{"schema", {{"type", "string"}}}}},
          {"application/x-ndjson", {{"schema", ref(spec.response_schema)}}},
       };
    }
@@ -309,6 +367,7 @@ Json componentSchemas(const LapisSchema& schema) {
       nucleotide_sequences[name] = {{"type", {"string", "null"}}};
    }
    schemas["NucleotideSequencesResponse"] = objectOf(nucleotide_sequences, {schema.primary_key});
+   schemas["AllNucleotideSequencesResponse"] = schemas["NucleotideSequencesResponse"];
    Json amino_acid_sequences = Json{{schema.primary_key, {{"type", "string"}}}};
    for (const auto& name : schema.genes) {
       amino_acid_sequences[name] = {{"type", {"string", "null"}}};
@@ -376,21 +435,22 @@ Json buildOpenApi(const LapisSchema& schema, const std::string& server_url) {
       );
       for (const auto& [name, key] : endpoint.specials) {
          body[name] = specials[key];
+         const auto get_key = specials.contains(key + "Get") ? key + "Get" : key;
          get_parameters.push_back(
-            {{"name", name}, {"in", "query"}, {"required", false}, {"schema", specials[key]}}
+            {{"name", name}, {"in", "query"}, {"required", false}, {"schema", specials[get_key]}}
          );
       }
       schemas[endpoint.request_schema] = {
          {"type", "object"}, {"description", "valid filters for sequence data"}, {"properties", body}
       };
-      Json path_parameters = Json::array();
+      Json path_parameters = Json::array({requestIdParameter()});
       if (endpoint.path_parameter == "gene") {
          path_parameters.push_back(pathParameter("gene", schema.genes));
       } else if (endpoint.path_parameter == "segment") {
          path_parameters.push_back(pathParameter("segment", schema.nucleotide_sequences));
       }
       auto responses = errorResponses();
-      responses["200"] = {{"description", "OK"}, {"content", successContent(endpoint)}};
+      responses["200"] = okResponse(successContent(endpoint));
 
       Json get{
          {"tags", {endpoint.tag}},
@@ -418,9 +478,10 @@ Json buildOpenApi(const LapisSchema& schema, const std::string& server_url) {
       spec["paths"][endpoint.path] = {{"get", get}, {"post", post}};
    }
 
-   auto simple_get = [&](const std::string& operation, const Json& content, const Json& parameters) {
+   auto simple_get = [&](const std::string& operation, const Json& content, Json parameters) {
       auto responses = errorResponses();
-      responses["200"] = {{"description", "OK"}, {"content", content}};
+      responses["200"] = okResponse(content);
+      parameters.push_back(requestIdParameter());
       return Json{
          {"get",
           {{"tags", {"info-controller"}},
@@ -448,10 +509,9 @@ Json buildOpenApi(const LapisSchema& schema, const std::string& server_url) {
       {"get",
        {{"tags", {"Actuator"}},
         {"operationId", "health"},
+        {"parameters", {requestIdParameter()}},
         {"responses",
-         {{"200",
-           {{"description", "OK"},
-            {"content", {{"application/json", {{"schema", {{"type", "object"}}}}}}}}}}}}}
+         {{"200", okResponse({{"application/json", {{"schema", {{"type", "object"}}}}}})}}}}}
    };
    return spec;
 }
