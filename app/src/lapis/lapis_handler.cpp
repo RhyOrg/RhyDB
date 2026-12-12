@@ -339,7 +339,8 @@ Json lineageDefinitionToJson(const std::string& yaml_text) {
    for (const auto& entry : YAML::Load(yaml_text)) {
       Json lineage = Json::object();
       for (const auto* key : {"parents", "aliases"}) {
-         if (entry.second && entry.second.IsMap() && entry.second[key] && entry.second[key].IsSequence()) {
+         if (entry.second && entry.second.IsMap() && entry.second[key] && entry.second[key].IsSequence() &&
+             entry.second[key].size() > 0) {  // LAPIS omits empty lists (NON_EMPTY)
             Json values = Json::array();
             for (const auto& value : entry.second[key]) {
                values.push_back(value.as<std::string>());
