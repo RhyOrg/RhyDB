@@ -5,6 +5,7 @@
 #include <ctime>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <set>
 #include <sstream>
 #include <utility>
@@ -97,6 +98,8 @@ void orderLikeConfig(std::vector<MetadataField>& metadata, const std::string& co
    std::ranges::stable_sort(metadata, {}, rank);
 }
 
+}  // namespace
+
 /// Everything LAPIS reads from database_config.yaml and reference_genomes.json, recovered from
 /// the loaded database itself.
 LapisSchema introspectSchema(
@@ -137,6 +140,8 @@ LapisSchema introspectSchema(
    }
    return schema;
 }
+
+namespace {
 
 void addValue(Params& params, const std::string& key, std::optional<std::string> value) {
    for (auto& param : params) {
@@ -274,7 +279,7 @@ void LapisHandler::handle(
    ResponseInfo info{
       .data_version = data_version,
       .request_id = request_id,
-      .request_info = "rhydb on " + request.getHost() + " at " + utcNow(),
+      .request_info = instanceName() + " on " + request.getHost() + " at " + utcNow(),
       .rhydb_version = std::string(database->getDatabaseInfo().version),
    };
 
@@ -298,8 +303,8 @@ void LapisHandler::handle(
          const auto table = toLapisTable(lapis_request, schema, std::move(rows));
          sendTable(request, response, lapis_request, table, info);
       }
-   } catch (const LapisNotFound& error) {
-      sendError(response, Poco::Net::HTTPResponse::HTTP_NOT_FOUND, error.what(), info);
+   } catch (const LapisNotFound&) {
+      sendNotFound(request, response, instanceName());
    } catch (const LapisNotAcceptable& error) {
       sendError(response, Poco::Net::HTTPResponse::HTTP_NOT_ACCEPTABLE, error.what(), info);
    } catch (const LapisBadRequest& error) {
@@ -354,7 +359,7 @@ void LapisMetaHandler::get(
    const ResponseInfo info{
       .data_version = data_version,
       .request_id = request_id,
-      .request_info = "rhydb on " + request.getHost() + " at " + utcNow(),
+      .request_info = instanceName() + " on " + request.getHost() + " at " + utcNow(),
       .rhydb_version = rhydb_version,
    };
    response.set("Lapis-Data-Version", data_version);
@@ -408,6 +413,28 @@ void LapisMetaHandler::get(
       }
    }
    response.sendBuffer(body.data(), body.size());
+}
+
+std::string instanceName() {
+   const char* config_path = std::getenv("LAPIS_SHIM_DATABASE_CONFIG");
+   if (config_path == nullptr) {
+      return "rhydb";
+   }
+   static std::mutex mutex;
+   static std::map<std::string, std::string> cache;
+   const std::lock_guard lock(mutex);
+   if (!cache.contains(config_path)) {
+      const auto node = YAML::LoadFile(config_path)["schema"]["instanceName"];
+      cache[config_path] = node ? node.as<std::string>() : "rhydb";
+   }
+   return cache[config_path];
+}
+
+void LapisNotFoundHandler::handleRequest(
+   Poco::Net::HTTPServerRequest& request,
+   Poco::Net::HTTPServerResponse& response
+) {
+   sendNotFound(request, response, instanceName());
 }
 
 }  // namespace rhydb_app::lapis
