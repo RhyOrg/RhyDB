@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <ctime>
+#include <limits>
 #include <map>
 #include <set>
 #include <sstream>
@@ -238,7 +239,12 @@ void LapisHandler::post(
    Params params;
    try {
       if (request.getContentType().starts_with("application/x-www-form-urlencoded")) {
-         const Poco::Net::HTMLForm form(request, request.stream());
+         // Loculus posts long accession lists as forms: lift Poco's defaults (100 fields,
+         // 256 KiB per value), as LAPIS has no such limits
+         Poco::Net::HTMLForm form;
+         form.setFieldLimit(0);
+         form.setValueLengthLimit(std::numeric_limits<std::size_t>::max());
+         form.load(request, request.stream());
          for (const auto& [key, value] : form) {
             addValue(params, key, value);
          }
