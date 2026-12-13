@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <exception>
+#include <filesystem>
 #include <functional>
 #include <limits>
 #include <map>
@@ -23,9 +24,12 @@
 #include <yaml-cpp/yaml.h>
 #include <nlohmann/json.hpp>
 
+#include <rhydb/initialize/initializer.h>
+#include <rhydb/initialize/lineage_relation_table.h>
 #include <rhydb/query_engine/command/write_command.h>
 #include <rhydb/query_engine/exec_node/ndjson_sink.h>
 #include <rhydb/query_engine/planner.h>
+#include <rhydb/schema/builtin_tables.h>
 
 #include "bad_request.h"
 #include "lapis/lapis_cache.h"
@@ -207,50 +211,137 @@ void orderLikeConfig(std::vector<MetadataField>& metadata, const std::string& co
 LapisSchema introspectSchema(
    rhydb::Database& database,
    const rhydb::config::QueryOptions& options,
-   const std::string& request_id
+   const std::string& request_id,
+   const LapisTarget& target
 ) {
    LapisSchema schema;
-   for (const auto& row : runQuery(
-           database, R"("reference_genomes".project({"name", "type"}))", options, request_id
-        )) {
-      (row["type"] == "nucleotide" ? schema.nucleotide_sequences : schema.genes)
-         .push_back(row["name"].get<std::string>());
+   schema.table = target.table;
+   const rhydb::schema::TableName table_name{target.table};
+   if (!database.tables.contains(table_name)) {
+      throw LapisNotFound("No table '" + target.table + "'");
+   }
+   // The sequence columns of the table, in reference genome order. Preprocessing records them in
+   // `column_references`; the reference sequence names in `reference_genomes` are prefixed with
+   // `<table>_` for a table other than `data`. Databases without `column_references` only have
+   // the unprefixed sequences of `data`.
+   const bool has_column_references = database.tables.contains(rhydb::schema::TableName{
+      std::string{rhydb::initialize::Initializer::COLUMN_REFERENCES_TABLE_NAME}
+   });
+   const auto add_sequence = [&](const Json& name, const Json& type) {
+      (type == rhydb::schema::REFERENCE_GENOMES_NUCLEOTIDE_TYPE ? schema.nucleotide_sequences
+                                                                : schema.genes)
+         .push_back(name.get<std::string>());
+   };
+   if (has_column_references) {
+      for (const auto& row : runQuery(
+              database,
+              R"("column_references".filter("table_name" = )" + quoteString(target.table) +
+                 R"().project({"column_name", "reference_type"}))",
+              options,
+              request_id
+           )) {
+         add_sequence(row["column_name"], row["reference_type"]);
+      }
+   } else {
+      for (const auto& row : runQuery(
+              database, R"("reference_genomes".project({"name", "type"}))", options, request_id
+           )) {
+         add_sequence(row["name"], row["type"]);
+      }
    }
    std::set<std::string> sequence_columns(schema.genes.begin(), schema.genes.end());
    for (const auto& name : schema.nucleotide_sequences) {
       sequence_columns.insert(name);
       sequence_columns.insert("unaligned_" + name);
    }
-   std::set<std::string> lineage_columns;
+   std::set<std::string> lineage_tables;
    for (const auto& row : runQuery(
            database, R"("lineage_definitions".project({"column_name"}))", options, request_id
         )) {
-      lineage_columns.insert(row["column_name"].get<std::string>());
+      lineage_tables.insert(row["column_name"].get<std::string>());
    }
-   for (const auto& row : runQuery(database, R"("data".schema())", options, request_id)) {
+   for (const auto& row :
+        runQuery(database, quoteIdentifier(target.table) + ".schema()", options, request_id)) {
       const auto name = row["fieldName"].get<std::string>();
       const auto type = fieldType(row["type"].get<std::string>());
       if (sequence_columns.contains(name) || !type) {
          continue;
       }
-      schema.metadata.push_back({name, *type, lineage_columns.contains(name)});
+      // the lineage tables of `<column>` are `<table>_<column>` (`<column>` for `data`)
+      const auto lineage_table = rhydb::initialize::Initializer::preprocessedName(table_name, name);
+      const bool is_lineage = lineage_tables.contains(lineage_table);
+      schema.metadata.push_back({name, *type, is_lineage, is_lineage ? lineage_table : ""});
    }
-   if (const char* config_path = std::getenv("LAPIS_SHIM_DATABASE_CONFIG")) {
-      orderLikeConfig(schema.metadata, config_path);
+   if (target.database_config) {
+      orderLikeConfig(schema.metadata, *target.database_config);
    }
-   const auto& table_schema = database.schema.tables.at(rhydb::schema::TableName{schema.table});
+   const auto& table_schema = database.schema.tables.at(table_name);
    if (table_schema->primary_key) {
       schema.primary_key = table_schema->primary_key->name;
    }
    return schema;
 }
 
+LapisTarget LapisTarget::unprefixed() {
+   LapisTarget target;
+   if (const char* config_path = std::getenv("LAPIS_SHIM_DATABASE_CONFIG")) {
+      target.database_config = config_path;
+   }
+   return target;
+}
+
+LapisTarget LapisTarget::forTable(const std::string& table) {
+   LapisTarget target{.table = table, .path_prefix = "/" + table};
+   if (const char* config_dir = std::getenv("LAPIS_SHIM_DATABASE_CONFIG_DIR")) {
+      const auto config_path = std::filesystem::path{config_dir} / table / "database_config.yaml";
+      if (std::filesystem::exists(config_path)) {
+         target.database_config = config_path.string();
+      }
+   }
+   return target;
+}
+
+std::string LapisTarget::instanceName() const {
+   if (!database_config) {
+      return "rhydb";
+   }
+   static std::mutex mutex;
+   static std::map<std::string, std::string> cache;
+   const std::lock_guard lock(mutex);
+   if (!cache.contains(*database_config)) {
+      const auto node = YAML::LoadFile(*database_config)["schema"]["instanceName"];
+      cache[*database_config] = node ? node.as<std::string>() : "rhydb";
+   }
+   return cache[*database_config];
+}
+
+bool isLapisTable(
+   rhydb::Database& database,
+   const std::string& table,
+   const rhydb::config::QueryOptions& options
+) {
+   if (table.empty() || !database.tables.contains(rhydb::schema::TableName{table})) {
+      return false;
+   }
+   if (table == rhydb::schema::REFERENCE_GENOMES_TABLE_NAME || table == rhydb::schema::LINEAGE_DEFINITIONS_TABLE_NAME || table == rhydb::initialize::Initializer::COLUMN_REFERENCES_TABLE_NAME) {
+      return false;
+   }
+   for (const auto& row :
+        runQuery(database, R"("lineage_definitions".project({"column_name"}))", options, "")) {
+      const auto lineage_table = row["column_name"].get<std::string>();
+      if (table == lineage_table || table == rhydb::initialize::lineageAliasTableName(lineage_table)) {
+         return false;
+      }
+   }
+   return true;
+}
+
 namespace {
 
-/// What the shim derives from a loaded database once, instead of on every request.
+/// What the shim derives from a loaded database once per table, instead of on every request.
 struct DatabaseState {
-   LapisSchema schema;
-   std::shared_ptr<ResultCache> cache;  // null if disabled
+   std::shared_ptr<const LapisSchema> schema;
+   std::shared_ptr<ResultCache> cache;  // shared by all tables of the database; null if disabled
 };
 
 const size_t DEFAULT_CACHE_BYTES = size_t{64} * 1024 * 1024;
@@ -278,15 +369,53 @@ bool isCacheable(const LapisRequest& request) {
    return !request.download_as_file && !(request.limit && *request.limit >= CACHE_MAX_LIMIT);
 }
 
-/// Everything that determines the payload: the query, and the request properties that select the
-/// output format. Compression is applied per response, so it is not part of the key.
-std::string cacheKey(
+DatabaseState databaseState(
+   ActiveDatabase& database_handle,
+   const std::shared_ptr<rhydb::Database>& database,
+   const rhydb::config::QueryOptions& options,
+   const std::string& request_id,
+   const LapisTarget& target
+) {
+   // The schema differs per table, the result cache is shared by the tables of a database (its
+   // keys name the table), so that its budget is per database however many tables it serves
+   static PerDatabase<const LapisSchema> schemas;
+   static PerDatabase<ResultCache> caches;
+   const bool is_active = database_handle.getActiveDatabase() == database;
+   const auto data_version = database->getDataVersionTimestamp().value;
+   auto schema = schemas.get(database, is_active, target.table, [&] {
+      SPDLOG_INFO(
+         "LAPIS shim: schema of table '{}' read for data version {}", target.table, data_version
+      );
+      return std::make_shared<const LapisSchema>(
+         introspectSchema(*database, options, request_id, target)
+      );
+   });
+   auto cache = caches.get(database, is_active, "", [&] {
+      const size_t cache_bytes = cacheBytes();
+      SPDLOG_INFO(
+         "LAPIS shim: result cache of {} bytes for data version {}", cache_bytes, data_version
+      );
+      return cache_bytes == 0 ? nullptr
+                              : std::make_shared<ResultCache>(
+                                   cache_bytes,
+                                   ResultCache::DEFAULT_MAX_ENTRY_BYTES,
+                                   16,
+                                   "of data version " + data_version
+                                );
+   });
+   return {.schema = std::move(schema), .cache = std::move(cache)};
+}
+
+}  // namespace
+
+std::string resultCacheKey(
+   const std::string& table,
    const LapisRequest& request,
    const std::string& accept,
    const std::string& query
 ) {
-   std::string key = endpointName(request.endpoint) + '\n' + request.data_format + '\n' + accept +
-                     '\n' + request.fasta_header_template + '\n';
+   std::string key = table + '\n' + endpointName(request.endpoint) + '\n' + request.data_format +
+                     '\n' + accept + '\n' + request.fasta_header_template + '\n';
    for (const auto& field : request.fields) {
       key += field + ',';
    }
@@ -297,34 +426,7 @@ std::string cacheKey(
    return key + '\n' + query;
 }
 
-std::shared_ptr<const DatabaseState> databaseState(
-   ActiveDatabase& database_handle,
-   const std::shared_ptr<rhydb::Database>& database,
-   const rhydb::config::QueryOptions& options,
-   const std::string& request_id
-) {
-   static PerDatabase<const DatabaseState> states;
-   const bool is_active = database_handle.getActiveDatabase() == database;
-   return states.get(database, is_active, [&] {
-      const auto data_version = database->getDataVersionTimestamp().value;
-      const size_t cache_bytes = cacheBytes();
-      SPDLOG_INFO(
-         "LAPIS shim: schema read, result cache of {} bytes for data version {}",
-         cache_bytes,
-         data_version
-      );
-      return std::make_shared<const DatabaseState>(DatabaseState{
-         .schema = introspectSchema(*database, options, request_id),
-         .cache = cache_bytes == 0 ? nullptr
-                                   : std::make_shared<ResultCache>(
-                                        cache_bytes,
-                                        ResultCache::DEFAULT_MAX_ENTRY_BYTES,
-                                        16,
-                                        "of data version " + data_version
-                                     ),
-      });
-   });
-}
+namespace {
 
 void addValue(Params& params, const std::string& key, std::optional<std::string> value) {
    for (auto& param : params) {
@@ -416,11 +518,13 @@ std::string utcNow() {
 LapisHandler::LapisHandler(
    std::shared_ptr<ActiveDatabase> database_handle,
    rhydb::config::QueryOptions query_options,
+   LapisTarget target,
    Endpoint endpoint,
    std::optional<std::string> route_sequence
 )
     : database_handle(std::move(database_handle)),
       query_options(query_options),
+      target(std::move(target)),
       endpoint(endpoint),
       route_sequence(std::move(route_sequence)) {}
 
@@ -491,20 +595,21 @@ void LapisHandler::handle(
    ResponseInfo info{
       .data_version = data_version,
       .request_id = request_id,
-      .request_info = instanceName() + " on " + request.getHost() + " at " + utcNow(),
+      .request_info = target.instanceName() + " on " + request.getHost() + " at " + utcNow(),
       .rhydb_version = std::string(database->getDatabaseInfo().version),
    };
 
    try {
       rethrowInvalidQueryAsBadRequest([&] {
-         const auto state = databaseState(*database_handle, database, query_options, request_id);
-         const auto& schema = state->schema;
+         const auto state =
+            databaseState(*database_handle, database, query_options, request_id, target);
+         const auto& schema = *state.schema;
          const std::string accept = request.has("Accept") ? request.get("Accept") : "";
          const RequestContext context{.route_sequence = route_sequence, .accept = accept};
          const auto lapis_request = parseRequest(endpoint, params, schema, context);
          const auto query = toSaneQl(lapis_request, schema);
-         const bool cacheable = state->cache != nullptr && isCacheable(lapis_request);
-         auto cached = cacheable ? state->cache->lookup(cacheKey(lapis_request, accept, query))
+         const bool cacheable = state.cache != nullptr && isCacheable(lapis_request);
+         auto cached = cacheable ? state.cache->lookup(resultCacheKey(target.table, lapis_request, accept, query))
                                  : ResultCache::Lookup{};
          const auto start = std::chrono::steady_clock::now();
          std::optional<rhydb::query_engine::QueryPlan> plan;
@@ -523,7 +628,7 @@ void LapisHandler::handle(
          if (cached.entry != nullptr) {
             body << cached.entry->payload;
          } else {
-            CapturingStream capture{body, state->cache ? state->cache->maxEntryBytes() : 0};
+            CapturingStream capture{body, state.cache ? state.cache->maxEntryBytes() : 0};
             std::ostream& out = cached.flight ? capture : static_cast<std::ostream&>(body);
             LapisWriter writer{lapis_request, schema, format, out};
             WriterSink sink{writer, *plan->results_schema};
@@ -546,7 +651,7 @@ void LapisHandler::handle(
       });
    } catch (const LapisNotFound&) {
       rethrowIfSent(response);
-      sendNotFound(request, response, instanceName());
+      sendNotFound(request, response, target.instanceName(), target.path_prefix);
    } catch (const LapisNotAcceptable& error) {
       rethrowIfSent(response);
       sendError(response, Poco::Net::HTTPResponse::HTTP_NOT_ACCEPTABLE, error.what(), info);
@@ -562,11 +667,13 @@ void LapisHandler::handle(
 LapisMetaHandler::LapisMetaHandler(
    std::shared_ptr<ActiveDatabase> database_handle,
    rhydb::config::QueryOptions query_options,
+   LapisTarget target,
    Kind kind,
    std::string column
 )
     : database_handle(std::move(database_handle)),
       query_options(query_options),
+      target(std::move(target)),
       kind(kind),
       column(std::move(column)) {}
 
@@ -607,7 +714,7 @@ void LapisMetaHandler::get(
    const ResponseInfo info{
       .data_version = data_version,
       .request_id = request_id,
-      .request_info = instanceName() + " on " + request.getHost() + " at " + utcNow(),
+      .request_info = target.instanceName() + " on " + request.getHost() + " at " + utcNow(),
       .rhydb_version = rhydb_version,
    };
    response.set("Lapis-Data-Version", data_version);
@@ -634,7 +741,10 @@ void LapisMetaHandler::get(
       case Kind::LINEAGE_DEFINITION: {
          const auto rows = runQuery(
             *database,
-            R"("lineage_definitions".filter("column_name" = )" + quoteString(column) +
+            R"("lineage_definitions".filter("column_name" = )" +
+               quoteString(rhydb::initialize::Initializer::preprocessedName(
+                  rhydb::schema::TableName{target.table}, column
+               )) +
                R"().project({"definition"}))",
             query_options,
             request_id
@@ -663,24 +773,14 @@ void LapisMetaHandler::get(
    response.sendBuffer(body.data(), body.size());
 }
 
-std::string instanceName() {
-   const char* config_path = std::getenv("LAPIS_SHIM_DATABASE_CONFIG");
-   if (config_path == nullptr) {
-      return "rhydb";
-   }
-   // The environment does not change while the process runs, so read the config once
-   static const std::string name = [&] {
-      const auto node = YAML::LoadFile(config_path)["schema"]["instanceName"];
-      return node ? node.as<std::string>() : "rhydb";
-   }();
-   return name;
-}
+LapisNotFoundHandler::LapisNotFoundHandler(LapisTarget target)
+    : target(std::move(target)) {}
 
 void LapisNotFoundHandler::handleRequest(
    Poco::Net::HTTPServerRequest& request,
    Poco::Net::HTTPServerResponse& response
 ) {
-   sendNotFound(request, response, instanceName());
+   sendNotFound(request, response, target.instanceName(), target.path_prefix);
 }
 
 }  // namespace rhydb_app::lapis

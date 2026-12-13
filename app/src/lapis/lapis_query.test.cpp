@@ -68,7 +68,7 @@ TEST(LapisQuery, filtersOfEveryType) {
           {"country.regex", {"^S"}},
           {"age.isNull", {"false"}}}
       ),
-      R"("data".filter(("country" = 'Côte d''Ivoire') && "date".between('2021-03-31'::date, '2022-06-03'::date) && ("age" = 42) && "qc_value" >= 0.5 && ("test_boolean_column" = true) && ("pangoLineage".lineage('B.1.1.7', includeSublineages:=true) || "pangoLineage".lineage('A', includeSublineages:=false)) && ("country".like('^S')) && isNotNull("age")).group(by:={}, aggs:={"count":=count()}))"
+      R"("data".filter(("country" = 'Côte d''Ivoire') && "date".between('2021-03-31'::date, '2022-06-03'::date) && ("age" = 42) && "qc_value" >= 0.5 && ("test_boolean_column" = true) && ("pangoLineage".in(cladeOf(lineageEdges("pangoLineage", "pangoLineage_aliases"), 'B.1.1.7')) || "pangoLineage".lineageFromTables('A', "pangoLineage", "pangoLineage_aliases", includeSublineages:=false)) && ("country".like('^S')) && isNotNull("age")).group(by:={}, aggs:={"count":=count()}))"
    );
 }
 
@@ -250,4 +250,45 @@ TEST(LapisQuery, fastaPlaceholders) {
    EXPECT_EQ(placeholders[0].offset, 1);
    EXPECT_EQ(placeholders[1].name, "b{c");
    EXPECT_EQ(placeholders[1].length, 5);
+}
+
+// A table other than `data` (here with a hyphenated name, as Loculus organism keys) has prefixed
+// lineage tables: the filter names them explicitly instead of using `lineage(...)`.
+TEST(LapisQuery, lineageFiltersOfAPrefixedTable) {
+   const LapisSchema schema{
+      .table = "ebola-sudan",
+      .primary_key = "accession",
+      .metadata =
+         {
+            {"accession", FieldType::STRING},
+            {"lineage", FieldType::STRING, true, "ebola-sudan_lineage"},
+         },
+      .nucleotide_sequences = {"main"},
+      .genes = {},
+   };
+   const auto query = toSaneQl(
+      parseRequest(Endpoint::AGGREGATED, {{"lineage", {"B.1*", "A", "C.*"}}}, schema), schema
+   );
+   EXPECT_EQ(
+      query,
+      R"("ebola-sudan".filter(("lineage".in(cladeOf(lineageEdges("ebola-sudan_lineage", "ebola-sudan_lineage_aliases"), 'B.1')) || "lineage".lineageFromTables('A', "ebola-sudan_lineage", "ebola-sudan_lineage_aliases", includeSublineages:=false) || "lineage".in(cladeOf(lineageEdges("ebola-sudan_lineage", "ebola-sudan_lineage_aliases"), 'C')))).group(by:={}, aggs:={"count":=count()}))"
+   );
+}
+
+TEST(LapisQuery, quotesHyphenatedTableNames) {
+   const LapisSchema schema{
+      .table = "cchf-multi-ref",
+      .primary_key = "accession",
+      .metadata = {{"accession", FieldType::STRING}},
+      .nucleotide_sequences = {"L", "M", "S"},
+      .genes = {"RdRp"},
+   };
+   EXPECT_EQ(
+      toSaneQl(parseRequest(Endpoint::DETAILS, {{"accession", {"x"}}}, schema), schema),
+      R"("cchf-multi-ref".filter(("accession" = 'x')).project({"accession"}))"
+   );
+   EXPECT_EQ(
+      toSaneQl(parseRequest(Endpoint::NUCLEOTIDE_INSERTIONS, {}, schema), schema),
+      R"("cchf-multi-ref".filter(true).insertions())"
+   );
 }

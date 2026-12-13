@@ -36,6 +36,10 @@ struct MetadataField {
    std::string name;
    FieldType type;
    bool is_lineage = false;
+   /// The lineage relation table of a lineage column (its alias table is
+   /// `<lineage_table>_aliases`). Preprocessing names it after the column, prefixed with `<table>_`
+   /// for a table other than `data`. Empty means the unprefixed column name.
+   std::string lineage_table;
 };
 
 struct LapisSchema {

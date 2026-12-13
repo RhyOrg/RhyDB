@@ -872,13 +872,14 @@ void EncodingStream::finish() {
 void sendNotFound(
    Poco::Net::HTTPServerRequest& request,
    Poco::Net::HTTPServerResponse& response,
-   const std::string& instance_name
+   const std::string& instance_name,
+   const std::string& path_prefix
 ) {
    response.setStatusAndReason(Poco::Net::HTTPResponse::HTTP_NOT_FOUND);
    const std::string accept = request.has("Accept") ? request.get("Accept") : "";
    std::string body;
    if (accept.contains("text/html")) {
-      const auto base = "http://" + request.getHost() + "/";
+      const auto base = "http://" + request.getHost() + path_prefix + "/";
       response.setContentType("text/html");
       body =
          "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n"

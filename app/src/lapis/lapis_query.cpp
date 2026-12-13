@@ -274,8 +274,18 @@ Expr renderGroup(const FilterGroup& group) {
                      lineage + "*'?"
                   );
                }
-               term = quoteIdentifier(column) + ".lineage(" + quoteString(lineage) +
-                      ", includeSublineages:=" + (sublineages ? "true" : "false") + ")";
+               // Not `column.lineage(...)`: that only finds the lineage tables of `data`, so
+               // name the lineage tables of this table explicitly.
+               const auto& lineages = field.lineage_table.empty() ? column : field.lineage_table;
+               const auto tables =
+                  quoteIdentifier(lineages) + ", " + quoteIdentifier(lineages + "_aliases");
+               if (sublineages) {
+                  term = quoteIdentifier(column) + ".in(cladeOf(lineageEdges(" + tables + "), " +
+                         quoteString(lineage) + "))";
+               } else {
+                  term = quoteIdentifier(column) + ".lineageFromTables(" + quoteString(lineage) +
+                         ", " + tables + ", includeSublineages:=false)";
+               }
             } else {
                term = equals(column, quoteString(*value));
             }

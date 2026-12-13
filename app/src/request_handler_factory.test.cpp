@@ -8,6 +8,8 @@
 #include "cors_policy.h"
 #include "health_handler.h"
 #include "info_handler.h"
+#include "lapis/lapis_handler.h"
+#include "lapis/lapis_openapi.h"
 #include "lineage_definition_handler.h"
 #include "manual_poco_mocks.test.h"
 #include "not_found_handler.h"
@@ -58,6 +60,28 @@ std::unique_ptr<RhyDBRequestHandlerFactory> createFactoryWithCors(
    runtime_config.api_options.cors_allowed_origins = cors_allowed_origins;
    return std::make_unique<RhyDBRequestHandlerFactory>(
       std::move(runtime_config), CorsPolicy::parse(cors_allowed_origins), handle
+   );
+}
+
+// A database with the tables `data` and `ebola-sudan`, both with a primary key column.
+std::unique_ptr<RhyDBRequestHandlerFactory> createFactoryWithTwoTables() {
+   auto handle = std::make_shared<rhydb_app::ActiveDatabase>();
+   rhydb::schema::DatabaseSchema schema;
+   for (const auto* table : {"data", "ebola-sudan"}) {
+      auto table_schema = std::make_shared<rhydb::schema::TableSchema>();
+      table_schema->primary_key = {.name = "primary_key", .type = rhydb::schema::DataType::STRING};
+      table_schema->column_metadata.emplace(
+         rhydb::schema::ColumnIdentifier{
+            .name = "primary_key",
+            .type = rhydb::schema::DataType::STRING,
+         },
+         std::make_shared<rhydb::storage::column::StringColumnMetadata>("primary_key")
+      );
+      schema.tables.emplace(rhydb::schema::TableName{table}, table_schema);
+   }
+   handle->setActiveDatabase(rhydb::Database(schema));
+   return std::make_unique<RhyDBRequestHandlerFactory>(
+      rhydb::config::RuntimeConfig::withDefaults(), std::nullopt, handle
    );
 }
 }  // namespace
@@ -230,4 +254,67 @@ TEST(RhyDBRequestHandlerFactory, routesToHealth) {
    auto handler = under_test->routeRequest(uri);
 
    assertHoldsHandlerType<rhydb_app::HealthHandler>(handler);
+}
+
+TEST(RhyDBRequestHandlerFactory, routesLapisRequestsUnderATablePrefix) {
+   auto under_test = createFactoryWithTwoTables();
+   for (const auto* path : {
+           "/ebola-sudan/sample/aggregated",
+           "/ebola-sudan/sample/details",
+           "/ebola-sudan/sample/alignedNucleotideSequences/L",
+           "/data/sample/aggregated",
+           "/sample/aggregated",
+        }) {
+      auto handler = under_test->routeRequest(Poco::URI(path));
+      assertHoldsHandlerType<rhydb_app::lapis::LapisHandler>(handler);
+   }
+   for (const auto* path : {
+           "/ebola-sudan/sample/info",
+           "/ebola-sudan/sample/lineageDefinition/lineage",
+           "/ebola-sudan/actuator/health",
+        }) {
+      auto handler = under_test->routeRequest(Poco::URI(path));
+      assertHoldsHandlerType<rhydb_app::lapis::LapisMetaHandler>(handler);
+   }
+   for (const auto* path : {
+           "/ebola-sudan",
+           "/ebola-sudan/",
+           "/ebola-sudan/api-docs",
+           "/ebola-sudan/api-docs.yaml",
+           "/ebola-sudan/swagger-ui/index.html",
+        }) {
+      auto handler = under_test->routeRequest(Poco::URI(path));
+      assertHoldsHandlerType<rhydb_app::lapis::LapisDocsHandler>(handler);
+   }
+}
+
+TEST(RhyDBRequestHandlerFactory, routesUnknownTablePrefixesToNotFoundHandler) {
+   auto under_test = createFactoryWithTwoTables();
+   for (const auto* path : {
+           "/ebola-zaire/sample/aggregated",
+           "/reference_genomes/sample/aggregated",
+           "/lineage_definitions/sample/details",
+           "/ebola-sudan/sample/unknownEndpoint",
+           "/ebola-sudan/query",
+           "/ebola-sudan/sample/aggregated/extra",
+        }) {
+      auto handler = under_test->routeRequest(Poco::URI(path));
+      assertHoldsHandlerType<rhydb_app::lapis::LapisNotFoundHandler>(handler);
+   }
+}
+
+TEST(RhyDBRequestHandlerFactory, returns503ForATablePrefixWhenDatabaseIsNotInitialized) {
+   rhydb_app::test::MockResponse response;
+   rhydb_app::test::MockRequest request(response);
+   request.setURI("/ebola-sudan/sample/aggregated");
+
+   auto handle = std::make_shared<rhydb_app::ActiveDatabase>();
+   RhyDBRequestHandlerFactory under_test{
+      rhydb::config::RuntimeConfig::withDefaults(), std::nullopt, handle
+   };
+
+   std::unique_ptr<Poco::Net::HTTPRequestHandler> handler{under_test.createRequestHandler(request)};
+   handler->handleRequest(request, response);
+
+   EXPECT_EQ(response.getStatus(), Poco::Net::HTTPResponse::HTTP_SERVICE_UNAVAILABLE);
 }

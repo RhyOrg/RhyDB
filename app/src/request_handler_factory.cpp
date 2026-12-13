@@ -23,6 +23,21 @@
 
 namespace rhydb_app {
 
+namespace {
+
+/// Answers 503 (through the ErrorRequestHandler) while no database is loaded.
+class UninitializedDatabaseHandler : public Poco::Net::HTTPRequestHandler {
+  public:
+   void handleRequest(
+      Poco::Net::HTTPServerRequest& /*request*/,
+      Poco::Net::HTTPServerResponse& /*response*/
+   ) override {
+      throw UninitializedDatabaseException();
+   }
+};
+
+}  // namespace
+
 RhyDBRequestHandlerFactory::RhyDBRequestHandlerFactory(
    rhydb::config::RuntimeConfig runtime_config,
    std::optional<CorsPolicy> cors_policy,
@@ -65,44 +80,8 @@ std::unique_ptr<Poco::Net::HTTPRequestHandler> RhyDBRequestHandlerFactory::route
    if (segments.size() == 2 && segments.at(0) == "lineageDefinition") {
       return std::make_unique<LineageDefinitionHandler>(database_handle, segments.at(1));
    }
-   static const std::map<std::string, lapis::LapisDocsHandler::Kind, std::less<>> DOCS = {
-      {"/", lapis::LapisDocsHandler::Kind::LANDING_PAGE},
-      {"/api-docs", lapis::LapisDocsHandler::Kind::API_DOCS_JSON},
-      {"/api-docs.yaml", lapis::LapisDocsHandler::Kind::API_DOCS_YAML},
-      {"/swagger-ui/index.html", lapis::LapisDocsHandler::Kind::SWAGGER_UI},
-   };
-   if (const auto docs = DOCS.find(path); docs != DOCS.end()) {
-      return std::make_unique<lapis::LapisDocsHandler>(
-         database_handle, runtime_config.query_options, docs->second
-      );
-   }
-   if (path == "/sample/info" || path == "/actuator/health") {
-      return std::make_unique<lapis::LapisMetaHandler>(
-         database_handle,
-         runtime_config.query_options,
-         path == "/sample/info" ? lapis::LapisMetaHandler::Kind::INFO
-                                : lapis::LapisMetaHandler::Kind::HEALTH
-      );
-   }
-   if (segments.size() == 3 && segments.at(0) == "sample" &&
-       segments.at(1) == "lineageDefinition") {
-      return std::make_unique<lapis::LapisMetaHandler>(
-         database_handle,
-         runtime_config.query_options,
-         lapis::LapisMetaHandler::Kind::LINEAGE_DEFINITION,
-         segments.at(2)
-      );
-   }
-   if ((segments.size() == 2 || segments.size() == 3) && segments.at(0) == "sample") {
-      const auto endpoint = lapis::LapisHandler::endpointFromName(segments.at(1));
-      if (endpoint && (segments.size() == 2 || lapis::isSequencesEndpoint(*endpoint))) {
-         return std::make_unique<lapis::LapisHandler>(
-            database_handle,
-            runtime_config.query_options,
-            *endpoint,
-            segments.size() == 3 ? std::optional{segments.at(2)} : std::nullopt
-         );
-      }
+   if (auto handler = routeLapisRequest(path, segments, lapis::LapisTarget::unprefixed())) {
+      return handler;
    }
    if (path == "/query") {
       return std::make_unique<QueryHandler>(database_handle, runtime_config.query_options);
@@ -116,7 +95,82 @@ std::unique_ptr<Poco::Net::HTTPRequestHandler> RhyDBRequestHandlerFactory::route
          admin_write_mutex
       );
    }
+   // `/<table>/...`: the LAPIS API of a user table of the database
+   if (!segments.empty()) {
+      const auto& table = segments.front();
+      auto target = lapis::LapisTarget::forTable(table);
+      std::string rest = std::string{path}.substr(1 + table.size());
+      if (rest.empty()) {
+         rest = "/";
+      }
+      const std::vector<std::string> rest_segments(segments.begin() + 1, segments.end());
+      std::shared_ptr<rhydb::Database> database;
+      try {
+         database = database_handle->getActiveDatabase();
+      } catch (const UninitializedDatabaseException&) {
+         // which tables exist is unknown yet: answer the LAPIS routes below a prefix with 503
+         if (rest != "/" && routeLapisRequest(rest, rest_segments, target)) {
+            return std::make_unique<UninitializedDatabaseHandler>();
+         }
+         return std::make_unique<lapis::LapisNotFoundHandler>();
+      }
+      if (lapis::isLapisTable(*database, table, runtime_config.query_options)) {
+         if (auto handler = routeLapisRequest(rest, rest_segments, target)) {
+            return handler;
+         }
+         return std::make_unique<lapis::LapisNotFoundHandler>(std::move(target));
+      }
+   }
    return std::make_unique<lapis::LapisNotFoundHandler>();
+}
+
+std::unique_ptr<Poco::Net::HTTPRequestHandler> RhyDBRequestHandlerFactory::routeLapisRequest(
+   std::string_view path,
+   const std::vector<std::string>& segments,
+   const lapis::LapisTarget& target
+) {
+   static const std::map<std::string, lapis::LapisDocsHandler::Kind, std::less<>> DOCS = {
+      {"/", lapis::LapisDocsHandler::Kind::LANDING_PAGE},
+      {"/api-docs", lapis::LapisDocsHandler::Kind::API_DOCS_JSON},
+      {"/api-docs.yaml", lapis::LapisDocsHandler::Kind::API_DOCS_YAML},
+      {"/swagger-ui/index.html", lapis::LapisDocsHandler::Kind::SWAGGER_UI},
+   };
+   if (const auto docs = DOCS.find(path); docs != DOCS.end()) {
+      return std::make_unique<lapis::LapisDocsHandler>(
+         database_handle, runtime_config.query_options, target, docs->second
+      );
+   }
+   if (path == "/sample/info" || path == "/actuator/health") {
+      return std::make_unique<lapis::LapisMetaHandler>(
+         database_handle,
+         runtime_config.query_options,
+         target,
+         path == "/sample/info" ? lapis::LapisMetaHandler::Kind::INFO
+                                : lapis::LapisMetaHandler::Kind::HEALTH
+      );
+   }
+   if (segments.size() == 3 && segments.at(0) == "sample" && segments.at(1) == "lineageDefinition") {
+      return std::make_unique<lapis::LapisMetaHandler>(
+         database_handle,
+         runtime_config.query_options,
+         target,
+         lapis::LapisMetaHandler::Kind::LINEAGE_DEFINITION,
+         segments.at(2)
+      );
+   }
+   if ((segments.size() == 2 || segments.size() == 3) && segments.at(0) == "sample") {
+      const auto endpoint = lapis::LapisHandler::endpointFromName(segments.at(1));
+      if (endpoint && (segments.size() == 2 || lapis::isSequencesEndpoint(*endpoint))) {
+         return std::make_unique<lapis::LapisHandler>(
+            database_handle,
+            runtime_config.query_options,
+            target,
+            *endpoint,
+            segments.size() == 3 ? std::optional{segments.at(2)} : std::nullopt
+         );
+      }
+   }
+   return nullptr;
 }
 
 }  // namespace rhydb_app

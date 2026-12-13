@@ -4,9 +4,11 @@
 #include <string>
 #include <vector>
 
+#include <Poco/URI.h>
 #include <yaml-cpp/yaml.h>
 
 #include "lapis/lapis_handler.h"
+#include "lapis/lapis_output.h"
 
 namespace rhydb_app::lapis {
 
@@ -407,11 +409,15 @@ Json componentSchemas(const LapisSchema& schema) {
 
 }  // namespace
 
-Json buildOpenApi(const LapisSchema& schema, const std::string& server_url) {
+Json buildOpenApi(
+   const LapisSchema& schema,
+   const std::string& server_url,
+   const std::string& instance_name
+) {
    Json spec{
       {"openapi", "3.1.0"},
       {"info",
-       {{"title", "LAPIS - " + instanceName()},
+       {{"title", "LAPIS - " + instance_name},
         {"version", "rhydb-lapis-shim"},
         {"description", "LAPIS API served by RhyDB"}}},
       {"servers", {{{"url", server_url}}}},
@@ -565,10 +571,12 @@ std::string swaggerUiPage(const std::string& title) {
 LapisDocsHandler::LapisDocsHandler(
    std::shared_ptr<ActiveDatabase> database_handle,
    rhydb::config::QueryOptions query_options,
+   LapisTarget target,
    Kind kind
 )
     : database_handle(std::move(database_handle)),
       query_options(query_options),
+      target(std::move(target)),
       kind(kind) {}
 
 void LapisDocsHandler::get(
@@ -576,17 +584,23 @@ void LapisDocsHandler::get(
    Poco::Net::HTTPServerResponse& response
 ) {
    std::string body;
-   const auto title = "LAPIS - " + instanceName();
+   const auto instance_name = target.instanceName();
+   const auto title = "LAPIS - " + instance_name;
    if (kind == Kind::SWAGGER_UI) {
       response.setContentType("text/html");
       body = swaggerUiPage(title);
    } else if (kind == Kind::LANDING_PAGE) {
+      // relative links; `/<table>` without trailing slash resolves them next to `<table>`
+      const auto path = Poco::URI(request.getURI()).getPath();
+      const auto base = !target.path_prefix.empty() && !path.ends_with('/')
+                           ? target.path_prefix.substr(1) + "/"
+                           : std::string{};
       const Json links{
-         {"Swagger UI", "swagger-ui/index.html"},
-         {"OpenAPI specification JSON", "api-docs"},
-         {"OpenAPI specification YAML", "api-docs.yaml"},
+         {"Swagger UI", base + "swagger-ui/index.html"},
+         {"OpenAPI specification JSON", base + "api-docs"},
+         {"OpenAPI specification YAML", base + "api-docs.yaml"},
          {"GitHub", "https://github.com/GenSpectrum/LAPIS"},
-         {"Instance name", instanceName()},
+         {"Instance name", instance_name},
       };
       const std::string accept = request.has("Accept") ? request.get("Accept") : "";
       if (accept.contains("text/html")) {
@@ -605,9 +619,15 @@ void LapisDocsHandler::get(
       }
    } else {
       const auto database = database_handle->getActiveDatabase();
-      const auto schema =
-         introspectSchema(*database, query_options, response.get("X-Request-Id"));
-      const auto spec = buildOpenApi(schema, "http://" + request.getHost());
+      LapisSchema schema;
+      try {
+         schema = introspectSchema(*database, query_options, response.get("X-Request-Id"), target);
+      } catch (const LapisNotFound&) {
+         sendNotFound(request, response, instance_name, target.path_prefix);
+         return;
+      }
+      const auto spec =
+         buildOpenApi(schema, "http://" + request.getHost() + target.path_prefix, instance_name);
       if (kind == Kind::API_DOCS_YAML) {
          YAML::Emitter emitter;
          emitter << toYaml(spec);
