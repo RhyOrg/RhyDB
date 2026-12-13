@@ -3,10 +3,13 @@
 #include <algorithm>
 #include <cstdlib>
 #include <ctime>
+#include <exception>
+#include <functional>
 #include <limits>
 #include <map>
 #include <set>
-#include <sstream>
+#include <streambuf>
+#include <string_view>
 #include <utility>
 #include <variant>
 
@@ -25,6 +28,7 @@
 #include "lapis/lapis_output.h"
 #include "lapis/per_database.h"
 #include "query_response.h"
+#include "response_body_stream.h"
 
 namespace rhydb_app::lapis {
 
@@ -34,7 +38,70 @@ namespace {
 
 const uint64_t TIMEOUT_IN_SECONDS = 120;
 
-std::vector<Json> runQuery(
+/// A query result is sent before it is complete once it outgrows this (see ResponseBodyStream).
+const size_t RESPONSE_BUFFER_LIMIT = size_t{1024} * 1024;
+
+/// Splits the NDJSON that RhyDB's sink writes into rows. An exception thrown while handling a row
+/// (e.g. the client went away) ends the rows; `finish()` rethrows it, as the stream swallows it.
+class NdjsonRows : public std::streambuf {
+   std::function<void(Json)> on_row;
+   std::string partial;
+   std::exception_ptr failure;
+
+   void flushLine() {
+      if (!partial.empty()) {
+         on_row(Json::parse(partial));
+         partial.clear();
+      }
+   }
+
+  protected:
+   std::streamsize xsputn(const char* data, std::streamsize count) override {
+      if (failure) {
+         return 0;
+      }
+      try {
+         const std::string_view text(data, static_cast<size_t>(count));
+         size_t start = 0;
+         for (size_t end = text.find('\n'); end != std::string_view::npos;
+              end = text.find('\n', start)) {
+            partial.append(text.substr(start, end - start));
+            flushLine();
+            start = end + 1;
+         }
+         partial.append(text.substr(start));
+      } catch (...) {
+         failure = std::current_exception();
+         return 0;
+      }
+      return count;
+   }
+
+   int_type overflow(int_type character) override {
+      if (traits_type::eq_int_type(character, traits_type::eof())) {
+         return traits_type::not_eof(character);
+      }
+      const char as_char = traits_type::to_char_type(character);
+      return xsputn(&as_char, 1) == 1 ? character : traits_type::eof();
+   }
+
+  public:
+   explicit NdjsonRows(std::function<void(Json)> on_row)
+       : on_row(std::move(on_row)) {}
+
+   void rethrowFailure() const {
+      if (failure) {
+         std::rethrow_exception(failure);
+      }
+   }
+
+   void finish() {
+      rethrowFailure();
+      flushLine();
+   }
+};
+
+rhydb::query_engine::QueryPlan planQuery(
    rhydb::Database& database,
    const std::string& query,
    const rhydb::config::QueryOptions& query_options,
@@ -46,20 +113,34 @@ std::vector<Json> runQuery(
    if (query_node == nullptr) {
       throw BadRequest("not a read query");
    }
-   auto plan = rhydb::query_engine::Planner::planQuery(
+   return rhydb::query_engine::Planner::planQuery(
       std::move(*query_node), database.tables, query_options, request_id
    );
-   std::ostringstream ndjson;
-   rhydb::query_engine::exec_node::NdjsonSink sink{&ndjson, plan.results_schema};
-   plan.executeAndWrite(sink, TIMEOUT_IN_SECONDS);
+}
 
-   std::vector<Json> rows;
-   std::istringstream lines(ndjson.str());
-   for (std::string line; std::getline(lines, line);) {
-      if (!line.empty()) {
-         rows.push_back(Json::parse(line));
-      }
+/// Runs the plan and hands each result row to `on_row` as soon as it is produced.
+void executeQuery(rhydb::query_engine::QueryPlan& plan, std::function<void(Json)> on_row) {
+   NdjsonRows rows{std::move(on_row)};
+   std::ostream ndjson{&rows};
+   rhydb::query_engine::exec_node::NdjsonSink sink{&ndjson, plan.results_schema};
+   try {
+      plan.executeAndWrite(sink, TIMEOUT_IN_SECONDS);
+   } catch (...) {
+      rows.rethrowFailure();
+      throw;
    }
+   rows.finish();
+}
+
+std::vector<Json> runQuery(
+   rhydb::Database& database,
+   const std::string& query,
+   const rhydb::config::QueryOptions& query_options,
+   const std::string& request_id
+) {
+   auto plan = planQuery(database, query, query_options, request_id);
+   std::vector<Json> rows;
+   executeQuery(plan, [&](Json row) { rows.push_back(std::move(row)); });
    return rows;
 }
 
@@ -234,6 +315,13 @@ Params paramsFromJson(const std::string& body) {
 
 namespace {
 
+/// Within a catch block: an error response is impossible once the response is sent.
+void rethrowIfSent(const Poco::Net::HTTPServerResponse& response) {
+   if (response.sent()) {
+      throw;
+   }
+}
+
 std::string utcNow() {
    const std::time_t now = std::time(nullptr);
    std::tm utc{};
@@ -328,33 +416,39 @@ void LapisHandler::handle(
    };
 
    try {
-      std::vector<Json> rows;
-      LapisRequest lapis_request;
-      std::shared_ptr<const DatabaseState> state;
       rethrowInvalidQueryAsBadRequest([&] {
-         state = databaseState(*database_handle, database, query_options, request_id);
+         const auto state = databaseState(*database_handle, database, query_options, request_id);
          const auto& schema = state->schema;
-         const RequestContext context{
-            .route_sequence = route_sequence,
-            .accept = request.has("Accept") ? request.get("Accept") : "",
-         };
-         lapis_request = parseRequest(endpoint, params, schema, context);
-         rows = runQuery(*database, toSaneQl(lapis_request, schema), query_options, request_id);
+         const std::string accept = request.has("Accept") ? request.get("Accept") : "";
+         const RequestContext context{.route_sequence = route_sequence, .accept = accept};
+         const auto lapis_request = parseRequest(endpoint, params, schema, context);
+         auto plan =
+            planQuery(*database, toSaneQl(lapis_request, schema), query_options, request_id);
+         response.set("Lapis-Data-Version", data_version);
+         const auto format = chooseOutput(lapis_request, accept);
+         // Nothing is sent before this point, so that an invalid request gets an error response.
+         // A failure while the result streams aborts the response (see ErrorRequestHandler).
+         const auto encoding = setBodyHeaders(request, response, lapis_request, format);
+         ResponseBodyStream network{request, response, RESPONSE_BUFFER_LIMIT};
+         EncodingStream body{network, encoding};
+         LapisWriter writer{lapis_request, schema, format, body};
+         executeQuery(plan, [&](Json row) { writer.writeRow(std::move(row)); });
+         writer.finish();
+         body << responseSuffix(format, info);
+         body.finish();
+         network.finish();
       });
-      response.set("Lapis-Data-Version", data_version);
-      if (isSequencesEndpoint(endpoint)) {
-         sendSequences(request, response, lapis_request, rows);
-      } else {
-         const auto table = toLapisTable(lapis_request, state->schema, std::move(rows));
-         sendTable(request, response, lapis_request, table, info);
-      }
    } catch (const LapisNotFound&) {
+      rethrowIfSent(response);
       sendNotFound(request, response, instanceName());
    } catch (const LapisNotAcceptable& error) {
+      rethrowIfSent(response);
       sendError(response, Poco::Net::HTTPResponse::HTTP_NOT_ACCEPTABLE, error.what(), info);
    } catch (const LapisBadRequest& error) {
+      rethrowIfSent(response);
       sendError(response, Poco::Net::HTTPResponse::HTTP_BAD_REQUEST, error.what(), info);
    } catch (const BadRequest& error) {
+      rethrowIfSent(response);
       sendError(response, Poco::Net::HTTPResponse::HTTP_BAD_REQUEST, error.what(), info);
    }
 }

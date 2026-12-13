@@ -1,12 +1,17 @@
 #pragma once
 
+#include <memory>
 #include <optional>
+#include <ostream>
+#include <streambuf>
 #include <string>
 #include <vector>
 
+#include <Poco/DeflatingStream.h>
 #include <Poco/Net/HTTPResponse.h>
 #include <Poco/Net/HTTPServerRequest.h>
 #include <Poco/Net/HTTPServerResponse.h>
+#include <zstd.h>
 #include <nlohmann/json.hpp>
 
 #include "lapis/lapis_query.h"
@@ -21,46 +26,109 @@ struct ResponseInfo {
    std::string rhydb_version;
 };
 
-/// A LAPIS result: rows plus the column order used for CSV/TSV.
-struct LapisTable {
-   std::vector<std::string> columns;
-   std::vector<nlohmann::ordered_json> rows;
-};
-
 /// The `info` object as JSON text.
 std::string infoJson(const ResponseInfo& info);
 
-/// Turns RhyDB's result rows into LAPIS' response records (assembled `mutation`/`insertion`
-/// strings, null `sequenceName` for single-segmented genomes, column order).
-LapisTable toLapisTable(
-   const LapisRequest& request,
-   const LapisSchema& schema,
-   std::vector<nlohmann::ordered_json> rows
-);
+/// How the result of a `/sample/<endpoint>` request is rendered, decided before the query runs.
+struct OutputFormat {
+   enum class Kind {
+      TABLE_JSON,  // {"data":[...],"info":{...}}
+      JSON_ARRAY,  // [...], for JSON downloads
+      DELIMITED,   // CSV or TSV
+      FASTA,
+      SEQUENCES_JSON,
+      SEQUENCES_NDJSON,
+   };
+   Kind kind = Kind::TABLE_JSON;
+   char delimiter = ',';
+   bool headers = true;
+   bool escaped = false;  // IANA TSV: escape newlines and tabs instead of quoting
+   std::string content_type;
+   std::string extension;
+};
 
-/// CSV/TSV with commons-csv DEFAULT quoting (as LAPIS), exposed for tests.
-std::string toDelimited(
-   const LapisTable& table,
-   char delimiter,
-   bool with_headers,
-   bool escaped = false
-);
+/// The format from `dataFormat`, else from the Accept header. Throws LapisNotAcceptable.
+OutputFormat chooseOutput(const LapisRequest& request, const std::string& accept);
 
-void sendTable(
-   Poco::Net::HTTPServerRequest& request,
+enum class Encoding { NONE, GZIP, ZSTD };
+
+/// Sets Content-Type, Content-Disposition and Content-Encoding as LAPIS does and returns how the
+/// body is to be encoded: the `compression` property makes the body a .gz/.zst file; otherwise
+/// Accept-Encoding gives Content-Encoding (zstd preferred), except for downloads.
+Encoding setBodyHeaders(
+   const Poco::Net::HTTPServerRequest& request,
    Poco::Net::HTTPServerResponse& response,
    const LapisRequest& lapis_request,
-   const LapisTable& table,
-   const ResponseInfo& info
+   const OutputFormat& format
 );
 
-/// FASTA / JSON array / NDJSON of the sequence endpoints.
-void sendSequences(
-   Poco::Net::HTTPServerRequest& request,
-   Poco::Net::HTTPServerResponse& response,
-   const LapisRequest& lapis_request,
-   const std::vector<nlohmann::ordered_json>& rows
-);
+/// Writes RhyDB's result rows as LAPIS records (assembled `mutation`/`insertion` strings, null
+/// `sequenceName` for single-segmented genomes, column order) in the chosen format, row by row.
+/// The constructor writes the opening (`[`, CSV header, ...), `finish()` the closing. For
+/// TABLE_JSON the closing stops before `info`, which `responseSuffix` adds.
+class LapisWriter {
+   const LapisRequest& request;
+   const LapisSchema& schema;
+   OutputFormat format;
+   std::ostream& out;
+   std::vector<std::string> columns;
+   std::string line;
+   bool first_row = true;
+
+   void writeRecord(const std::vector<nlohmann::ordered_json>& values);
+   [[nodiscard]] nlohmann::ordered_json lapisRecord(nlohmann::ordered_json row) const;
+
+  public:
+   LapisWriter(
+      const LapisRequest& request,
+      const LapisSchema& schema,
+      OutputFormat format,
+      std::ostream& out
+   );
+
+   void writeRow(nlohmann::ordered_json row);
+   void finish();
+};
+
+/// What follows the writer's output: `,"info":{...}}` for TABLE_JSON, else nothing.
+std::string responseSuffix(const OutputFormat& format, const ResponseInfo& info);
+
+/// Encodes what is written to it (gzip, zstd or not at all) into `sink`. `finish()` writes the end
+/// of the encoding. A zstd body of up to ZSTD_ONE_SHOT_LIMIT bytes is compressed in one call, as
+/// ZSTD_compress does (frame with content size); a larger one is compressed as a stream.
+class EncodingStream : public std::ostream {
+  public:
+   static constexpr size_t ZSTD_ONE_SHOT_LIMIT = size_t{1024} * 1024;
+
+  private:
+   class Buffer : public std::streambuf {
+     public:
+      std::ostream& sink;
+      Encoding encoding;
+      std::unique_ptr<Poco::DeflatingOutputStream> gzip;
+      // Set once the body outgrew the one-shot limit
+      std::unique_ptr<ZSTD_CCtx, size_t (*)(ZSTD_CCtx*)> zstd_context{nullptr, ZSTD_freeCCtx};
+      std::string pending;  // zstd input not yet compressed
+      std::string compressed;
+
+      Buffer(std::ostream& sink, Encoding encoding);
+
+      void compressPending(bool end);
+      void finish();
+
+     protected:
+      std::streamsize xsputn(const char* data, std::streamsize count) override;
+      int_type overflow(int_type character) override;
+   };
+
+   Buffer buffer;
+
+  public:
+   EncodingStream(std::ostream& sink, Encoding encoding);
+
+   /// Throws if a write failed.
+   void finish();
+};
 
 /// FASTA header from LAPIS' template: `{field}` (case-insensitive), `{.segment}`, `{.gene}`.
 std::string fillFastaHeader(
@@ -76,6 +144,7 @@ void sendNotFound(
    const std::string& instance_name
 );
 
+/// A LAPIS error response. Drops body headers set for a result that could not be sent.
 void sendError(
    Poco::Net::HTTPServerResponse& response,
    Poco::Net::HTTPResponse::HTTPStatus status,
