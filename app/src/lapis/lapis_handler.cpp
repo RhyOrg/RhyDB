@@ -5,7 +5,6 @@
 #include <ctime>
 #include <limits>
 #include <map>
-#include <mutex>
 #include <set>
 #include <sstream>
 #include <utility>
@@ -24,6 +23,7 @@
 
 #include "bad_request.h"
 #include "lapis/lapis_output.h"
+#include "lapis/per_database.h"
 #include "query_response.h"
 
 namespace rhydb_app::lapis {
@@ -144,6 +144,26 @@ LapisSchema introspectSchema(
 }
 
 namespace {
+
+/// What the shim derives from a loaded database once, instead of on every request.
+struct DatabaseState {
+   LapisSchema schema;
+};
+
+std::shared_ptr<const DatabaseState> databaseState(
+   ActiveDatabase& database_handle,
+   const std::shared_ptr<rhydb::Database>& database,
+   const rhydb::config::QueryOptions& options,
+   const std::string& request_id
+) {
+   static PerDatabase<const DatabaseState> states;
+   const bool is_active = database_handle.getActiveDatabase() == database;
+   return states.get(database, is_active, [&] {
+      return std::make_shared<const DatabaseState>(
+         DatabaseState{.schema = introspectSchema(*database, options, request_id)}
+      );
+   });
+}
 
 void addValue(Params& params, const std::string& key, std::optional<std::string> value) {
    for (auto& param : params) {
@@ -310,9 +330,10 @@ void LapisHandler::handle(
    try {
       std::vector<Json> rows;
       LapisRequest lapis_request;
-      LapisSchema schema;
+      std::shared_ptr<const DatabaseState> state;
       rethrowInvalidQueryAsBadRequest([&] {
-         schema = introspectSchema(*database, query_options, request_id);
+         state = databaseState(*database_handle, database, query_options, request_id);
+         const auto& schema = state->schema;
          const RequestContext context{
             .route_sequence = route_sequence,
             .accept = request.has("Accept") ? request.get("Accept") : "",
@@ -324,7 +345,7 @@ void LapisHandler::handle(
       if (isSequencesEndpoint(endpoint)) {
          sendSequences(request, response, lapis_request, rows);
       } else {
-         const auto table = toLapisTable(lapis_request, schema, std::move(rows));
+         const auto table = toLapisTable(lapis_request, state->schema, std::move(rows));
          sendTable(request, response, lapis_request, table, info);
       }
    } catch (const LapisNotFound&) {
@@ -447,14 +468,12 @@ std::string instanceName() {
    if (config_path == nullptr) {
       return "rhydb";
    }
-   static std::mutex mutex;
-   static std::map<std::string, std::string> cache;
-   const std::lock_guard lock(mutex);
-   if (!cache.contains(config_path)) {
+   // The environment does not change while the process runs, so read the config once
+   static const std::string name = [&] {
       const auto node = YAML::LoadFile(config_path)["schema"]["instanceName"];
-      cache[config_path] = node ? node.as<std::string>() : "rhydb";
-   }
-   return cache[config_path];
+      return node ? node.as<std::string>() : "rhydb";
+   }();
+   return name;
 }
 
 void LapisNotFoundHandler::handleRequest(
