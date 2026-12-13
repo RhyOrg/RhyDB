@@ -1,12 +1,14 @@
 #include "lapis/lapis_handler.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <ctime>
 #include <exception>
 #include <functional>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <streambuf>
 #include <string_view>
@@ -25,6 +27,7 @@
 #include <rhydb/query_engine/planner.h>
 
 #include "bad_request.h"
+#include "lapis/lapis_cache.h"
 #include "lapis/lapis_output.h"
 #include "lapis/per_database.h"
 #include "query_response.h"
@@ -229,7 +232,52 @@ namespace {
 /// What the shim derives from a loaded database once, instead of on every request.
 struct DatabaseState {
    LapisSchema schema;
+   std::shared_ptr<ResultCache> cache;  // null if disabled
 };
+
+const size_t DEFAULT_CACHE_BYTES = size_t{64} * 1024 * 1024;
+/// Results of downloads and of requests with a limit this large are not cached.
+const int CACHE_MAX_LIMIT = 5000;
+
+/// The result cache budget per database: env RHYDB_LAPIS_CACHE_BYTES, 0 disables the cache.
+size_t cacheBytes() {
+   static const size_t bytes = [] {
+      const char* value = std::getenv("RHYDB_LAPIS_CACHE_BYTES");
+      if (value == nullptr) {
+         return DEFAULT_CACHE_BYTES;
+      }
+      try {
+         return static_cast<size_t>(std::stoull(value));
+      } catch (const std::exception&) {
+         SPDLOG_WARN("Ignoring invalid RHYDB_LAPIS_CACHE_BYTES={}", value);
+         return DEFAULT_CACHE_BYTES;
+      }
+   }();
+   return bytes;
+}
+
+bool isCacheable(const LapisRequest& request) {
+   return !request.download_as_file && !(request.limit && *request.limit >= CACHE_MAX_LIMIT);
+}
+
+/// Everything that determines the payload: the query, and the request properties that select the
+/// output format. Compression is applied per response, so it is not part of the key.
+std::string cacheKey(
+   const LapisRequest& request,
+   const std::string& accept,
+   const std::string& query
+) {
+   std::string key = endpointName(request.endpoint) + '\n' + request.data_format + '\n' + accept +
+                     '\n' + request.fasta_header_template + '\n';
+   for (const auto& field : request.fields) {
+      key += field + ',';
+   }
+   key += '\n';
+   for (const auto& name : request.sequence_names) {
+      key += name + ',';
+   }
+   return key + '\n' + query;
+}
 
 std::shared_ptr<const DatabaseState> databaseState(
    ActiveDatabase& database_handle,
@@ -240,9 +288,23 @@ std::shared_ptr<const DatabaseState> databaseState(
    static PerDatabase<const DatabaseState> states;
    const bool is_active = database_handle.getActiveDatabase() == database;
    return states.get(database, is_active, [&] {
-      return std::make_shared<const DatabaseState>(
-         DatabaseState{.schema = introspectSchema(*database, options, request_id)}
+      const auto data_version = database->getDataVersionTimestamp().value;
+      const size_t cache_bytes = cacheBytes();
+      SPDLOG_INFO(
+         "LAPIS shim: schema read, result cache of {} bytes for data version {}",
+         cache_bytes,
+         data_version
       );
+      return std::make_shared<const DatabaseState>(DatabaseState{
+         .schema = introspectSchema(*database, options, request_id),
+         .cache = cache_bytes == 0 ? nullptr
+                                   : std::make_shared<ResultCache>(
+                                        cache_bytes,
+                                        ResultCache::DEFAULT_MAX_ENTRY_BYTES,
+                                        16,
+                                        "of data version " + data_version
+                                     ),
+      });
    });
 }
 
@@ -422,18 +484,37 @@ void LapisHandler::handle(
          const std::string accept = request.has("Accept") ? request.get("Accept") : "";
          const RequestContext context{.route_sequence = route_sequence, .accept = accept};
          const auto lapis_request = parseRequest(endpoint, params, schema, context);
-         auto plan =
-            planQuery(*database, toSaneQl(lapis_request, schema), query_options, request_id);
+         const auto query = toSaneQl(lapis_request, schema);
+         const bool cacheable = state->cache != nullptr && isCacheable(lapis_request);
+         auto cached = cacheable ? state->cache->lookup(cacheKey(lapis_request, accept, query))
+                                 : ResultCache::Lookup{};
+         const auto start = std::chrono::steady_clock::now();
+         std::optional<rhydb::query_engine::QueryPlan> plan;
+         if (cached.entry == nullptr) {
+            plan.emplace(planQuery(*database, query, query_options, request_id));
+         }
          response.set("Lapis-Data-Version", data_version);
          const auto format = chooseOutput(lapis_request, accept);
+         response.set("X-Lapis-Cache", !cacheable ? "bypass" : cached.entry ? "hit" : "miss");
          // Nothing is sent before this point, so that an invalid request gets an error response.
          // A failure while the result streams aborts the response (see ErrorRequestHandler).
          const auto encoding = setBodyHeaders(request, response, lapis_request, format);
          ResponseBodyStream network{request, response, RESPONSE_BUFFER_LIMIT};
          EncodingStream body{network, encoding};
-         LapisWriter writer{lapis_request, schema, format, body};
-         executeQuery(plan, [&](Json row) { writer.writeRow(std::move(row)); });
-         writer.finish();
+         if (cached.entry != nullptr) {
+            body << cached.entry->payload;
+         } else {
+            CapturingStream capture{body, state->cache ? state->cache->maxEntryBytes() : 0};
+            std::ostream& out = cached.flight ? capture : static_cast<std::ostream&>(body);
+            LapisWriter writer{lapis_request, schema, format, out};
+            executeQuery(*plan, [&](Json row) { writer.writeRow(std::move(row)); });
+            writer.finish();
+            if (cached.flight) {
+               const std::chrono::duration<double> seconds =
+                  std::chrono::steady_clock::now() - start;
+               cached.flight->complete(capture.captured(), seconds.count());
+            }
+         }
          body << responseSuffix(format, info);
          body.finish();
          network.finish();

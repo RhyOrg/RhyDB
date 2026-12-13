@@ -112,6 +112,7 @@ int mainWhichMayThrowExceptions(int argc, char** argv) {
 
    std::vector<std::string> env_allow_list;
    env_allow_list.emplace_back("RHYDB_PANIC");
+   env_allow_list.emplace_back("RHYDB_LAPIS_CACHE_BYTES");  // read by the LAPIS shim
    for (auto& field :
         rhydb::config::PreprocessingConfig::getConfigSpecification().attribute_specifications) {
       env_allow_list.emplace_back(
