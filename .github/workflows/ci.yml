@@ -221,6 +221,11 @@ jobs:
           echo "Using release version: $VERSION"
           echo "$VERSION" > release_version.txt
 
+      # Conan may rebuild the ASan-instrumented Debug dependencies from source here (e.g. when ConanCenter
+      # publishes a new recipe revision), which runs ASan programs. See the unitTests job for why.
+      - name: Reduce mmap ASLR entropy for ASan
+        run: sudo sysctl vm.mmap_rnd_bits=28
+
       - name: Build unit test image
         uses: docker/build-push-action@v7
         with:
@@ -496,6 +501,11 @@ jobs:
             echo "HEAD_SHA=${{ github.sha }}" >> $GITHUB_ENV
           fi
 
+      # Conan may rebuild the ASan-instrumented Debug dependencies from source here (e.g. when ConanCenter
+      # publishes a new recipe revision), which runs ASan programs. See the unitTests job for why.
+      - name: Reduce mmap ASLR entropy for ASan
+        run: sudo sysctl vm.mmap_rnd_bits=28
+
       - name: Run Python tests in Docker
         run: |
           docker run --rm \
@@ -531,6 +541,11 @@ jobs:
           else
             echo "HEAD_SHA=${{ github.sha }}" >> $GITHUB_ENV
           fi
+
+      # Conan may rebuild the ASan-instrumented Debug dependencies from source here (e.g. when ConanCenter
+      # publishes a new recipe revision), which runs ASan programs. See the unitTests job for why.
+      - name: Reduce mmap ASLR entropy for ASan
+        run: sudo sysctl vm.mmap_rnd_bits=28
 
       - name: Build wheels in Docker
         run: |
