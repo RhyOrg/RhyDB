@@ -142,7 +142,7 @@ jobs:
           push: true
           tags: ${{ env.DOCKER_DEPENDENCY_IMAGE_NAME }}:filehash-${{ env.DIR_HASH }}-${{ matrix.arch }}
           cache-from: type=gha,ref=dependency-image-cache-${{ matrix.arch }}-${{ hashFiles('conanfile.py', 'conan.lock', 'Dockerfile_dependencies') }}
-          cache-to: type=gha,mode=min,ref=dependency-image-cache-${{ hashFiles('conanfile.py', 'conan.lock', 'Dockerfile_dependencies') }}
+          cache-to: type=gha,mode=min,ref=dependency-image-cache-${{ matrix.arch }}-${{ hashFiles('conanfile.py', 'conan.lock', 'Dockerfile_dependencies') }}
 
       - name: Tag dependency image with commit hash
         run: |
