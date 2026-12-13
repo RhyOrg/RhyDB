@@ -14,9 +14,9 @@
 #include <Poco/Net/HTMLForm.h>
 #include <Poco/StreamCopier.h>
 #include <Poco/URI.h>
-#include <nlohmann/json.hpp>
-#include <yaml-cpp/yaml.h>
 #include <spdlog/spdlog.h>
+#include <yaml-cpp/yaml.h>
+#include <nlohmann/json.hpp>
 
 #include <rhydb/query_engine/command/write_command.h>
 #include <rhydb/query_engine/exec_node/ndjson_sink.h>
@@ -108,8 +108,9 @@ LapisSchema introspectSchema(
    const std::string& request_id
 ) {
    LapisSchema schema;
-   for (const auto& row :
-        runQuery(database, R"("reference_genomes".project({"name", "type"}))", options, request_id)) {
+   for (const auto& row : runQuery(
+           database, R"("reference_genomes".project({"name", "type"}))", options, request_id
+        )) {
       (row["type"] == "nucleotide" ? schema.nucleotide_sequences : schema.genes)
          .push_back(row["name"].get<std::string>());
    }
@@ -119,8 +120,9 @@ LapisSchema introspectSchema(
       sequence_columns.insert("unaligned_" + name);
    }
    std::set<std::string> lineage_columns;
-   for (const auto& row :
-        runQuery(database, R"("lineage_definitions".project({"column_name"}))", options, request_id)) {
+   for (const auto& row : runQuery(
+           database, R"("lineage_definitions".project({"column_name"}))", options, request_id
+        )) {
       lineage_columns.insert(row["column_name"].get<std::string>());
    }
    for (const auto& row : runQuery(database, R"("data".schema())", options, request_id)) {
@@ -163,8 +165,9 @@ std::optional<std::string> jsonScalar(const nlohmann::json& value) {
    if (value.is_object()) {  // orderBy {"field": x, "type": y}
       const auto field = value.find("field");
       const auto type = value.find("type");
-      if (field == value.end() || !field->is_string() ||
-          (type != value.end() && !type->is_string())) {
+      if (
+         field == value.end() || !field->is_string() || (type != value.end() && !type->is_string())
+      ) {
          throw LapisBadRequest(
             "Objects are only allowed in orderBy and need a string \"field\" (and optional "
             "\"type\": \"ascending\" or \"descending\")"
@@ -282,9 +285,7 @@ void LapisHandler::post(
          params = paramsFromJson(body);
       }
    } catch (const LapisBadRequest& error) {
-      const ResponseInfo info{
-         .request_id = response.get("X-Request-Id"), .request_info = utcNow()
-      };
+      const ResponseInfo info{.request_id = response.get("X-Request-Id"), .request_info = utcNow()};
       sendError(response, Poco::Net::HTTPResponse::HTTP_BAD_REQUEST, error.what(), info);
       return;
    }
@@ -356,8 +357,10 @@ Json lineageDefinitionToJson(const std::string& yaml_text) {
    for (const auto& entry : YAML::Load(yaml_text)) {
       Json lineage = Json::object();
       for (const auto* key : {"parents", "aliases"}) {
-         if (entry.second && entry.second.IsMap() && entry.second[key] && entry.second[key].IsSequence() &&
-             entry.second[key].size() > 0) {  // LAPIS omits empty lists (NON_EMPTY)
+         if (
+            entry.second && entry.second.IsMap() && entry.second[key] &&
+            entry.second[key].IsSequence() && entry.second[key].size() > 0
+         ) {  // LAPIS omits empty lists (NON_EMPTY)
             Json values = Json::array();
             for (const auto& value : entry.second[key]) {
                values.push_back(value.as<std::string>());

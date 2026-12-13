@@ -39,10 +39,14 @@ class LapisHandler : public RestResource {
    /// The endpoint for a `/sample/<name>` path segment, if the shim serves it.
    static std::optional<Endpoint> endpointFromName(std::string_view name);
 
-   void get(Poco::Net::HTTPServerRequest& request, Poco::Net::HTTPServerResponse& response)
-      override;
-   void post(Poco::Net::HTTPServerRequest& request, Poco::Net::HTTPServerResponse& response)
-      override;
+   void get(
+      Poco::Net::HTTPServerRequest& request,
+      Poco::Net::HTTPServerResponse& response
+   ) override;
+   void post(
+      Poco::Net::HTTPServerRequest& request,
+      Poco::Net::HTTPServerResponse& response
+   ) override;
 };
 
 /// `GET /sample/info` (LAPIS info object), `GET /actuator/health` (Spring-style status, for the
@@ -65,15 +69,19 @@ class LapisMetaHandler : public RestResource {
       std::string column = ""
    );
 
-   void get(Poco::Net::HTTPServerRequest& request, Poco::Net::HTTPServerResponse& response)
-      override;
+   void get(
+      Poco::Net::HTTPServerRequest& request,
+      Poco::Net::HTTPServerResponse& response
+   ) override;
 };
 
 /// Unknown URLs, answered like LAPIS (HTML page or problem+json).
 class LapisNotFoundHandler : public Poco::Net::HTTPRequestHandler {
   public:
-   void handleRequest(Poco::Net::HTTPServerRequest& request, Poco::Net::HTTPServerResponse& response)
-      override;
+   void handleRequest(
+      Poco::Net::HTTPServerRequest& request,
+      Poco::Net::HTTPServerResponse& response
+   ) override;
 };
 
 /// Metadata fields, sequences and primary key, read from the loaded database.

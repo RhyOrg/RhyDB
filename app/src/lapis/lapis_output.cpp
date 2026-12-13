@@ -14,11 +14,17 @@ using Json = nlohmann::ordered_json;
 namespace {
 
 const std::vector<std::string> MUTATION_COLUMNS = {
-   "mutation", "count", "coverage", "proportion", "sequenceName", "mutationFrom", "mutationTo", "position"
+   "mutation",
+   "count",
+   "coverage",
+   "proportion",
+   "sequenceName",
+   "mutationFrom",
+   "mutationTo",
+   "position"
 };
-const std::vector<std::string> INSERTION_COLUMNS = {
-   "insertion", "count", "insertedSymbols", "position", "sequenceName"
-};
+const std::vector<std::string> INSERTION_COLUMNS =
+   {"insertion", "count", "insertedSymbols", "position", "sequenceName"};
 const std::string REPORT_TO =
    "Please report to https://github.com/GenSpectrum/LAPIS/issues in case you encounter any "
    "unexpected issues. Please include the request ID and the requestInfo in your report.";
@@ -31,7 +37,11 @@ std::string text(const Json& value) {
    return value.is_string() ? value.get<std::string>() : value.dump();
 }
 
-LapisTable mutationsTable(const LapisRequest& request, const LapisSchema& schema, std::vector<Json> rows) {
+LapisTable mutationsTable(
+   const LapisRequest& request,
+   const LapisSchema& schema,
+   std::vector<Json> rows
+) {
    const bool nucleotide = request.endpoint == Endpoint::NUCLEOTIDE_MUTATIONS;
    auto requested = [&](const std::string& field) {
       return request.fields.empty() || contains(request.fields, field);
@@ -55,7 +65,8 @@ LapisTable mutationsTable(const LapisRequest& request, const LapisSchema& schema
          }
       }
       if (requested("sequenceName")) {
-         out["sequenceName"] = nucleotide && schema.isSingleSegmented() ? Json() : row["sequenceName"];
+         out["sequenceName"] =
+            nucleotide && schema.isSingleSegmented() ? Json() : row["sequenceName"];
       }
       for (const auto* field : {"mutationFrom", "mutationTo", "position"}) {
          if (requested(field)) {
@@ -67,7 +78,11 @@ LapisTable mutationsTable(const LapisRequest& request, const LapisSchema& schema
    return table;
 }
 
-LapisTable insertionsTable(const LapisRequest& request, const LapisSchema& schema, std::vector<Json> rows) {
+LapisTable insertionsTable(
+   const LapisRequest& request,
+   const LapisSchema& schema,
+   std::vector<Json> rows
+) {
    const bool null_sequence_name =
       request.endpoint == Endpoint::NUCLEOTIDE_INSERTIONS && schema.isSingleSegmented();
    LapisTable table{.columns = INSERTION_COLUMNS};
@@ -134,7 +149,6 @@ void appendField(
    out += '"';
 }
 
-
 enum class Format { JSON, CSV, TSV };
 
 struct FormatChoice {
@@ -143,7 +157,10 @@ struct FormatChoice {
    bool escaped = false;  // IANA TSV: escape newlines and tabs instead of quoting
 };
 
-FormatChoice chooseFormat(const Poco::Net::HTTPServerRequest& request, const std::string& data_format) {
+FormatChoice chooseFormat(
+   const Poco::Net::HTTPServerRequest& request,
+   const std::string& data_format
+) {
    if (data_format == "csv") {
       return {Format::CSV, true};
    }
@@ -243,7 +260,11 @@ std::string infoJson(const ResponseInfo& info) {
    return json.dump();
 }
 
-LapisTable toLapisTable(const LapisRequest& request, const LapisSchema& schema, std::vector<Json> rows) {
+LapisTable toLapisTable(
+   const LapisRequest& request,
+   const LapisSchema& schema,
+   std::vector<Json> rows
+) {
    switch (request.endpoint) {
       case Endpoint::NUCLEOTIDE_MUTATIONS:
       case Endpoint::AMINO_ACID_MUTATIONS:
@@ -354,7 +375,9 @@ std::string fillFastaHeader(
       }
       for (const auto& [key, value] : row.items()) {
          std::string lowered = key;
-         std::ranges::transform(lowered, lowered.begin(), [](unsigned char c) { return std::tolower(c); });
+         std::ranges::transform(lowered, lowered.begin(), [](unsigned char c) {
+            return std::tolower(c);
+         });
          if (lowered == name) {
             result += value.is_null() ? "" : text(value);
             break;
@@ -429,12 +452,12 @@ void sendNotFound(
    if (accept.contains("text/html")) {
       const auto base = "http://" + request.getHost() + "/";
       response.setContentType("text/html");
-      body = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n"
-             "    <title>LAPIS - Error 404</title>\n</head>\n<body>\n    <h1>LAPIS - " +
-             instance_name +
-             "</h1>\n    <h3>Page not found!</h3>\n    <div>\n        <a href=\"" + base +
-             "\">Back to landing page</a>\n    </div>\n    <div>\n        <a href=\"" + base +
-             "swagger-ui/index.html\">Visit our swagger-ui</a>\n    </div>\n</body>\n</html>";
+      body =
+         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n"
+         "    <title>LAPIS - Error 404</title>\n</head>\n<body>\n    <h1>LAPIS - " +
+         instance_name + "</h1>\n    <h3>Page not found!</h3>\n    <div>\n        <a href=\"" +
+         base + "\">Back to landing page</a>\n    </div>\n    <div>\n        <a href=\"" + base +
+         "swagger-ui/index.html\">Visit our swagger-ui</a>\n    </div>\n</body>\n</html>";
    } else {
       auto path = Poco::URI(request.getURI()).getPath();
       if (path.starts_with('/')) {
