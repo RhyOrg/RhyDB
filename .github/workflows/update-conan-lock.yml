@@ -27,12 +27,23 @@ jobs:
       # Pull requests opened with GITHUB_TOKEN do not trigger other workflows: close and reopen the
       # pull request to run CI on it.
       - name: Open pull request
-        uses: peter-evans/create-pull-request@v7
-        with:
-          branch: build/update-conan-lock
-          commit-message: "build(deps): update conan.lock"
-          title: "build(deps): update conan.lock"
-          body: |
-            `buildScripts/update-conan-lock --upgrade` resolved the Conan dependencies afresh. The diff of `conan.lock` shows which recipe revisions and transitive versions changed.
-          add-paths: conan.lock
-          delete-branch: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: build/update-conan-lock
+          TITLE: "build(deps): update conan.lock"
+        run: |
+          if git diff --quiet -- conan.lock; then
+            echo "conan.lock is up to date"
+            # Close a pull request left over from an earlier run.
+            gh pr close "$BRANCH" --delete-branch 2>/dev/null || true
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C "$BRANCH"
+          git commit -m "$TITLE" -- conan.lock
+          git push --force origin "$BRANCH"
+          if [ "$(gh pr view "$BRANCH" --json state --jq .state 2>/dev/null)" != OPEN ]; then
+            gh pr create --base main --head "$BRANCH" --title "$TITLE" \
+              --body '`buildScripts/update-conan-lock --upgrade` resolved the Conan dependencies afresh. The diff of `conan.lock` shows which recipe revisions and transitive versions changed.'
+          fi
