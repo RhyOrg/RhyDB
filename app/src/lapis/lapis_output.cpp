@@ -538,33 +538,9 @@ void LapisWriter::writeRow(Json row) {
          break;
       }
       case Kind::FASTA:
-         for (const auto& name : request.sequence_names) {
-            const auto column = sequenceColumn(request.endpoint, name);
-            if (!row.contains(column) || row[column].is_null()) {
-               continue;
-            }
-            out << '>' << fillFastaHeader(request.fasta_header_template, row, name) << '\n'
-                << row[column].get_ref<const std::string&>() << '\n';
-         }
-         break;
       case Kind::SEQUENCES_JSON:
-      case Kind::SEQUENCES_NDJSON: {
-         const std::string prefix = "unaligned_";
-         const bool strip = request.endpoint == Endpoint::UNALIGNED_NUCLEOTIDE_SEQUENCES;
-         Json record;
-         for (auto& [key, value] : row.items()) {
-            record[strip && key.starts_with(prefix) ? key.substr(prefix.size()) : key] =
-               std::move(value);
-         }
-         if (format.kind == Kind::SEQUENCES_JSON && !first) {
-            out << ',';
-         }
-         out << record.dump();
-         if (format.kind == Kind::SEQUENCES_NDJSON) {
-            out << '\n';
-         }
-         break;
-      }
+      case Kind::SEQUENCES_NDJSON:
+         throw std::logic_error("Sequences are written by writeBatch");
    }
 }
 
@@ -837,37 +813,6 @@ void EncodingStream::finish() {
    if (!buffer.sink) {
       throw std::runtime_error("Failed to write the complete response body");
    }
-}
-
-std::string fillFastaHeader(
-   const std::string& header_template,
-   const Json& row,
-   const std::string& sequence_name
-) {
-   std::string result;
-   size_t last = 0;
-   for (const auto& placeholder : fastaPlaceholders(header_template)) {
-      result.append(header_template, last, placeholder.offset - last);
-      last = placeholder.offset + placeholder.length;
-      auto name = placeholder.name;
-      std::ranges::transform(name, name.begin(), [](unsigned char c) { return std::tolower(c); });
-      if (name == ".segment" || name == ".gene") {
-         result += sequence_name;
-         continue;
-      }
-      for (const auto& [key, value] : row.items()) {
-         std::string lowered = key;
-         std::ranges::transform(lowered, lowered.begin(), [](unsigned char c) {
-            return std::tolower(c);
-         });
-         if (lowered == name) {
-            result += value.is_null() ? "" : text(value);
-            break;
-         }
-      }
-   }
-   result.append(header_template, last);
-   return result;
 }
 
 void sendNotFound(

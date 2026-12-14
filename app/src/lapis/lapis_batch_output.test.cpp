@@ -145,18 +145,16 @@ Table metadata() {
 }
 
 Table sequences(const std::string& prefix) {
-   std::vector<std::optional<std::string>> keys;
-   std::vector<std::optional<std::string>> first;
-   std::vector<std::optional<std::string>> second;
-   for (size_t i = 0; i < NASTY_STRINGS.size(); ++i) {
-      keys.push_back(NASTY_STRINGS[i]);
-      first.push_back(i % 3 == 0 ? std::nullopt : std::optional<std::string>(std::string(i, 'A')));
-      second.push_back(i % 2 == 0 ? std::optional<std::string>("ACGT-N") : std::nullopt);
-   }
+   using Strings = std::vector<std::optional<std::string>>;
    return table({
-      {"primaryKey", column<arrow::LargeStringBuilder>(arrow::large_utf8(), keys)},
-      {prefix + "L", column<arrow::LargeStringBuilder>(arrow::large_utf8(), first)},
-      {prefix + "S", column<arrow::LargeStringBuilder>(arrow::large_utf8(), second)},
+      {"primaryKey",
+       column<arrow::LargeStringBuilder>(arrow::large_utf8(), Strings{"a\"b", std::nullopt, "k"})},
+      {prefix + "L",
+       column<arrow::LargeStringBuilder>(
+          arrow::large_utf8(), Strings{"AC", std::nullopt, std::nullopt}
+       )},
+      {prefix + "S",
+       column<arrow::LargeStringBuilder>(arrow::large_utf8(), Strings{std::nullopt, "GG", "T"})},
    });
 }
 
@@ -258,34 +256,30 @@ TEST(LapisBatchOutput, metadataEqualsTheRowPathInEveryFormat) {
    }
 }
 
-TEST(LapisBatchOutput, sequencesEqualTheRowPathInEveryFormat) {
+TEST(LapisBatchOutput, sequencesInEveryFormat) {
+   const std::string records =
+      R"({"primaryKey":"a\"b","L":"AC","S":null},{"primaryKey":null,"L":null,"S":"GG"},)"
+      R"({"primaryKey":"k","L":null,"S":"T"})";
+   const std::string lines =
+      "{\"primaryKey\":\"a\\\"b\",\"L\":\"AC\",\"S\":null}\n"
+      "{\"primaryKey\":null,\"L\":null,\"S\":\"GG\"}\n"
+      "{\"primaryKey\":\"k\",\"L\":null,\"S\":\"T\"}\n";
+   const std::string fasta = ">a\"b|L|\nAC\n>|S|\nGG\n>k|S|\nT\n";
    for (const auto endpoint :
         {Endpoint::ALIGNED_NUCLEOTIDE_SEQUENCES, Endpoint::UNALIGNED_NUCLEOTIDE_SEQUENCES}) {
       const auto data =
          sequences(endpoint == Endpoint::UNALIGNED_NUCLEOTIDE_SEQUENCES ? "unaligned_" : "");
-      for (const auto sequences_format :
-           {SequencesFormat::FASTA, SequencesFormat::JSON, SequencesFormat::NDJSON}) {
-         for (const std::string header_template :
-              {"{primaryKey}", "{PRIMARYKEY}|{.segment}|{unknown}|{primaryKey}", "x{.gene}"}) {
-            const LapisRequest request{
-               .endpoint = endpoint,
-               .sequence_names = {"S", "L"},
-               .fasta_header_template = header_template,
-               .sequences_format = sequences_format,
-            };
-            EXPECT_EQ(
-               viaBatches(request, "", data, 2), [&] {
-                  // Two batches as two copies of the rows
-                  auto rows_request = request;
-                  const auto once = viaRows(rows_request, "", data);
-                  if (sequences_format == SequencesFormat::JSON) {
-                     return once.substr(0, once.size() - 1) + "," + once.substr(1);
-                  }
-                  return once + once;
-               }()
-            ) << header_template;
-         }
-      }
+      LapisRequest request{
+         .endpoint = endpoint,
+         .sequence_names = {"S", "L"},
+         .fasta_header_template = "{PRIMARYKEY}|{.segment}|{unknown}",
+      };
+      // Two batches, to cover the separators between them
+      EXPECT_EQ(viaBatches(request, "", data, 2), fasta + fasta);
+      request.sequences_format = SequencesFormat::JSON;
+      EXPECT_EQ(viaBatches(request, "", data, 2), "[" + records + "," + records + "]");
+      request.sequences_format = SequencesFormat::NDJSON;
+      EXPECT_EQ(viaBatches(request, "", data, 2), lines + lines);
    }
 }
 

@@ -71,8 +71,10 @@ Encoding setBodyHeaders(
 /// The constructor writes the opening (`[`, CSV header, ...), `finish()` the closing. For
 /// TABLE_JSON the closing stops before `info`, which `responseSuffix` adds.
 ///
-/// `writeBatch` formats result batches straight from their Arrow columns; it gives the same bytes
-/// as `writeRow` on the rows that NdjsonSink would write for the batch.
+/// `writeBatch` formats result batches straight from their Arrow columns. `writeRow` writes one
+/// JSON record, for the mutation and insertion records that are assembled per row; it supports
+/// only the table formats (JSON, CSV, TSV) and gives the same bytes as `writeBatch` for a row with
+/// the same values (pinned by the LapisBatchOutput tests).
 class LapisWriter {
    const LapisRequest& request;
    const LapisSchema& schema;
@@ -154,13 +156,6 @@ class EncodingStream : public std::ostream {
    /// Throws if a write failed.
    void finish();
 };
-
-/// FASTA header from LAPIS' template: `{field}` (case-insensitive), `{.segment}`, `{.gene}`.
-std::string fillFastaHeader(
-   const std::string& header_template,
-   const nlohmann::ordered_json& row,
-   const std::string& sequence_name
-);
 
 /// LAPIS' 404: an HTML page with links if the client accepts HTML, else problem+json.
 void sendNotFound(

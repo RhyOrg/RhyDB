@@ -13,6 +13,8 @@
 #include <Poco/InflatingStream.h>
 #include <Poco/Net/HTTPMessage.h>
 #include <Poco/StreamCopier.h>
+#include <arrow/api.h>
+#include <arrow/compute/exec.h>
 #include <gtest/gtest.h>
 #include <zstd.h>
 
@@ -39,6 +41,67 @@ const ResponseInfo INFO{
    .rhydb_version = "v"
 };
 
+/// The rows as one Arrow batch: columns from the first row's keys, typed by their values.
+std::pair<std::shared_ptr<arrow::Schema>, arrow::compute::ExecBatch> batchOf(
+   const std::vector<Json>& rows
+) {
+   arrow::FieldVector fields;
+   std::vector<arrow::Datum> columns;
+   for (const auto& [key, ignored] : rows.front().items()) {
+      Json::value_t type = Json::value_t::null;
+      for (const auto& row : rows) {
+         if (!row.at(key).is_null()) {
+            type = row.at(key).type();
+         }
+      }
+      std::shared_ptr<arrow::Array> array;
+      auto build = [&](auto builder, auto append) {
+         for (const auto& row : rows) {
+            const auto& value = row.at(key);
+            EXPECT_TRUE((value.is_null() ? builder.AppendNull() : append(builder, value)).ok());
+         }
+         array = builder.Finish().ValueOrDie();
+      };
+      switch (type) {
+         case Json::value_t::number_integer:
+         case Json::value_t::number_unsigned:
+            build(arrow::Int64Builder{}, [](auto& builder, const Json& value) {
+               return builder.Append(value.get<int64_t>());
+            });
+            break;
+         case Json::value_t::number_float:
+            build(arrow::DoubleBuilder{}, [](auto& builder, const Json& value) {
+               return builder.Append(value.get<double>());
+            });
+            break;
+         default:
+            build(arrow::LargeStringBuilder{}, [](auto& builder, const Json& value) {
+               return builder.Append(value.get<std::string>());
+            });
+            break;
+      }
+      fields.push_back(arrow::field(key, array->type()));
+      columns.emplace_back(array);
+   }
+   const auto length = static_cast<int64_t>(rows.size());
+   return {arrow::schema(fields), arrow::compute::ExecBatch(std::move(columns), length)};
+}
+
+/// Writes rows as the handler does: assembled records per row, everything else as batches.
+void writeRows(LapisWriter& writer, const LapisRequest& request, const std::vector<Json>& rows) {
+   const bool assembled = request.endpoint != Endpoint::DETAILS &&
+                          request.endpoint != Endpoint::AGGREGATED &&
+                          !rhydb_app::lapis::isSequencesEndpoint(request.endpoint);
+   if (assembled) {
+      for (const auto& row : rows) {
+         writer.writeRow(row);
+      }
+   } else if (!rows.empty()) {
+      const auto [schema, batch] = batchOf(rows);
+      EXPECT_TRUE(writer.writeBatch(batch, *schema).ok());
+   }
+}
+
 std::string render(
    const LapisRequest& request,
    const LapisSchema& schema,
@@ -51,9 +114,7 @@ std::string render(
    // Without timed flushes, so that the bytes do not depend on timing
    EncodingStream body{out, encoding, std::nullopt};
    LapisWriter writer{request, schema, format, body};
-   for (const auto& row : rows) {
-      writer.writeRow(row);
-   }
+   writeRows(writer, request, rows);
    writer.finish();
    body << rhydb_app::lapis::responseSuffix(format, INFO);
    body.finish();
@@ -121,7 +182,7 @@ TEST(LapisOutput, csvQuotesLikeCommonsCsv) {
    const std::vector<Json> rows = {
       Json{{"a", "x,y"}, {"b", nullptr}},
       Json{{"a", ""}, {"b", "#c"}},
-      Json{{"a", "q\""}, {"b", 1}},
+      Json{{"a", "q\""}, {"b", "1"}},
    };
    EXPECT_EQ(render(request, schema(), rows), "a,b\n\"x,y\",\n\"\",\"#c\"\n\"q\"\"\",1\n");
    LapisRequest escaped{
@@ -133,10 +194,13 @@ TEST(LapisOutput, csvQuotesLikeCommonsCsv) {
 }
 
 TEST(LapisOutput, fastaHeaderTemplate) {
-   const Json row{{"primaryKey", "k1"}, {"country", nullptr}, {"S", "MFV"}};
-   EXPECT_EQ(
-      rhydb_app::lapis::fillFastaHeader("{primaryKey}|{Country}|{.gene}", row, "S"), "k1||S"
-   );
+   const LapisRequest request{
+      .endpoint = Endpoint::ALIGNED_AMINO_ACID_SEQUENCES,
+      .sequence_names = {"S"},
+      .fasta_header_template = "{primaryKey}|{Country}|{.gene}|{unknown}{PRIMARYKEY}",
+   };
+   const std::vector<Json> rows = {Json{{"primaryKey", "k1"}, {"country", nullptr}, {"S", "MFV"}}};
+   EXPECT_EQ(render(request, schema(), rows), ">k1||S|k1\nMFV\n");
 }
 
 TEST(LapisOutput, jsonTablesSpliceTheInfoAfterTheData) {
@@ -288,7 +352,7 @@ StreamedBody sendThroughNetwork(
       EncodingStream body{network, encoding};
       LapisWriter writer{lapis_request, schema(), format, body};
       for (const auto& row : rows) {
-         writer.writeRow(row);
+         writeRows(writer, lapis_request, {row});
          std::this_thread::sleep_for(pause);
          result.sent_after_row.push_back(static_cast<size_t>(response.out_stream.tellp()));
       }
