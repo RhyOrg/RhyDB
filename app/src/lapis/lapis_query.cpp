@@ -6,6 +6,7 @@
 #include <map>
 #include <set>
 
+#include <fast_float/fast_float.h>
 #include <re2/re2.h>
 
 namespace rhydb_app::lapis {
@@ -133,7 +134,8 @@ int parseInt(const std::string& value, const std::string& what) {
 
 double parseDouble(const std::string& value, const std::string& what) {
    double result = 0;
-   const auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), result);
+   // fast_float instead of std::from_chars: libc++ (macOS) lacks floating-point from_chars
+   const auto [ptr, ec] = fast_float::from_chars(value.data(), value.data() + value.size(), result);
    if (ec != std::errc{} || ptr != value.data() + value.size()) {
       throw LapisBadRequest(what + " '" + value + "' is not a valid float");
    }
