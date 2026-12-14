@@ -283,6 +283,28 @@ TEST(LapisBatchOutput, sequencesInEveryFormat) {
    }
 }
 
+TEST(LapisBatchOutput, datesEqualTheRowPath) {
+   // 1970-01-01, 1969-12-31, 2000-02-29, 1900-02-28, 0001-01-01, 0000-01-01, year -1, 9999-12-31,
+   // 10000-01-01
+   const std::vector<std::optional<int32_t>> days = {
+      0,
+      -1,
+      11016,
+      -25509,
+      -719162,
+      -719528,
+      -719529,
+      2932896,
+      2932897,
+      std::nullopt,
+   };
+   const auto data = table({{"date", column<arrow::Date32Builder>(arrow::date32(), days)}});
+   for (const std::string data_format : {"", "tsv"}) {
+      const LapisRequest request{.endpoint = Endpoint::DETAILS, .data_format = data_format};
+      EXPECT_EQ(viaBatches(request, "", data), viaRows(request, "", data));
+   }
+}
+
 TEST(LapisBatchOutput, mutationsAreAssembledAsInTheRowPath) {
    const auto data = mutations();
    for (const auto endpoint : {Endpoint::NUCLEOTIDE_MUTATIONS, Endpoint::AMINO_ACID_MUTATIONS}) {

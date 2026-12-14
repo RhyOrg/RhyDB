@@ -1,6 +1,7 @@
 #include "lapis/lapis_output.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <cmath>
@@ -121,6 +122,28 @@ std::vector<std::string> tableColumns(const LapisRequest& request, const LapisSc
    return columns;
 }
 
+/// A set of characters, to find any of them in a field with one table lookup per character.
+class CharacterSet {
+   std::array<bool, 256> members{};
+
+  public:
+   CharacterSet(std::initializer_list<char> characters) {
+      for (const char character : characters) {
+         members.at(static_cast<unsigned char>(character)) = true;
+      }
+   }
+
+   [[nodiscard]] bool foundIn(std::string_view text) const {
+      return std::ranges::any_of(text, [this](char character) {
+         return members[static_cast<unsigned char>(character)];
+      });
+   }
+};
+
+const CharacterSet CSV_QUOTED = {'\n', '\r', '"', ','};
+const CharacterSet TSV_QUOTED = {'\n', '\r', '"', '\t'};
+const CharacterSet TSV_ESCAPED = {'\n', '\t'};
+
 /// commons-csv QuoteMode.MINIMAL as used by CSVFormat.DEFAULT.
 void appendField(
    std::string& out,
@@ -130,6 +153,10 @@ void appendField(
    bool escaped
 ) {
    if (escaped) {
+      if (!TSV_ESCAPED.foundIn(field)) {
+         out += field;
+         return;
+      }
       for (const char character : field) {
          if (character == '\n') {
             out += "\\n";
@@ -149,10 +176,7 @@ void appendField(
    } else if (static_cast<unsigned char>(field.back()) <= ' ') {
       quote = true;
    } else {
-      quote = std::ranges::any_of(field, [delimiter](char character) {
-         return character == '\n' || character == '\r' || character == '"' ||
-                character == delimiter;
-      });
+      quote = (delimiter == '\t' ? TSV_QUOTED : CSV_QUOTED).foundIn(field);
    }
    if (!quote) {
       out += field;
@@ -166,6 +190,39 @@ void appendField(
       out += character;
    }
    out += '"';
+}
+
+/// `YYYY-MM-DD` as rhydb::common::date32ToString writes it, without its formatting overhead for
+/// years 0 to 9999 (days-to-civil conversion from
+/// https://howardhinnant.github.io/date_algorithms.html).
+void writeDate(int32_t days_since_epoch, std::string& out) {
+   const int64_t z = int64_t{days_since_epoch} + 719468;
+   const int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+   const int64_t day_of_era = z - era * 146097;
+   const int64_t year_of_era =
+      (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365;
+   const int64_t day_of_year =
+      day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+   const int64_t shifted_month = (5 * day_of_year + 2) / 153;
+   const int64_t day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+   const int64_t month = shifted_month < 10 ? shifted_month + 3 : shifted_month - 9;
+   const int64_t year = year_of_era + era * 400 + (month <= 2 ? 1 : 0);
+   if (year < 0 || year > 9999) {
+      out = rhydb::common::date32ToString(days_since_epoch);
+      return;
+   }
+   out.resize(10);
+   auto digits = [&](size_t position, int64_t value, int count) {
+      for (int i = count - 1; i >= 0; --i) {
+         out[position + static_cast<size_t>(i)] = static_cast<char>('0' + value % 10);
+         value /= 10;
+      }
+   };
+   digits(0, year, 4);
+   out[4] = '-';
+   digits(5, month, 2);
+   out[7] = '-';
+   digits(8, day, 2);
 }
 
 /// Null is printed unquoted as "".
@@ -202,24 +259,23 @@ bool isSupported(arrow::Type::type type) {
 /// A column of a result batch, as read by `writeBatch`.
 struct BatchColumn {
    std::shared_ptr<arrow::Array> array;
+   arrow::Type::type type = array->type_id();
 
    [[nodiscard]] bool isNull(int64_t row) const {
       return array->IsNull(row) || (isFloat() && !std::isfinite(floatValue(row)));
    }
 
    [[nodiscard]] bool isFloat() const {
-      return array->type_id() == arrow::Type::DOUBLE || array->type_id() == arrow::Type::FLOAT;
+      return type == arrow::Type::DOUBLE || type == arrow::Type::FLOAT;
    }
 
    [[nodiscard]] double floatValue(int64_t row) const {
-      return array->type_id() == arrow::Type::DOUBLE
-                ? static_cast<const arrow::DoubleArray&>(*array).Value(row)
-                : static_cast<const arrow::FloatArray&>(*array).Value(row);
+      return type == arrow::Type::DOUBLE ? static_cast<const arrow::DoubleArray&>(*array).Value(row)
+                                         : static_cast<const arrow::FloatArray&>(*array).Value(row);
    }
 
    /// Strings, dates and binary values are JSON strings, the others are JSON literals.
    [[nodiscard]] bool isString() const {
-      const auto type = array->type_id();
       return type == arrow::Type::LARGE_STRING || type == arrow::Type::DATE32 ||
              type == arrow::Type::LARGE_BINARY;
    }
@@ -227,12 +283,12 @@ struct BatchColumn {
    /// The value of a non-null row as `text(Json)` gives it for the parsed NDJSON value: strings
    /// unquoted, numbers and booleans as JSON. Points into the array or into `scratch`.
    [[nodiscard]] std::string_view text(int64_t row, std::string& scratch) const {
-      switch (array->type_id()) {
+      switch (type) {
          case arrow::Type::LARGE_STRING:
             return static_cast<const arrow::LargeStringArray&>(*array).GetView(row);
          case arrow::Type::INT32:
          case arrow::Type::INT64: {
-            const int64_t value = array->type_id() == arrow::Type::INT32
+            const int64_t value = type == arrow::Type::INT32
                                      ? static_cast<const arrow::Int32Array&>(*array).Value(row)
                                      : static_cast<const arrow::Int64Array&>(*array).Value(row);
             scratch.resize(24);
@@ -246,9 +302,7 @@ struct BatchColumn {
             scratch = Json(floatValue(row)).dump();
             return scratch;
          case arrow::Type::DATE32:
-            scratch = rhydb::common::date32ToString(
-               static_cast<const arrow::Date32Array&>(*array).Value(row)
-            );
+            writeDate(static_cast<const arrow::Date32Array&>(*array).Value(row), scratch);
             return scratch;
          case arrow::Type::LARGE_BINARY:
             scratch = rhydb::encodeBase64(
@@ -290,7 +344,7 @@ struct BatchColumn {
       if (isNull(row)) {
          return nullptr;
       }
-      switch (array->type_id()) {
+      switch (type) {
          case arrow::Type::INT32:
          case arrow::Type::INT64:
             return Json::parse(text(row, scratch));
