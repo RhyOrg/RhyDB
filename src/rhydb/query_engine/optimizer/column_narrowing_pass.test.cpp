@@ -19,6 +19,7 @@
 #include "rhydb/query_engine/operators/project_node.h"
 #include "rhydb/query_engine/operators/table_scan_node.h"
 #include "rhydb/query_engine/operators/union_all_node.h"
+#include "rhydb/query_engine/operators/with_ordinality_node.h"
 #include "rhydb/query_engine/order_by_field.h"
 #include "rhydb/query_engine/scalar_expressions/field_ref.h"
 #include "rhydb/query_engine/scalar_expressions/literal.h"
@@ -91,6 +92,9 @@ operators::TableScanNode& leafScan(operators::QueryNode& node) {
    }
    if (auto* map = dynamic_cast<operators::MapNode*>(&node)) {
       return leafScan(*map->child);
+   }
+   if (auto* ordinality = dynamic_cast<operators::WithOrdinalityNode*>(&node)) {
+      return leafScan(*ordinality->child);
    }
    throw std::logic_error("unexpected node type in leafScan");
 }
@@ -198,6 +202,37 @@ TEST(ColumnNarrowingPassAggregate, countStarWithNoGroupByNeedsNoColumns) {
    // COUNT(*) with no group-by needs no columns at all: the scan drives rows off the row-id bitmap
    // and emits zero-column batches.
    EXPECT_THAT(scanSchema(leafScan(*agg)), ::testing::IsEmpty());
+}
+
+// --- WithOrdinalityNode -> TableScanNode ---
+
+TEST(ColumnNarrowingPassWithOrdinality, dropsOrdinalityColumnFromRequiredBeforeRecursing) {
+   auto scan = makeScan({col("a"), col("b")});
+   operators::QueryNodePtr node =
+      std::make_unique<operators::WithOrdinalityNode>(std::move(scan), "ordinality");
+
+   // "ordinality" is produced by the node itself, so it must not be forwarded to the child; "a" is.
+   ColumnNarrowingPass pass({col("a"), colWithType("ordinality", DataType::INT64)});
+   if (auto new_node = operators::visit(*node, pass)) {
+      node = std::move(new_node);
+   }
+
+   EXPECT_THAT(scanSchema(leafScan(*node)), ::testing::ElementsAre(col("a")));
+   EXPECT_NE(dynamic_cast<operators::WithOrdinalityNode*>(node.get()), nullptr);
+}
+
+TEST(ColumnNarrowingPassWithOrdinality, dropsNodeWhenOrdinalityNotRequired) {
+   auto scan = makeScan({col("a")});
+   operators::QueryNodePtr node =
+      std::make_unique<operators::WithOrdinalityNode>(std::move(scan), "ordinality");
+
+   ColumnNarrowingPass pass({col("a")});
+   if (auto new_node = operators::visit(*node, pass)) {
+      node = std::move(new_node);
+   }
+
+   // Nobody needs the ordinality column, so the node is removed and the child takes its place.
+   EXPECT_NE(dynamic_cast<operators::TableScanNode*>(node.get()), nullptr);
 }
 
 // --- OrderByNode -> TableScanNode ---

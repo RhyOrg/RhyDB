@@ -68,6 +68,8 @@ std::string_view nodeKindToString(NodeKind kind) {
          return "BitmapAggregation";
       case NodeKind::TRANSITIVE_CLOSURE:
          return "TransitiveClosure";
+      case NodeKind::WITH_ORDINALITY:
+         return "WithOrdinality";
    }
    RHYDB_UNREACHABLE();
 }
