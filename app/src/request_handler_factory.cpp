@@ -96,32 +96,49 @@ std::unique_ptr<Poco::Net::HTTPRequestHandler> RhyDBRequestHandlerFactory::route
       );
    }
    // `/<table>/...`: the LAPIS API of a user table of the database
-   if (!segments.empty()) {
-      const auto& table = segments.front();
-      auto target = lapis::LapisTarget::forTable(table);
-      std::string rest = std::string{path}.substr(1 + table.size());
-      if (rest.empty()) {
-         rest = "/";
-      }
-      const std::vector<std::string> rest_segments(segments.begin() + 1, segments.end());
-      std::shared_ptr<rhydb::Database> database;
-      try {
-         database = database_handle->getActiveDatabase();
-      } catch (const UninitializedDatabaseException&) {
-         // which tables exist is unknown yet: answer the LAPIS routes below a prefix with 503
-         if (rest != "/" && routeLapisRequest(rest, rest_segments, target)) {
-            return std::make_unique<UninitializedDatabaseHandler>();
-         }
-         return std::make_unique<lapis::LapisNotFoundHandler>();
-      }
-      if (lapis::isLapisTable(*database, table, runtime_config.query_options)) {
-         if (auto handler = routeLapisRequest(rest, rest_segments, target)) {
-            return handler;
-         }
-         return std::make_unique<lapis::LapisNotFoundHandler>(std::move(target));
+   if (auto handler = routeTablePrefixRequest(path, segments)) {
+      return handler;
+   }
+   // Unknown paths below a LAPIS `sample/` API (unprefixed or below a table prefix) get a
+   // LAPIS-style 404, all others RhyDB's own.
+   const bool lapis_shaped = (!segments.empty() && segments.at(0) == "sample") ||
+                             (segments.size() > 1 && segments.at(1) == "sample");
+   if (lapis_shaped) {
+      return std::make_unique<lapis::LapisNotFoundHandler>();
+   }
+   return std::make_unique<NotFoundHandler>();
+}
+
+std::unique_ptr<Poco::Net::HTTPRequestHandler> RhyDBRequestHandlerFactory::routeTablePrefixRequest(
+   std::string_view path,
+   const std::vector<std::string>& segments
+) {
+   if (segments.empty()) {
+      return nullptr;
+   }
+   const auto& table = segments.front();
+   auto target = lapis::LapisTarget::forTable(table);
+   std::string rest = std::string{path}.substr(1 + table.size());
+   if (rest.empty()) {
+      rest = "/";
+   }
+   const std::vector<std::string> rest_segments(segments.begin() + 1, segments.end());
+   std::shared_ptr<rhydb::Database> database;
+   try {
+      database = database_handle->getActiveDatabase();
+   } catch (const UninitializedDatabaseException&) {
+      // which tables exist is unknown yet: answer the LAPIS routes below a prefix with 503
+      if (rest != "/" && routeLapisRequest(rest, rest_segments, target)) {
+         return std::make_unique<UninitializedDatabaseHandler>();
       }
    }
-   return std::make_unique<lapis::LapisNotFoundHandler>();
+   if (database && lapis::isLapisTable(*database, table, runtime_config.query_options)) {
+      if (auto handler = routeLapisRequest(rest, rest_segments, target)) {
+         return handler;
+      }
+      return std::make_unique<lapis::LapisNotFoundHandler>(std::move(target));
+   }
+   return nullptr;
 }
 
 std::unique_ptr<Poco::Net::HTTPRequestHandler> RhyDBRequestHandlerFactory::routeLapisRequest(
@@ -129,15 +146,15 @@ std::unique_ptr<Poco::Net::HTTPRequestHandler> RhyDBRequestHandlerFactory::route
    const std::vector<std::string>& segments,
    const lapis::LapisTarget& target
 ) {
-   static const std::map<std::string, lapis::LapisDocsHandler::Kind, std::less<>> DOCS = {
+   static const std::map<std::string, lapis::LapisDocsHandler::Kind, std::less<>> docs = {
       {"/", lapis::LapisDocsHandler::Kind::LANDING_PAGE},
       {"/api-docs", lapis::LapisDocsHandler::Kind::API_DOCS_JSON},
       {"/api-docs.yaml", lapis::LapisDocsHandler::Kind::API_DOCS_YAML},
       {"/swagger-ui/index.html", lapis::LapisDocsHandler::Kind::SWAGGER_UI},
    };
-   if (const auto docs = DOCS.find(path); docs != DOCS.end()) {
+   if (const auto doc = docs.find(path); doc != docs.end()) {
       return std::make_unique<lapis::LapisDocsHandler>(
-         database_handle, runtime_config.query_options, target, docs->second
+         database_handle, runtime_config.query_options, target, doc->second
       );
    }
    if (path == "/sample/info" || path == "/actuator/health") {

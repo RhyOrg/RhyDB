@@ -41,6 +41,12 @@ class RhyDBRequestHandlerFactory : public Poco::Net::HTTPRequestHandlerFactory {
    std::unique_ptr<Poco::Net::HTTPRequestHandler> routeRequest(const Poco::URI& uri);
 
   private:
+   /// The handler for `/<table>/...` if `table` is a user table of the database, else nullptr.
+   std::unique_ptr<Poco::Net::HTTPRequestHandler> routeTablePrefixRequest(
+      std::string_view path,
+      const std::vector<std::string>& segments
+   );
+
    /// The LAPIS shim handler for `path` (without the table prefix) and its segments, if any.
    std::unique_ptr<Poco::Net::HTTPRequestHandler> routeLapisRequest(
       std::string_view path,
