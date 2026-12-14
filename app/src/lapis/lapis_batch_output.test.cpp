@@ -327,7 +327,13 @@ TEST(LapisBatchOutput, unsupportedColumnTypesAreAnError) {
    EXPECT_FALSE(writer.writeBatch(data.batch, *data.schema).ok());
 }
 
-#if defined(NDEBUG) && !defined(__SANITIZE_ADDRESS__)
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define LAPIS_TEST_SANITIZED
+#endif
+#endif
+#if defined(NDEBUG) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__) && \
+   !defined(LAPIS_TEST_SANITIZED)
 /// A floor far below what a Release build reaches, to catch a return to per-row JSON round trips
 /// (which ran at ~20 MB/s for metadata tables like this one).
 TEST(LapisBatchOutput, writesDelimitedMetadataFast) {

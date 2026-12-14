@@ -10,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <streambuf>
 #include <string_view>
 #include <utility>
@@ -514,7 +515,8 @@ void LapisHandler::handle(
          const auto format = chooseOutput(lapis_request, accept);
          response.set("X-Lapis-Cache", !cacheable ? "bypass" : cached.entry ? "hit" : "miss");
          // Nothing is sent before this point, so that an invalid request gets an error response.
-         // A failure while the result streams aborts the response (see ErrorRequestHandler).
+         // A failure once the body was flushed to the client (after 50 ms) can only abort the
+         // response (see ErrorRequestHandler): the price of sending results as they are produced.
          const auto encoding = setBodyHeaders(request, response, lapis_request, format);
          ResponseBodyStream network{request, response, RESPONSE_BUFFER_LIMIT};
          EncodingStream body{network, encoding};
@@ -527,6 +529,11 @@ void LapisHandler::handle(
             WriterSink sink{writer, *plan->results_schema};
             plan->executeAndWrite(sink, TIMEOUT_IN_SECONDS);
             writer.finish();
+            // executeAndWrite returns normally when the client went away; the capture is then
+            // incomplete and must not complete the flight
+            if (!out) {
+               throw std::runtime_error("Failed to write the complete response body");
+            }
             if (cached.flight) {
                const std::chrono::duration<double> seconds =
                   std::chrono::steady_clock::now() - start;

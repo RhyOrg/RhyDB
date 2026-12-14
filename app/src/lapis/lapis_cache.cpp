@@ -184,7 +184,12 @@ std::streamsize CapturingStream::Buffer::xsputn(const char* data, std::streamsiz
       }
    }
    sink.write(data, count);
-   return sink ? count : 0;
+   if (!sink) {
+      // What was copied is not the whole result
+      copy.reset();
+      return 0;
+   }
+   return count;
 }
 
 CapturingStream::Buffer::int_type CapturingStream::Buffer::overflow(int_type character) {
