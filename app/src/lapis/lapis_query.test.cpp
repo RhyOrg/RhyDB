@@ -16,13 +16,13 @@ LapisSchema testSchema() {
       .primary_key = "primaryKey",
       .metadata =
          {
-            {"primaryKey", FieldType::STRING},
-            {"date", FieldType::DATE},
-            {"country", FieldType::STRING},
-            {"pangoLineage", FieldType::STRING, true},
-            {"age", FieldType::INT},
-            {"qc_value", FieldType::FLOAT},
-            {"test_boolean_column", FieldType::BOOLEAN},
+            {.name = "primaryKey", .type = FieldType::STRING},
+            {.name = "date", .type = FieldType::DATE},
+            {.name = "country", .type = FieldType::STRING},
+            {.name = "pangoLineage", .type = FieldType::STRING, .is_lineage = true},
+            {.name = "age", .type = FieldType::INT},
+            {.name = "qc_value", .type = FieldType::FLOAT},
+            {.name = "test_boolean_column", .type = FieldType::BOOLEAN},
          },
       .nucleotide_sequences = {"main"},
       .genes = {"S", "ORF1a"},
@@ -174,11 +174,12 @@ TEST(LapisQuery, advancedQueryPrecedenceAndSequenceLeaves) {
 
 TEST(LapisQuery, advancedQueryMaybeOnlyWrapsMutations) {
    EXPECT_NO_THROW(translate(Endpoint::AGGREGATED, {{"advancedQuery", {"MAYBE(S:501Y)"}}}));
-   for (const auto* query :
-        {"MAYBE(country=x)",
-         "MAYBE(country.regex='x')",
-         "MAYBE(date>=2021-01-01)",
-         "MAYBE(isNull(age))"}) {
+   for (const auto* query : {
+           "MAYBE(country=x)",
+           "MAYBE(country.regex='x')",
+           "MAYBE(date>=2021-01-01)",
+           "MAYBE(isNull(age))",
+        }) {
       EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"advancedQuery", {query}}}), LapisBadRequest)
          << query;
    }
@@ -188,7 +189,10 @@ TEST(LapisQuery, sequencesProjectHeaderFieldsAndSequenceColumns) {
    const auto schema = testSchema();
    const auto request = parseRequest(
       Endpoint::UNALIGNED_NUCLEOTIDE_SEQUENCES,
-      {{"fastaHeaderTemplate", {"{primaryKey}|{COUNTRY}"}}, {"limit", {"2"}}},
+      {
+         {.key = "fastaHeaderTemplate", .values = {"{primaryKey}|{COUNTRY}"}},
+         {.key = "limit", .values = {"2"}},
+      },
       schema
    );
    EXPECT_EQ(
@@ -207,6 +211,7 @@ TEST(LapisQuery, sequencesProjectHeaderFieldsAndSequenceColumns) {
    );
 }
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST(LapisQuery, boundsHostileInput) {
    const auto many = [](const std::string& unit, size_t count) {
       std::string result;
@@ -277,14 +282,22 @@ TEST(LapisQuery, lineageFiltersOfAPrefixedTable) {
       .primary_key = "accession",
       .metadata =
          {
-            {"accession", FieldType::STRING},
-            {"lineage", FieldType::STRING, true, "ebola-sudan_lineage"},
+            {.name = "accession", .type = FieldType::STRING},
+            {
+               .name = "lineage",
+               .type = FieldType::STRING,
+               .is_lineage = true,
+               .lineage_table = "ebola-sudan_lineage",
+            },
          },
       .nucleotide_sequences = {"main"},
       .genes = {},
    };
    const auto query = toSaneQl(
-      parseRequest(Endpoint::AGGREGATED, {{"lineage", {"B.1*", "A", "C.*"}}}, schema), schema
+      parseRequest(
+         Endpoint::AGGREGATED, {{.key = "lineage", .values = {"B.1*", "A", "C.*"}}}, schema
+      ),
+      schema
    );
    EXPECT_EQ(
       query,
@@ -296,7 +309,7 @@ TEST(LapisQuery, quotesHyphenatedTableNames) {
    const LapisSchema schema{
       .table = "cchf-multi-ref",
       .primary_key = "accession",
-      .metadata = {{"accession", FieldType::STRING}},
+      .metadata = {{.name = "accession", .type = FieldType::STRING}},
       .nucleotide_sequences = {"L", "M", "S"},
       .genes = {"RdRp"},
    };

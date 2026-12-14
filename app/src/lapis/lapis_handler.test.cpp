@@ -147,6 +147,7 @@ nlohmann::json dataOf(const Answer& answer) {
 
 // The schema and the cached payloads are kept per loaded database: a table must never get those
 // of another table of the same database, however requests to the tables alternate.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST(LapisHandler, servesEachTableItsOwnSchemaAndCachedResults) {
    const auto handle = makeTwoTableDatabase();
    for (int round = 0; round < 3; ++round) {

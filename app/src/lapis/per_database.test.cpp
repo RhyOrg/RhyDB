@@ -17,6 +17,7 @@ TEST(PerDatabase, buildsTheValueOncePerDatabase) {
    EXPECT_EQ(builds, 1);
 }
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST(PerDatabase, keepsAValueOfItsOwnPerKey) {
    PerDatabase<std::string> states;
    int builds = 0;

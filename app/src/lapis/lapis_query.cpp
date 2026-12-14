@@ -1,13 +1,18 @@
 #include "lapis_query.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
+#include <cstdint>
+#include <iterator>
 #include <map>
 #include <set>
 
 #include <fast_float/fast_float.h>
 #include <re2/re2.h>
+
+#include "rhydb/common/panic.h"
 
 namespace rhydb_app::lapis {
 
@@ -15,13 +20,17 @@ namespace {
 
 std::string lower(std::string_view text) {
    std::string result(text);
-   std::ranges::transform(result, result.begin(), [](unsigned char c) { return std::tolower(c); });
+   std::ranges::transform(result, result.begin(), [](unsigned char character) {
+      return static_cast<char>(std::tolower(character));
+   });
    return result;
 }
 
 std::string upper(std::string_view text) {
    std::string result(text);
-   std::ranges::transform(result, result.begin(), [](unsigned char c) { return std::toupper(c); });
+   std::ranges::transform(result, result.begin(), [](unsigned char character) {
+      return static_cast<char>(std::toupper(character));
+   });
    return result;
 }
 
@@ -39,15 +48,18 @@ std::string join(const std::vector<std::string>& items, std::string_view separat
 /// Mirrors LAPIS' SaneQlAnd/SaneQlOr rendering: nested And/Or get parentheses, empty And is
 /// `true`, empty Or is `false`.
 struct Expr {
-   enum class Kind { LEAF, AND, OR } kind = Kind::LEAF;
+   enum class Kind : std::uint8_t { LEAF, AND, OR } kind = Kind::LEAF;
    std::string text;
    std::vector<Expr> children;
 
-   static Expr leaf(std::string text) { return {Kind::LEAF, std::move(text), {}}; }
+   static Expr leaf(std::string text) {
+      return {.kind = Kind::LEAF, .text = std::move(text), .children = {}};
+   }
    static Expr junction(Kind kind, std::vector<Expr> children) {
-      return {kind, "", std::move(children)};
+      return {.kind = kind, .text = "", .children = std::move(children)};
    }
 
+   // NOLINTNEXTLINE(misc-no-recursion)
    [[nodiscard]] std::string render() const {
       if (kind == Kind::LEAF) {
          return text;
@@ -56,6 +68,7 @@ struct Expr {
          return kind == Kind::AND ? "true" : "false";
       }
       std::vector<std::string> parts;
+      parts.reserve(children.size());
       for (const auto& child : children) {
          parts.push_back(child.kind == Kind::LEAF ? child.render() : "(" + child.render() + ")");
       }
@@ -84,7 +97,7 @@ const std::set<std::string> SPECIAL_KEYS = {
    "phyloTreeField",
 };
 
-enum class FilterKind { EQUALS, FROM, TO, REGEX, IS_NULL };
+enum class FilterKind : std::uint8_t { EQUALS, FROM, TO, REGEX, IS_NULL };
 
 struct AllowedKey {
    const MetadataField* field;
@@ -95,7 +108,7 @@ std::map<std::string, AllowedKey> allowedFilterKeys(const LapisSchema& schema, s
    std::map<std::string, AllowedKey> keys;
    std::vector<std::string> display;
    auto add = [&](const MetadataField& field, const std::string& name, FilterKind kind) {
-      keys.emplace(lower(name), AllowedKey{&field, kind});
+      keys.emplace(lower(name), AllowedKey{.field = &field, .kind = kind});
       display.push_back(name);
    };
    for (const auto& field : schema.metadata) {
@@ -120,8 +133,8 @@ bool isValidDate(const std::string& value) {
    if (value.size() != 10 || value[4] != '-' || value[7] != '-') {
       return false;
    }
-   for (const size_t i : {0, 1, 2, 3, 5, 6, 8, 9}) {
-      if (!std::isdigit(static_cast<unsigned char>(value[i]))) {
+   for (const size_t digit : {0, 1, 2, 3, 5, 6, 8, 9}) {
+      if (!std::isdigit(static_cast<unsigned char>(value[digit]))) {
          return false;
       }
    }
@@ -182,9 +195,23 @@ std::string range(
    return "isNotNull(" + quoteIdentifier(column) + ")";
 }
 
+/// Filter keys of one field are combined per group: equals/range (by type), regex or isNull.
+enum class GroupKind : std::uint8_t { VALUE, REGEX, IS_NULL };
+
+GroupKind groupKindOf(FilterKind kind) {
+   switch (kind) {
+      case FilterKind::REGEX:
+         return GroupKind::REGEX;
+      case FilterKind::IS_NULL:
+         return GroupKind::IS_NULL;
+      default:
+         return GroupKind::VALUE;
+   }
+}
+
 struct FilterGroup {
    const MetadataField* field;
-   int group_kind;  // 0 equals/range (by type), 1 regex, 2 isNull
+   GroupKind group_kind;
    std::vector<std::pair<FilterKind, const Param*>> entries;
 };
 
@@ -198,37 +225,121 @@ std::optional<std::string> singleValue(const Param& param) {
    return param.values[0];
 }
 
-Expr renderGroup(const FilterGroup& group) {
-   const MetadataField& field = *group.field;
-   const auto& column = field.name;
-   if (group.group_kind == 2) {
-      const auto value = singleValue(*group.entries[0].second);
-      const auto flag = value ? lower(*value) : "";
-      if (flag != "true" && flag != "false") {
-         throw LapisBadRequest(
-            "'" + value.value_or("null") + "' is not a valid boolean value for '" +
-            group.entries[0].second->key + "'"
-         );
-      }
-      return Expr::leaf(
-         flag == "true" ? isNull(column) : "isNotNull(" + quoteIdentifier(column) + ")"
+Expr isNullGroup(const FilterGroup& group) {
+   const auto& column = group.field->name;
+   const auto value = singleValue(*group.entries[0].second);
+   const auto flag = value ? lower(*value) : "";
+   if (flag != "true" && flag != "false") {
+      throw LapisBadRequest(
+         "'" + value.value_or("null") + "' is not a valid boolean value for '" +
+         group.entries[0].second->key + "'"
       );
    }
-   if (group.group_kind == 1) {
-      std::vector<Expr> terms;
-      for (const auto& value : group.entries[0].second->values) {
-         if (!value) {
-            throw LapisBadRequest(
-               "String search value for '" + group.entries[0].second->key + "' must not be null"
-            );
-         }
-         terms.push_back(
-            Expr::leaf(quoteIdentifier(column) + ".like(" + quoteString(*value) + ")")
+   return Expr::leaf(
+      flag == "true" ? isNull(column) : "isNotNull(" + quoteIdentifier(column) + ")"
+   );
+}
+
+Expr regexGroup(const FilterGroup& group) {
+   const auto& column = group.field->name;
+   std::vector<Expr> terms;
+   for (const auto& value : group.entries[0].second->values) {
+      if (!value) {
+         throw LapisBadRequest(
+            "String search value for '" + group.entries[0].second->key + "' must not be null"
          );
       }
-      return Expr::junction(Expr::Kind::OR, terms);
+      terms.push_back(Expr::leaf(quoteIdentifier(column) + ".like(" + quoteString(*value) + ")"));
    }
+   return Expr::junction(Expr::Kind::OR, std::move(terms));
+}
 
+Expr rangeGroup(const FilterGroup& group) {
+   const MetadataField& field = *group.field;
+   if (field.type == FieldType::STRING || field.type == FieldType::BOOLEAN) {
+      throw LapisBadRequest("Range filters are not supported for '" + field.name + "'");
+   }
+   std::optional<std::string> from;
+   std::optional<std::string> to;
+   for (const auto& [kind, param] : group.entries) {
+      const auto value = singleValue(*param);
+      if (!value) {
+         continue;
+      }
+      std::string literal;
+      switch (field.type) {
+         case FieldType::DATE:
+            literal = dateLiteral(*value, param->key);
+            break;
+         case FieldType::INT:
+            literal = std::to_string(parseInt(*value, param->key));
+            break;
+         default:
+            literal = renderFloat(parseDouble(*value, param->key));
+      }
+      (kind == FilterKind::FROM ? from : to) = literal;
+   }
+   return Expr::leaf(range(field.name, from, to));
+}
+
+std::string lineageTerm(const MetadataField& field, std::string lineage) {
+   const auto& column = field.name;
+   bool sublineages = false;
+   if (lineage.ends_with(".*")) {
+      lineage.resize(lineage.size() - 2);
+      sublineages = true;
+   } else if (lineage.ends_with('*')) {
+      lineage.pop_back();
+      sublineages = true;
+   } else if (lineage.ends_with('.')) {
+      throw LapisBadRequest(
+         "Invalid pango lineage: " + lineage + " must not end with a dot. Did you mean '" +
+         lineage + "*'?"
+      );
+   }
+   // Not `column.lineage(...)`: that only finds the lineage tables of `data`, so name the lineage
+   // tables of this table explicitly.
+   const auto& lineages = field.lineage_table.empty() ? column : field.lineage_table;
+   const auto tables = quoteIdentifier(lineages) + ", " + quoteIdentifier(lineages + "_aliases");
+   if (sublineages) {
+      return quoteIdentifier(column) + ".in(cladeOf(lineageEdges(" + tables + "), " +
+             quoteString(lineage) + "))";
+   }
+   return quoteIdentifier(column) + ".lineageFromTables(" + quoteString(lineage) + ", " + tables +
+          ", includeSublineages:=false)";
+}
+
+std::string exactTerm(const MetadataField& field, const std::string& value, const Param& param) {
+   const auto& column = field.name;
+   switch (field.type) {
+      case FieldType::STRING:
+         return field.is_lineage ? lineageTerm(field, value) : equals(column, quoteString(value));
+      case FieldType::DATE: {
+         const auto literal = dateLiteral(value, param.key);
+         return range(column, literal, literal);
+      }
+      case FieldType::INT:
+         return equals(column, std::to_string(parseInt(value, column)));
+      case FieldType::FLOAT:
+         return equals(column, renderFloat(parseDouble(value, column)));
+      case FieldType::BOOLEAN: {
+         const auto flag = lower(value);
+         if (flag != "true" && flag != "false") {
+            throw LapisBadRequest("'" + value + "' is not a valid boolean.");
+         }
+         return equals(column, flag);
+      }
+   }
+   RHYDB_UNREACHABLE();
+}
+
+Expr renderGroup(const FilterGroup& group) {
+   if (group.group_kind == GroupKind::IS_NULL) {
+      return isNullGroup(group);
+   }
+   if (group.group_kind == GroupKind::REGEX) {
+      return regexGroup(group);
+   }
    const bool has_exact = std::ranges::any_of(group.entries, [](const auto& entry) {
       return entry.first == FilterKind::EQUALS;
    });
@@ -237,102 +348,23 @@ Expr renderGroup(const FilterGroup& group) {
    });
    if (has_exact && has_range) {
       throw LapisBadRequest(
-         "Cannot filter by exact field '" + column + "' and by a range of the same field."
+         "Cannot filter by exact field '" + group.field->name +
+         "' and by a range of the same field."
       );
    }
-
    if (has_range) {
-      if (field.type == FieldType::STRING || field.type == FieldType::BOOLEAN) {
-         throw LapisBadRequest("Range filters are not supported for '" + column + "'");
-      }
-      std::optional<std::string> from;
-      std::optional<std::string> to;
-      for (const auto& [kind, param] : group.entries) {
-         const auto value = singleValue(*param);
-         if (!value) {
-            continue;
-         }
-         std::string literal;
-         switch (field.type) {
-            case FieldType::DATE:
-               literal = dateLiteral(*value, param->key);
-               break;
-            case FieldType::INT:
-               literal = std::to_string(parseInt(*value, param->key));
-               break;
-            default:
-               literal = renderFloat(parseDouble(*value, param->key));
-         }
-         (kind == FilterKind::FROM ? from : to) = literal;
-      }
-      return Expr::leaf(range(column, from, to));
+      return rangeGroup(group);
    }
-
    // exact match on one or more values: Or over the values, null -> isNull
    const Param& param = *group.entries[0].second;
    std::vector<Expr> terms;
+   terms.reserve(param.values.size());
    for (const auto& value : param.values) {
-      if (!value) {
-         terms.push_back(Expr::leaf(isNull(column)));
-         continue;
-      }
-      std::string term;
-      switch (field.type) {
-         case FieldType::STRING:
-            if (field.is_lineage) {
-               std::string lineage = *value;
-               bool sublineages = false;
-               if (lineage.ends_with(".*")) {
-                  lineage.resize(lineage.size() - 2);
-                  sublineages = true;
-               } else if (lineage.ends_with('*')) {
-                  lineage.pop_back();
-                  sublineages = true;
-               } else if (lineage.ends_with('.')) {
-                  throw LapisBadRequest(
-                     "Invalid pango lineage: " + lineage +
-                     " must not end with a dot. Did you mean '" + lineage + "*'?"
-                  );
-               }
-               // Not `column.lineage(...)`: that only finds the lineage tables of `data`, so
-               // name the lineage tables of this table explicitly.
-               const auto& lineages = field.lineage_table.empty() ? column : field.lineage_table;
-               const auto tables =
-                  quoteIdentifier(lineages) + ", " + quoteIdentifier(lineages + "_aliases");
-               if (sublineages) {
-                  term = quoteIdentifier(column) + ".in(cladeOf(lineageEdges(" + tables + "), " +
-                         quoteString(lineage) + "))";
-               } else {
-                  term = quoteIdentifier(column) + ".lineageFromTables(" + quoteString(lineage) +
-                         ", " + tables + ", includeSublineages:=false)";
-               }
-            } else {
-               term = equals(column, quoteString(*value));
-            }
-            break;
-         case FieldType::DATE: {
-            const auto literal = dateLiteral(*value, param.key);
-            term = range(column, literal, literal);
-            break;
-         }
-         case FieldType::INT:
-            term = equals(column, std::to_string(parseInt(*value, column)));
-            break;
-         case FieldType::FLOAT:
-            term = equals(column, renderFloat(parseDouble(*value, column)));
-            break;
-         case FieldType::BOOLEAN: {
-            const auto flag = lower(*value);
-            if (flag != "true" && flag != "false") {
-               throw LapisBadRequest("'" + *value + "' is not a valid boolean.");
-            }
-            term = equals(column, flag);
-            break;
-         }
-      }
-      terms.push_back(Expr::leaf(term));
+      terms.push_back(
+         Expr::leaf(value ? exactTerm(*group.field, *value, param) : isNull(group.field->name))
+      );
    }
-   return Expr::junction(Expr::Kind::OR, terms);
+   return Expr::junction(Expr::Kind::OR, std::move(terms));
 }
 
 std::string resolveName(
@@ -375,10 +407,12 @@ struct Groups {
    struct Group {
       const std::optional<std::string>& value;
       bool matched;
-      std::string str() const { return value.value_or(""); }
+      [[nodiscard]] std::string str() const { return value.value_or(""); }
    };
    const std::vector<std::optional<std::string>>& groups;
-   Group operator[](size_t i) const { return {groups.at(i - 1), groups.at(i - 1).has_value()}; }
+   Group operator[](size_t index) const {
+      return {.value = groups.at(index - 1), .matched = groups.at(index - 1).has_value()};
+   }
 };
 
 /// `MAYBE(x)` -> (x, true)
@@ -394,9 +428,9 @@ std::string wrapMaybe(const std::string& expression, bool maybe) {
 }
 
 std::string nucleotideMutation(const std::string& raw, const LapisSchema& schema) {
-   static const RE2 REGEX{R"((([a-zA-Z0-9_-]+):)?[a-zA-Z]?(\d+)([a-zA-Z.-])?)"};
+   static const RE2 regex{R"((([a-zA-Z0-9_-]+):)?[a-zA-Z]?(\d+)([a-zA-Z.-])?)"};
    const auto [token, maybe] = unwrapMaybe(raw);
-   const auto groups = fullMatch(REGEX, token);
+   const auto groups = fullMatch(regex, token);
    if (!groups) {
       throw LapisBadRequest("Invalid nucleotide mutation: " + raw);
    }
@@ -427,9 +461,9 @@ std::string nucleotideMutation(const std::string& raw, const LapisSchema& schema
 }
 
 std::string aminoAcidMutation(const std::string& raw, const LapisSchema& schema) {
-   static const RE2 REGEX{R"(([a-zA-Z0-9_-]+):[a-zA-Z*]?(\d+)([a-zA-Z*.-])?)"};
+   static const RE2 regex{R"(([a-zA-Z0-9_-]+):[a-zA-Z*]?(\d+)([a-zA-Z*.-])?)"};
    const auto [token, maybe] = unwrapMaybe(raw);
-   const auto groups = fullMatch(REGEX, token);
+   const auto groups = fullMatch(regex, token);
    if (!groups) {
       throw LapisBadRequest("Invalid amino acid mutation: " + raw);
    }
@@ -456,8 +490,8 @@ std::string replaceAll(std::string text, std::string_view from, std::string_view
 }
 
 std::string nucleotideInsertion(const std::string& raw, const LapisSchema& schema) {
-   static const RE2 REGEX{R"((?i)ins_(([a-zA-Z0-9_-]+):)?(\d+):(([a-zA-Z?]|(\.\*))+))"};
-   const auto groups = fullMatch(REGEX, raw);
+   static const RE2 regex{R"((?i)ins_(([a-zA-Z0-9_-]+):)?(\d+):(([a-zA-Z?]|(\.\*))+))"};
+   const auto groups = fullMatch(regex, raw);
    if (!groups) {
       throw LapisBadRequest("Invalid nucleotide insertion: " + raw);
    }
@@ -480,8 +514,8 @@ std::string nucleotideInsertion(const std::string& raw, const LapisSchema& schem
 }
 
 std::string aminoAcidInsertion(const std::string& raw, const LapisSchema& schema) {
-   static const RE2 REGEX{R"((?i)ins_([a-zA-Z0-9_-]+):(\d+):(([a-zA-Z?]|(\*))+))"};
-   const auto groups = fullMatch(REGEX, raw);
+   static const RE2 regex{R"((?i)ins_([a-zA-Z0-9_-]+):(\d+):(([a-zA-Z?]|(\*))+))"};
+   const auto groups = fullMatch(regex, raw);
    if (!groups) {
       throw LapisBadRequest("Invalid amino acid insertion: " + raw);
    }
@@ -559,7 +593,7 @@ class AdvancedQueryParser {
    }
 
    static bool isWordChar(char character) {
-      return std::isalnum(static_cast<unsigned char>(character)) || character == '_' ||
+      return (std::isalnum(static_cast<unsigned char>(character)) != 0) || character == '_' ||
              character == '-' || character == '.' || character == '*' || character == ':' ||
              character == '?' || static_cast<unsigned char>(character) >= 0x80;
    }
@@ -600,10 +634,12 @@ class AdvancedQueryParser {
       if (iter == allowed.end()) {
          fail("'" + key + "' is not a valid metadata field");
       }
-      const Param param{key, {literal}};
+      const Param param{.key = key, .values = {literal}};
       const auto [field, kind] = iter->second;
-      const int group_kind = kind == FilterKind::REGEX ? 1 : kind == FilterKind::IS_NULL ? 2 : 0;
-      return renderGroup(FilterGroup{field, group_kind, {{kind, &param}}});
+      const auto group_kind = groupKindOf(kind);
+      return renderGroup(
+         FilterGroup{.field = field, .group_kind = group_kind, .entries = {{kind, &param}}}
+      );
    }
 
    Expr sequenceLeaf(const std::string& token) {
@@ -631,6 +667,7 @@ class AdvancedQueryParser {
       return Expr::leaf(nucleotideMutation(token, schema));
    }
 
+   // NOLINTNEXTLINE(misc-no-recursion)
    Expr nOf() {
       const bool exactly = accept("exactly-");
       skipWhitespace();
@@ -654,6 +691,7 @@ class AdvancedQueryParser {
       );
    }
 
+   // NOLINTNEXTLINE(misc-no-recursion)
    Expr parseUnary() {
       if (++depth > MAX_DEPTH) {
          fail("expressions are nested more than " + std::to_string(MAX_DEPTH) + " levels deep");
@@ -704,20 +742,30 @@ class AdvancedQueryParser {
       return sequenceLeaf(name);
    }
 
+   // NOLINTNEXTLINE(misc-no-recursion)
    Expr parseAnd() {
-      std::vector<Expr> children{parseUnary()};
+      std::vector<Expr> children;
+      children.push_back(parseUnary());
       while (accept("&") || accept("and", true)) {
          children.push_back(parseUnary());
       }
-      return children.size() == 1 ? children[0] : Expr::junction(Expr::Kind::AND, children);
+      if (children.size() == 1) {
+         return std::move(children.front());
+      }
+      return Expr::junction(Expr::Kind::AND, std::move(children));
    }
 
+   // NOLINTNEXTLINE(misc-no-recursion)
    Expr parseOr() {
-      std::vector<Expr> children{parseAnd()};
+      std::vector<Expr> children;
+      children.push_back(parseAnd());
       while (accept("|") || accept("or", true)) {
          children.push_back(parseAnd());
       }
-      return children.size() == 1 ? children[0] : Expr::junction(Expr::Kind::OR, children);
+      if (children.size() == 1) {
+         return std::move(children.front());
+      }
+      return Expr::junction(Expr::Kind::OR, std::move(children));
    }
 
   public:
@@ -745,28 +793,17 @@ std::string buildFilter(const Params& params, const LapisSchema& schema) {
    const auto allowed = allowedFilterKeys(schema, valid_names);
    std::vector<FilterGroup> groups;
    std::vector<Expr> sequence_terms;
+   using TokenFilter = std::string (*)(const std::string&, const LapisSchema&);
+   static const std::map<std::string, TokenFilter, std::less<>> sequence_filters = {
+      {"nucleotideMutations", &nucleotideMutation},
+      {"aminoAcidMutations", &aminoAcidMutation},
+      {"nucleotideInsertions", &nucleotideInsertion},
+      {"aminoAcidInsertions", &aminoAcidInsertion},
+   };
    for (const auto& param : params) {
-      if (param.key == "nucleotideMutations") {
+      if (const auto filter = sequence_filters.find(param.key); filter != sequence_filters.end()) {
          for (const auto& token : listValues(param)) {
-            sequence_terms.push_back(Expr::leaf(nucleotideMutation(token, schema)));
-         }
-         continue;
-      }
-      if (param.key == "aminoAcidMutations") {
-         for (const auto& token : listValues(param)) {
-            sequence_terms.push_back(Expr::leaf(aminoAcidMutation(token, schema)));
-         }
-         continue;
-      }
-      if (param.key == "nucleotideInsertions") {
-         for (const auto& token : listValues(param)) {
-            sequence_terms.push_back(Expr::leaf(nucleotideInsertion(token, schema)));
-         }
-         continue;
-      }
-      if (param.key == "aminoAcidInsertions") {
-         for (const auto& token : listValues(param)) {
-            sequence_terms.push_back(Expr::leaf(aminoAcidInsertion(token, schema)));
+            sequence_terms.push_back(Expr::leaf(filter->second(token, schema)));
          }
          continue;
       }
@@ -791,12 +828,12 @@ std::string buildFilter(const Params& params, const LapisSchema& schema) {
          );
       }
       const auto [field, kind] = iter->second;
-      const int group_kind = kind == FilterKind::REGEX ? 1 : kind == FilterKind::IS_NULL ? 2 : 0;
+      const auto group_kind = groupKindOf(kind);
       auto group = std::ranges::find_if(groups, [&](const FilterGroup& existing) {
          return existing.field == field && existing.group_kind == group_kind;
       });
       if (group == groups.end()) {
-         groups.push_back(FilterGroup{field, group_kind, {}});
+         groups.push_back(FilterGroup{.field = field, .group_kind = group_kind, .entries = {}});
          group = groups.end() - 1;
       }
       group->entries.emplace_back(kind, &param);
@@ -805,11 +842,12 @@ std::string buildFilter(const Params& params, const LapisSchema& schema) {
       return "true";
    }
    std::vector<Expr> terms;
+   terms.reserve(groups.size());
    for (const auto& group : groups) {
       terms.push_back(renderGroup(group));
    }
    std::ranges::move(sequence_terms, std::back_inserter(terms));
-   return Expr::junction(Expr::Kind::AND, terms).render();
+   return Expr::junction(Expr::Kind::AND, std::move(terms)).render();
 }
 
 std::optional<int> optionalInt(const Param& param) {
@@ -826,13 +864,13 @@ std::vector<OrderBy> parseOrderBy(const Param& param) {
       // JSON objects {"field": "x", "type": "descending"} arrive pre-encoded as "x:descending"
       const auto colon = item.rfind(':');
       if (colon != std::string::npos && item.substr(colon + 1) == "descending") {
-         result.push_back({item.substr(0, colon), true});
+         result.push_back({.field = item.substr(0, colon), .descending = true});
       } else if (colon != std::string::npos && item.substr(colon + 1) == "ascending") {
-         result.push_back({item.substr(0, colon), false});
+         result.push_back({.field = item.substr(0, colon), .descending = false});
       } else if (item.starts_with("random")) {
          throw LapisBadRequest("orderBy random is not supported by this server yet");
       } else {
-         result.push_back({item, false});
+         result.push_back({.field = item, .descending = false});
       }
    }
    return result;
@@ -846,7 +884,7 @@ const std::vector<std::string> MUTATION_FIELDS = {
    "sequenceName",
    "mutationFrom",
    "mutationTo",
-   "position"
+   "position",
 };
 
 std::string orderStep(const std::vector<OrderBy>& order_by) {
@@ -854,6 +892,7 @@ std::string orderStep(const std::vector<OrderBy>& order_by) {
       return "";
    }
    std::vector<std::string> parts;
+   parts.reserve(order_by.size());
    for (const auto& item : order_by) {
       parts.push_back(quoteIdentifier(item.field) + (item.descending ? ".desc()" : ""));
    }
@@ -862,6 +901,7 @@ std::string orderStep(const std::vector<OrderBy>& order_by) {
 
 std::string identifierList(const std::vector<std::string>& names) {
    std::vector<std::string> quoted;
+   quoted.reserve(names.size());
    for (const auto& name : names) {
       quoted.push_back(quoteIdentifier(name));
    }
@@ -878,7 +918,7 @@ std::vector<OrderBy> expandOrderBy(
    for (const auto& item : order_by) {
       if (item.field == assembled) {
          for (const auto& component : components) {
-            result.push_back({component, item.descending});
+            result.push_back({.field = component, .descending = item.descending});
          }
       } else {
          result.push_back(item);
@@ -898,58 +938,103 @@ SequencesFormat sequencesFormat(const std::string& data_format, const std::strin
    return SequencesFormat::FASTA;
 }
 
-/// Segments/genes, FASTA header template and output format of the sequence endpoints
-/// (LAPIS' sequence controllers and FastaHeaderTemplateParser).
-void parseSequencesRequest(
-   LapisRequest& request,
-   const Params& params,
-   const LapisSchema& schema,
-   const RequestContext& context
+/// The fields to request from RhyDB: `mutation` is assembled from its components.
+std::vector<std::string> rhydbMutationFields(
+   const LapisRequest& request,
+   const std::vector<OrderBy>& order_by
 ) {
-   const bool nucleotide = request.endpoint != Endpoint::ALIGNED_AMINO_ACID_SEQUENCES;
-   const auto& known = nucleotide ? schema.nucleotide_sequences : schema.genes;
-   const std::string what = nucleotide ? "nucleotide sequence" : "gene";
-   const std::string pk = "{" + schema.primary_key + "}";
-   std::string default_template;
-   if (context.route_sequence) {
-      if (nucleotide && schema.isSingleSegmented()) {
-         throw LapisNotFound(
-            "No static resource sample/" + endpointName(request.endpoint) + "/" +
-            *context.route_sequence + "."
-         );
-      }
-      request.sequence_names = {resolveName(known, *context.route_sequence, what)};
-      default_template = pk;
-   } else {
-      const auto selection = std::ranges::find_if(params, [&](const Param& param) {
-         return param.key == (nucleotide ? "segments" : "genes");
-      });
-      if (selection != params.end()) {
-         for (const auto& name : listValues(*selection)) {
-            request.sequence_names.push_back(resolveName(known, name, what));
-         }
-      } else {
-         request.sequence_names = known;
-      }
-      default_template =
-         nucleotide ? (schema.isSingleSegmented() ? pk : pk + "|{.segment}") : pk + "|{.gene}";
+   std::vector<std::string> rhydb_fields;
+   if (request.fields.empty()) {
+      return rhydb_fields;
    }
-
-   request.sequences_format = sequencesFormat(request.data_format, context.accept);
-   const auto template_param = std::ranges::find_if(params, [](const Param& param) {
-      return param.key == "fastaHeaderTemplate";
+   std::ranges::copy_if(request.fields, std::back_inserter(rhydb_fields), [](const auto& field) {
+      return field != "mutation";
    });
-   request.fasta_header_template = default_template;
-   if (template_param != params.end()) {
-      const auto value = singleValue(*template_param).value_or("");
-      if (request.sequences_format != SequencesFormat::FASTA) {
-         throw LapisBadRequest(
-            "fastaHeaderTemplate is only applicable for FASTA format, but received: " + value
-         );
+   const bool order_by_mutation =
+      std::ranges::any_of(order_by, [](const OrderBy& item) { return item.field == "mutation"; });
+   if (order_by_mutation || std::ranges::find(request.fields, "mutation") != request.fields.end()) {
+      for (const auto* component : {"mutationFrom", "mutationTo", "position", "sequenceName"}) {
+         if (std::ranges::find(rhydb_fields, component) == rhydb_fields.end()) {
+            rhydb_fields.emplace_back(component);
+         }
       }
-      request.fasta_header_template = value;
    }
+   return rhydb_fields;
+}
 
+std::string mutationsAction(const LapisRequest& request, const std::vector<OrderBy>& order_by) {
+   std::string action =
+      request.endpoint == Endpoint::NUCLEOTIDE_MUTATIONS ? ".mutations(" : ".aminoAcidMutations(";
+   action += "minProportion:=" + renderFloat(*request.min_proportion);
+   const auto rhydb_fields = rhydbMutationFields(request, order_by);
+   if (!rhydb_fields.empty()) {
+      action += ", fields:=" + identifierList(rhydb_fields);
+   }
+   action += ')';
+   return action;
+}
+
+std::string parseCompression(const Param& param) {
+   const auto value = singleValue(param);
+   auto compression = value ? lower(*value) : "";
+   if (!compression.empty() && compression != "gzip" && compression != "zstd") {
+      throw LapisBadRequest("Unknown compression format: " + *value);
+   }
+   return compression;
+}
+
+/// The `segments`/`genes` selected by the request, all of them if there is no selection.
+std::vector<std::string> selectedSequences(
+   const Params& params,
+   const std::vector<std::string>& known,
+   bool nucleotide
+) {
+   const auto selection = std::ranges::find_if(params, [&](const Param& param) {
+      return param.key == (nucleotide ? "segments" : "genes");
+   });
+   if (selection == params.end()) {
+      return known;
+   }
+   std::vector<std::string> names;
+   for (const auto& name : listValues(*selection)) {
+      names.push_back(resolveName(known, name, nucleotide ? "nucleotide sequence" : "gene"));
+   }
+   return names;
+}
+
+void parseFields(LapisRequest& request, const Param& param, const LapisSchema& schema) {
+   const bool is_mutations = request.endpoint == Endpoint::NUCLEOTIDE_MUTATIONS ||
+                             request.endpoint == Endpoint::AMINO_ACID_MUTATIONS;
+   const bool is_metadata =
+      request.endpoint == Endpoint::AGGREGATED || request.endpoint == Endpoint::DETAILS;
+   for (const auto& name : listValues(param)) {
+      std::string canonical;
+      if (is_mutations) {
+         canonical = resolveName(MUTATION_FIELDS, name, "mutations field");
+      } else if (is_metadata) {
+         const auto* field = schema.findField(name);
+         if (field == nullptr) {
+            throw LapisBadRequest("Unknown field: '" + name + "', known values are " + [&] {
+               std::vector<std::string> names;
+               names.reserve(schema.metadata.size());
+               for (const auto& field : schema.metadata) {
+                  names.push_back(field.name);
+               }
+               return join(names, ", ");
+            }());
+         }
+         canonical = field->name;
+      } else {
+         continue;  // insertions take no fields
+      }
+      if (std::ranges::find(request.fields, canonical) == request.fields.end()) {
+         request.fields.push_back(canonical);
+      }
+   }
+}
+
+/// The metadata fields named by the placeholders of the FASTA header template.
+void collectHeaderFields(LapisRequest& request, const LapisSchema& schema, bool nucleotide) {
    for (const auto& placeholder : fastaPlaceholders(request.fasta_header_template)) {
       const auto name = lower(placeholder.name);
       if (name == ".segment" || name == ".gene") {
@@ -971,6 +1056,57 @@ void parseSequencesRequest(
          request.header_fields.push_back(field->name);
       }
    }
+}
+
+/// Segments/genes, FASTA header template and output format of the sequence endpoints
+/// (LAPIS' sequence controllers and FastaHeaderTemplateParser).
+void parseSequencesRequest(
+   LapisRequest& request,
+   const Params& params,
+   const LapisSchema& schema,
+   const RequestContext& context
+) {
+   const bool nucleotide = request.endpoint != Endpoint::ALIGNED_AMINO_ACID_SEQUENCES;
+   const auto& known = nucleotide ? schema.nucleotide_sequences : schema.genes;
+   const std::string what = nucleotide ? "nucleotide sequence" : "gene";
+   const std::string primary_key = "{" + schema.primary_key + "}";
+   std::string default_template;
+   if (context.route_sequence) {
+      if (nucleotide && schema.isSingleSegmented()) {
+         throw LapisNotFound(
+            "No static resource sample/" + std::string{endpointName(request.endpoint)} + "/" +
+            *context.route_sequence + "."
+         );
+      }
+      request.sequence_names = {resolveName(known, *context.route_sequence, what)};
+      default_template = primary_key;
+   } else {
+      request.sequence_names = selectedSequences(params, known, nucleotide);
+      if (!nucleotide) {
+         default_template = primary_key + "|{.gene}";
+      } else if (schema.isSingleSegmented()) {
+         default_template = primary_key;
+      } else {
+         default_template = primary_key + "|{.segment}";
+      }
+   }
+
+   request.sequences_format = sequencesFormat(request.data_format, context.accept);
+   const auto template_param = std::ranges::find_if(params, [](const Param& param) {
+      return param.key == "fastaHeaderTemplate";
+   });
+   request.fasta_header_template = default_template;
+   if (template_param != params.end()) {
+      const auto value = singleValue(*template_param).value_or("");
+      if (request.sequences_format != SequencesFormat::FASTA) {
+         throw LapisBadRequest(
+            "fastaHeaderTemplate is only applicable for FASTA format, but received: " + value
+         );
+      }
+      request.fasta_header_template = value;
+   }
+
+   collectHeaderFields(request, schema, nucleotide);
 
    // ordering by a sequence orders by its column
    for (auto& item : request.order_by) {
@@ -994,7 +1130,7 @@ const MetadataField* LapisSchema::findField(std::string_view name) const {
    return nullptr;
 }
 
-std::string endpointName(Endpoint endpoint) {
+std::string_view endpointName(Endpoint endpoint) {
    switch (endpoint) {
       case Endpoint::AGGREGATED:
          return "aggregated";
@@ -1027,9 +1163,9 @@ std::string quoteString(std::string_view value) {
 }
 
 std::string renderFloat(double value) {
-   char buffer[64];
-   const auto [ptr, ec] = std::to_chars(buffer, buffer + sizeof(buffer), value);
-   std::string result(buffer, ptr);
+   std::array<char, 64> buffer{};
+   const auto [ptr, ec] = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
+   std::string result(buffer.data(), ptr);
    if (result.find_first_of(".eEn") == std::string::npos) {
       result += ".0";
    }
@@ -1068,48 +1204,18 @@ LapisRequest parseRequest(
          const auto value = singleValue(param);
          request.data_format = value ? lower(*value) : "";
       } else if (param.key == "compression") {
-         const auto value = singleValue(param);
-         request.compression = value ? lower(*value) : "";
-         if (
-            !request.compression.empty() && request.compression != "gzip" &&
-            request.compression != "zstd"
-         ) {
-            throw LapisBadRequest("Unknown compression format: " + *value);
-         }
+         request.compression = parseCompression(param);
       } else if (param.key == "downloadAsFile") {
          const auto value = singleValue(param);
          request.download_as_file = value && lower(*value) == "true";
       } else if (param.key == "downloadFileBasename") {
          request.download_file_basename = singleValue(param).value_or("");
       } else if (param.key == "minProportion" && is_mutations) {
-         const auto value = singleValue(param);
-         if (value) {
+         if (const auto value = singleValue(param)) {
             request.min_proportion = parseDouble(*value, "minProportion");
          }
       } else if (param.key == "fields") {
-         for (const auto& name : listValues(param)) {
-            std::string canonical;
-            if (is_mutations) {
-               canonical = resolveName(MUTATION_FIELDS, name, "mutations field");
-            } else if (endpoint == Endpoint::AGGREGATED || endpoint == Endpoint::DETAILS) {
-               const auto* field = schema.findField(name);
-               if (field == nullptr) {
-                  throw LapisBadRequest("Unknown field: '" + name + "', known values are " + [&] {
-                     std::vector<std::string> names;
-                     for (const auto& field : schema.metadata) {
-                        names.push_back(field.name);
-                     }
-                     return join(names, ", ");
-                  }());
-               }
-               canonical = field->name;
-            } else {
-               continue;  // insertions take no fields
-            }
-            if (std::ranges::find(request.fields, canonical) == request.fields.end()) {
-               request.fields.push_back(canonical);
-            }
-         }
+         parseFields(request, param, schema);
       }
    }
    if (is_mutations && !request.min_proportion) {
@@ -1139,41 +1245,12 @@ std::string toSaneQl(const LapisRequest& request, const LapisSchema& schema) {
          break;
       }
       case Endpoint::NUCLEOTIDE_MUTATIONS:
-      case Endpoint::AMINO_ACID_MUTATIONS: {
-         const bool order_by_mutation = std::ranges::any_of(order_by, [](const OrderBy& item) {
-            return item.field == "mutation";
-         });
-         std::vector<std::string> rhydb_fields;
-         if (!request.fields.empty()) {
-            for (const auto& field : request.fields) {
-               if (field != "mutation") {
-                  rhydb_fields.push_back(field);
-               }
-            }
-            if (
-               order_by_mutation ||
-               std::ranges::find(request.fields, "mutation") != request.fields.end()
-            ) {
-               for (const auto* component :
-                    {"mutationFrom", "mutationTo", "position", "sequenceName"}) {
-                  if (std::ranges::find(rhydb_fields, component) == rhydb_fields.end()) {
-                     rhydb_fields.emplace_back(component);
-                  }
-               }
-            }
-         }
-         query += request.endpoint == Endpoint::NUCLEOTIDE_MUTATIONS ? ".mutations("
-                                                                     : ".aminoAcidMutations(";
-         query += "minProportion:=" + renderFloat(*request.min_proportion);
-         if (!rhydb_fields.empty()) {
-            query += ", fields:=" + identifierList(rhydb_fields);
-         }
-         query += ")";
+      case Endpoint::AMINO_ACID_MUTATIONS:
+         query += mutationsAction(request, order_by);
          order_by = expandOrderBy(
             order_by, "mutation", {"sequenceName", "mutationFrom", "position", "mutationTo"}
          );
          break;
-      }
       case Endpoint::ALIGNED_NUCLEOTIDE_SEQUENCES:
       case Endpoint::UNALIGNED_NUCLEOTIDE_SEQUENCES:
       case Endpoint::ALIGNED_AMINO_ACID_SEQUENCES: {
@@ -1211,9 +1288,11 @@ std::vector<Placeholder> fastaPlaceholders(std::string_view text) {
          break;
       }
       if (close > open + 1) {
-         result.push_back(
-            {open, close - open + 1, std::string(text.substr(open + 1, close - open - 1))}
-         );
+         result.push_back({
+            .offset = open,
+            .length = close - open + 1,
+            .name = std::string(text.substr(open + 1, close - open - 1)),
+         });
          open = close;
       }
    }

@@ -107,7 +107,7 @@ struct LapisRequest {
 };
 
 /// The `/sample/<name>` path segment of an endpoint.
-std::string endpointName(Endpoint endpoint);
+std::string_view endpointName(Endpoint endpoint);
 
 LapisRequest parseRequest(
    Endpoint endpoint,

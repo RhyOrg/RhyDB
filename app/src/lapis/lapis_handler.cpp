@@ -1,6 +1,7 @@
 #include "lapis/lapis_handler.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <ctime>
@@ -272,7 +273,12 @@ LapisSchema introspectSchema(
       // the lineage tables of `<column>` are `<table>_<column>` (`<column>` for `data`)
       const auto lineage_table = rhydb::initialize::Initializer::preprocessedName(table_name, name);
       const bool is_lineage = lineage_tables.contains(lineage_table);
-      schema.metadata.push_back({name, *type, is_lineage, is_lineage ? lineage_table : ""});
+      schema.metadata.push_back({
+         .name = name,
+         .type = *type,
+         .is_lineage = is_lineage,
+         .lineage_table = is_lineage ? lineage_table : "",
+      });
    }
    if (target.database_config) {
       orderLikeConfig(schema.metadata, *target.database_config);
@@ -309,7 +315,7 @@ std::string LapisTarget::instanceName() const {
    }
    static std::mutex mutex;
    static std::map<std::string, std::string> cache;
-   const std::lock_guard lock(mutex);
+   const std::scoped_lock lock(mutex);
    if (!cache.contains(*database_config)) {
       const auto node = YAML::LoadFile(*database_config)["schema"]["instanceName"];
       cache[*database_config] = node ? node.as<std::string>() : "rhydb";
@@ -332,16 +338,14 @@ bool isLapisTable(
    ) {
       return false;
    }
-   for (const auto& row :
-        runQuery(database, R"("lineage_definitions".project({"column_name"}))", options, "")) {
-      const auto lineage_table = row["column_name"].get<std::string>();
-      if (
-         table == lineage_table || table == rhydb::initialize::lineageAliasTableName(lineage_table)
-      ) {
-         return false;
+   return std::ranges::none_of(
+      runQuery(database, R"("lineage_definitions".project({"column_name"}))", options, ""),
+      [&](const Json& row) {
+         const auto lineage_table = row["column_name"].get<std::string>();
+         return table == lineage_table ||
+                table == rhydb::initialize::lineageAliasTableName(lineage_table);
       }
-   }
-   return true;
+   );
 }
 
 namespace {
@@ -374,7 +378,7 @@ size_t cacheBytes() {
 }
 
 bool isCacheable(const LapisRequest& request) {
-   return !request.download_as_file && !(request.limit && *request.limit >= CACHE_MAX_LIMIT);
+   return !request.download_as_file && (!request.limit || *request.limit < CACHE_MAX_LIMIT);
 }
 
 DatabaseState databaseState(
@@ -422,8 +426,9 @@ std::string resultCacheKey(
    const std::string& accept,
    const std::string& query
 ) {
-   std::string key = table + '\n' + endpointName(request.endpoint) + '\n' + request.data_format +
-                     '\n' + accept + '\n' + request.fasta_header_template + '\n';
+   std::string key = table + '\n' + std::string{endpointName(request.endpoint)} + '\n' +
+                     request.data_format + '\n' + accept + '\n' + request.fasta_header_template +
+                     '\n';
    for (const auto& field : request.fields) {
       key += field + ',';
    }
@@ -443,7 +448,7 @@ void addValue(Params& params, const std::string& key, std::optional<std::string>
          return;
       }
    }
-   params.push_back({key, {std::move(value)}});
+   params.push_back({.key = key, .values = {std::move(value)}});
 }
 
 std::optional<std::string> jsonScalar(const nlohmann::json& value) {
@@ -492,12 +497,12 @@ Params paramsFromJson(const std::string& body) {
    Params params;
    for (const auto& [key, value] : json.items()) {
       if (value.is_array()) {
-         params.push_back({key, {}});
+         params.push_back({.key = key, .values = {}});
          for (const auto& item : value) {
             params.back().values.push_back(jsonScalar(item));
          }
       } else {
-         params.push_back({key, {jsonScalar(value)}});
+         params.push_back({.key = key, .values = {jsonScalar(value)}});
       }
    }
    return params;
@@ -516,9 +521,9 @@ std::string utcNow() {
    const std::time_t now = std::time(nullptr);
    std::tm utc{};
    gmtime_r(&now, &utc);
-   char buffer[32];
-   std::strftime(buffer, sizeof(buffer), "%FT%T", &utc);
-   return buffer;
+   std::array<char, 32> buffer{};
+   const auto length = std::strftime(buffer.data(), buffer.size(), "%FT%T", &utc);
+   return {buffer.data(), length};
 }
 
 }  // namespace
@@ -537,7 +542,7 @@ LapisHandler::LapisHandler(
       route_sequence(std::move(route_sequence)) {}
 
 std::optional<Endpoint> LapisHandler::endpointFromName(std::string_view name) {
-   static const std::map<std::string_view, Endpoint> ENDPOINTS = {
+   static const std::map<std::string_view, Endpoint> endpoints = {
       {"aggregated", Endpoint::AGGREGATED},
       {"details", Endpoint::DETAILS},
       {"nucleotideMutations", Endpoint::NUCLEOTIDE_MUTATIONS},
@@ -548,8 +553,8 @@ std::optional<Endpoint> LapisHandler::endpointFromName(std::string_view name) {
       {"unalignedNucleotideSequences", Endpoint::UNALIGNED_NUCLEOTIDE_SEQUENCES},
       {"alignedAminoAcidSequences", Endpoint::ALIGNED_AMINO_ACID_SEQUENCES},
    };
-   const auto iter = ENDPOINTS.find(name);
-   return iter == ENDPOINTS.end() ? std::nullopt : std::optional{iter->second};
+   const auto iter = endpoints.find(name);
+   return iter == endpoints.end() ? std::nullopt : std::optional{iter->second};
 }
 
 void LapisHandler::get(
@@ -592,6 +597,52 @@ void LapisHandler::post(
    handle(request, response, params);
 }
 
+namespace {
+
+/// The X-Lapis-Cache header: whether the payload came from the cache.
+std::string_view cacheStatus(bool cacheable, const ResultCache::Lookup& cached) {
+   if (!cacheable) {
+      return "bypass";
+   }
+   return cached.entry != nullptr ? "hit" : "miss";
+}
+
+/// What a query result is written as, and where to.
+struct ResultOutput {
+   const LapisRequest& request;
+   const LapisSchema& schema;
+   const OutputFormat& format;
+   std::ostream& body;
+};
+
+/// Runs the plan and writes its result. If this request computes a missing cache entry
+/// (`cached.flight`), the payload is captured on the way and completes the flight.
+void writeResult(
+   rhydb::query_engine::QueryPlan& plan,
+   const ResultOutput& output,
+   ResultCache::Lookup& cached,
+   const ResultCache* cache,
+   std::chrono::steady_clock::time_point start
+) {
+   CapturingStream capture{output.body, cache != nullptr ? cache->maxEntryBytes() : 0};
+   std::ostream& out = cached.flight ? capture : output.body;
+   LapisWriter writer{output.request, output.schema, output.format, out};
+   WriterSink sink{writer, *plan.results_schema};
+   plan.executeAndWrite(sink, TIMEOUT_IN_SECONDS);
+   writer.finish();
+   // executeAndWrite returns normally when the client went away; the capture is then incomplete
+   // and must not complete the flight
+   if (!out) {
+      throw std::runtime_error("Failed to write the complete response body");
+   }
+   if (cached.flight) {
+      const std::chrono::duration<double> seconds = std::chrono::steady_clock::now() - start;
+      cached.flight->complete(capture.captured(), seconds.count());
+   }
+}
+
+}  // namespace
+
 void LapisHandler::handle(
    Poco::Net::HTTPServerRequest& request,
    Poco::Net::HTTPServerResponse& response,
@@ -628,7 +679,7 @@ void LapisHandler::handle(
          }
          response.set("Lapis-Data-Version", data_version);
          const auto format = chooseOutput(lapis_request, accept);
-         response.set("X-Lapis-Cache", !cacheable ? "bypass" : cached.entry ? "hit" : "miss");
+         response.set("X-Lapis-Cache", std::string{cacheStatus(cacheable, cached)});
          // Nothing is sent before this point, so that an invalid request gets an error response.
          // A failure once the body was flushed to the client (after 50 ms) can only abort the
          // response (see ErrorRequestHandler): the price of sending results as they are produced.
@@ -638,22 +689,13 @@ void LapisHandler::handle(
          if (cached.entry != nullptr) {
             body << cached.entry->payload;
          } else {
-            CapturingStream capture{body, state.cache ? state.cache->maxEntryBytes() : 0};
-            std::ostream& out = cached.flight ? capture : static_cast<std::ostream&>(body);
-            LapisWriter writer{lapis_request, schema, format, out};
-            WriterSink sink{writer, *plan->results_schema};
-            plan->executeAndWrite(sink, TIMEOUT_IN_SECONDS);
-            writer.finish();
-            // executeAndWrite returns normally when the client went away; the capture is then
-            // incomplete and must not complete the flight
-            if (!out) {
-               throw std::runtime_error("Failed to write the complete response body");
-            }
-            if (cached.flight) {
-               const std::chrono::duration<double> seconds =
-                  std::chrono::steady_clock::now() - start;
-               cached.flight->complete(capture.captured(), seconds.count());
-            }
+            const ResultOutput output{
+               .request = lapis_request,
+               .schema = schema,
+               .format = format,
+               .body = body,
+            };
+            writeResult(*plan, output, cached, state.cache.get(), start);
          }
          body << responseSuffix(format, info);
          body.finish();

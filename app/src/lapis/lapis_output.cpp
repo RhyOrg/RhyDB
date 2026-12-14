@@ -31,7 +31,7 @@ const std::vector<std::string> MUTATION_COLUMNS = {
    "sequenceName",
    "mutationFrom",
    "mutationTo",
-   "position"
+   "position",
 };
 const std::vector<std::string> INSERTION_COLUMNS =
    {"insertion", "count", "insertedSymbols", "position", "sequenceName"};
@@ -171,9 +171,10 @@ void appendField(
    bool quote = false;
    if (field.empty()) {
       quote = first_in_record;
-   } else if (static_cast<unsigned char>(field.front()) <= '#') {
-      quote = true;
-   } else if (static_cast<unsigned char>(field.back()) <= ' ') {
+   } else if (
+      static_cast<unsigned char>(field.front()) <= '#' ||
+      static_cast<unsigned char>(field.back()) <= ' '
+   ) {
       quote = true;
    } else {
       quote = (delimiter == '\t' ? TSV_QUOTED : CSV_QUOTED).foundIn(field);
@@ -196,17 +197,17 @@ void appendField(
 /// years 0 to 9999 (days-to-civil conversion from
 /// https://howardhinnant.github.io/date_algorithms.html).
 void writeDate(int32_t days_since_epoch, std::string& out) {
-   const int64_t z = int64_t{days_since_epoch} + 719468;
-   const int64_t era = (z >= 0 ? z : z - 146096) / 146097;
-   const int64_t day_of_era = z - era * 146097;
+   const int64_t shifted_days = int64_t{days_since_epoch} + 719468;
+   const int64_t era = (shifted_days >= 0 ? shifted_days : shifted_days - 146096) / 146097;
+   const int64_t day_of_era = shifted_days - (era * 146097);
    const int64_t year_of_era =
-      (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365;
+      (day_of_era - (day_of_era / 1460) + (day_of_era / 36524) - (day_of_era / 146096)) / 365;
    const int64_t day_of_year =
-      day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-   const int64_t shifted_month = (5 * day_of_year + 2) / 153;
-   const int64_t day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+      day_of_era - ((365 * year_of_era) + (year_of_era / 4) - (year_of_era / 100));
+   const int64_t shifted_month = ((5 * day_of_year) + 2) / 153;
+   const int64_t day = day_of_year - (((153 * shifted_month) + 2) / 5) + 1;
    const int64_t month = shifted_month < 10 ? shifted_month + 3 : shifted_month - 9;
-   const int64_t year = year_of_era + era * 400 + (month <= 2 ? 1 : 0);
+   const int64_t year = year_of_era + (era * 400) + (month <= 2 ? 1 : 0);
    if (year < 0 || year > 9999) {
       out = rhydb::common::date32ToString(days_since_epoch);
       return;
@@ -214,7 +215,7 @@ void writeDate(int32_t days_since_epoch, std::string& out) {
    out.resize(10);
    auto digits = [&](size_t position, int64_t value, int count) {
       for (int i = count - 1; i >= 0; --i) {
-         out[position + static_cast<size_t>(i)] = static_cast<char>('0' + value % 10);
+         out[position + static_cast<size_t>(i)] = static_cast<char>('0' + (value % 10));
          value /= 10;
       }
    };
@@ -372,12 +373,12 @@ arrow::Result<std::vector<BatchColumn>> batchColumns(
       }
       const auto& datum = batch.values.at(static_cast<size_t>(i));
       if (datum.is_array()) {
-         result.push_back({datum.make_array()});
+         result.push_back({.array = datum.make_array()});
       } else {
          ARROW_ASSIGN_OR_RAISE(
             auto array, arrow::MakeArrayFromScalar(*datum.scalar(), batch.length)
          );
-         result.push_back({std::move(array)});
+         result.push_back({.array = std::move(array)});
       }
    }
    return result;
@@ -394,7 +395,9 @@ int columnIndex(const arrow::Schema& schema, const std::string& name) {
 }
 
 std::string lower(std::string text) {
-   std::ranges::transform(text, text.begin(), [](unsigned char c) { return std::tolower(c); });
+   std::ranges::transform(text, text.begin(), [](unsigned char character) {
+      return std::tolower(character);
+   });
    return text;
 }
 
@@ -436,11 +439,13 @@ OutputFormat chooseOutput(const LapisRequest& request, const std::string& accept
             return {
                .kind = Kind::FASTA,
                .content_type = "text/x-fasta;charset=UTF-8",
-               .extension = "fasta"
+               .extension = "fasta",
             };
          case SequencesFormat::JSON:
             return {
-               .kind = Kind::SEQUENCES_JSON, .content_type = "application/json", .extension = "json"
+               .kind = Kind::SEQUENCES_JSON,
+               .content_type = "application/json",
+               .extension = "json",
             };
          case SequencesFormat::NDJSON:
             return {
@@ -471,9 +476,12 @@ OutputFormat chooseOutput(const LapisRequest& request, const std::string& accept
       return format;
    }
    const bool csv = format.delimiter == ',';
-   format.content_type = !format.headers ? "text/plain;charset=UTF-8"
-                         : csv           ? "text/csv;charset=UTF-8"
-                                         : "text/tab-separated-values;charset=UTF-8";
+   if (!format.headers) {
+      format.content_type = "text/plain;charset=UTF-8";
+   } else {
+      format.content_type =
+         csv ? "text/csv;charset=UTF-8" : "text/tab-separated-values;charset=UTF-8";
+   }
    format.extension = csv ? "csv" : "tsv";
    return format;
 }
@@ -488,7 +496,7 @@ Encoding setBodyHeaders(
    const auto& compression = lapis_request.compression;
    if (lapis_request.download_as_file) {
       auto name = lapis_request.download_file_basename.empty()
-                     ? endpointName(lapis_request.endpoint)
+                     ? std::string{endpointName(lapis_request.endpoint)}
                      : lapis_request.download_file_basename;
       name += "." + format.extension;
       if (!compression.empty()) {
@@ -598,25 +606,180 @@ void LapisWriter::writeRow(Json row) {
    }
 }
 
+namespace {
+
+/// What writeBatch produces: appended to `buffer`, which goes to `out` in blocks.
+struct BlockSink {
+   std::string& buffer;
+   std::ostream& out;
+
+   void write(bool all) {
+      if (all || buffer.size() >= WRITE_BLOCK_SIZE) {
+         out.write(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+         buffer.clear();
+      }
+   }
+};
+
+/// The rows of a batch, prepared once per batch.
+struct BatchRows {
+   const std::vector<BatchColumn>& values;
+   const arrow::Schema& columns;
+   int64_t count;
+};
+
+void writeDelimitedRows(
+   const BatchRows& rows,
+   const std::vector<std::string>& table_columns,
+   const OutputFormat& format,
+   BlockSink& sink
+) {
+   std::string scratch;
+   std::vector<int> indices;
+   indices.reserve(table_columns.size());
+   for (const auto& column : table_columns) {
+      indices.push_back(columnIndex(rows.columns, column));
+   }
+   for (int64_t row = 0; row < rows.count; ++row) {
+      for (size_t i = 0; i < indices.size(); ++i) {
+         if (i > 0) {
+            sink.buffer += format.delimiter;
+         }
+         if (indices[i] < 0 || rows.values[static_cast<size_t>(indices[i])].isNull(row)) {
+            continue;
+         }
+         const auto& value = rows.values[static_cast<size_t>(indices[i])];
+         appendField(
+            sink.buffer, value.text(row, scratch), format.delimiter, i == 0, format.escaped
+         );
+      }
+      sink.buffer += '\n';
+      sink.write(false);
+   }
+}
+
+/// `"key":` per column, with the separating comma; `unaligned_` stripped if `strip`.
+std::vector<std::string> jsonKeys(const arrow::Schema& columns, bool strip) {
+   const std::string prefix = "unaligned_";
+   std::vector<std::string> keys;
+   keys.reserve(static_cast<size_t>(columns.num_fields()));
+   for (int i = 0; i < columns.num_fields(); ++i) {
+      const auto& name = columns.field(i)->name();
+      const auto key = strip && name.starts_with(prefix) ? name.substr(prefix.size()) : name;
+      keys.push_back((i > 0 ? "," : "") + Json(key).dump() + ":");
+   }
+   return keys;
+}
+
+void writeJsonRows(
+   const BatchRows& rows,
+   const LapisRequest& request,
+   const OutputFormat& format,
+   bool& first_row,
+   BlockSink& sink
+) {
+   const bool sequences =
+      format.kind == Kind::SEQUENCES_JSON || format.kind == Kind::SEQUENCES_NDJSON;
+   const auto keys = jsonKeys(
+      rows.columns, sequences && request.endpoint == Endpoint::UNALIGNED_NUCLEOTIDE_SEQUENCES
+   );
+   const bool ndjson = format.kind == Kind::SEQUENCES_NDJSON;
+   std::string scratch;
+   for (int64_t row = 0; row < rows.count; ++row) {
+      if (!ndjson && !std::exchange(first_row, false)) {
+         sink.buffer += ',';
+      }
+      sink.buffer += '{';
+      for (size_t i = 0; i < rows.values.size(); ++i) {
+         sink.buffer += keys[i];
+         rows.values[i].appendJson(sink.buffer, row, scratch);
+      }
+      sink.buffer += '}';
+      if (ndjson) {
+         sink.buffer += '\n';
+      }
+      sink.write(false);
+   }
+}
+
+const int SEQUENCE_NAME_SOURCE = -2;
+const int NO_SOURCE = -1;
+
+/// Per placeholder: the column it names (first case-insensitive match), NO_SOURCE for none, or
+/// SEQUENCE_NAME_SOURCE for the sequence name.
+std::vector<int> placeholderSources(
+   const std::vector<Placeholder>& placeholders,
+   const arrow::Schema& columns
+) {
+   std::vector<int> sources;
+   sources.reserve(placeholders.size());
+   for (const auto& placeholder : placeholders) {
+      const auto name = lower(placeholder.name);
+      int source = name == ".segment" || name == ".gene" ? SEQUENCE_NAME_SOURCE : NO_SOURCE;
+      for (int i = 0; source == NO_SOURCE && i < columns.num_fields(); ++i) {
+         if (lower(columns.field(i)->name()) == name) {
+            source = i;
+         }
+      }
+      sources.push_back(source);
+   }
+   return sources;
+}
+
+void writeFastaRows(const BatchRows& rows, const LapisRequest& request, BlockSink& sink) {
+   const auto placeholders = fastaPlaceholders(request.fasta_header_template);
+   const auto sources = placeholderSources(placeholders, rows.columns);
+   std::vector<int> sequence_columns;
+   sequence_columns.reserve(request.sequence_names.size());
+   for (const auto& name : request.sequence_names) {
+      sequence_columns.push_back(columnIndex(rows.columns, sequenceColumn(request.endpoint, name)));
+   }
+   const auto& header_template = request.fasta_header_template;
+   std::string scratch;
+   auto write_header = [&](int64_t row, const std::string& sequence_name) {
+      sink.buffer += '>';
+      size_t last = 0;
+      for (size_t i = 0; i < placeholders.size(); ++i) {
+         sink.buffer.append(header_template, last, placeholders[i].offset - last);
+         last = placeholders[i].offset + placeholders[i].length;
+         if (sources[i] == SEQUENCE_NAME_SOURCE) {
+            sink.buffer += sequence_name;
+         } else if (sources[i] >= 0 && !rows.values[static_cast<size_t>(sources[i])].isNull(row)) {
+            sink.buffer += rows.values[static_cast<size_t>(sources[i])].text(row, scratch);
+         }
+      }
+      sink.buffer.append(header_template, last);
+      sink.buffer += '\n';
+   };
+   for (int64_t row = 0; row < rows.count; ++row) {
+      for (size_t sequence = 0; sequence < sequence_columns.size(); ++sequence) {
+         const int column = sequence_columns[sequence];
+         if (column < 0 || rows.values[static_cast<size_t>(column)].isNull(row)) {
+            continue;
+         }
+         write_header(row, request.sequence_names[sequence]);
+         sink.buffer += rows.values[static_cast<size_t>(column)].text(row, scratch);
+         sink.buffer += '\n';
+         sink.write(false);
+      }
+   }
+}
+
+}  // namespace
+
 arrow::Status LapisWriter::writeBatch(
    const arrow::compute::ExecBatch& batch,
    const arrow::Schema& columns
 ) {
    ARROW_ASSIGN_OR_RAISE(const auto values, batchColumns(batch, columns));
-   const auto rows = batch.length;
-   std::string scratch;
-   auto write = [&](bool all) {
-      if (all || buffer.size() >= WRITE_BLOCK_SIZE) {
-         out.write(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-         buffer.clear();
-      }
-   };
+   const BatchRows rows{.values = values, .columns = columns, .count = batch.length};
    const bool assembled = request.endpoint == Endpoint::NUCLEOTIDE_MUTATIONS ||
                           request.endpoint == Endpoint::AMINO_ACID_MUTATIONS ||
                           request.endpoint == Endpoint::NUCLEOTIDE_INSERTIONS ||
                           request.endpoint == Endpoint::AMINO_ACID_INSERTIONS;
    if (assembled) {
-      for (int64_t row = 0; row < rows; ++row) {
+      std::string scratch;
+      for (int64_t row = 0; row < rows.count; ++row) {
          Json record = Json::object();
          for (size_t i = 0; i < values.size(); ++i) {
             record[columns.field(static_cast<int>(i))->name()] = values[i].json(row, scratch);
@@ -625,114 +788,22 @@ arrow::Status LapisWriter::writeBatch(
       }
       return out ? arrow::Status::OK() : arrow::Status::IOError("Could not write the response");
    }
+   BlockSink sink{.buffer = buffer, .out = out};
    switch (format.kind) {
-      case Kind::DELIMITED: {
-         std::vector<int> indices;
-         for (const auto& column : this->columns) {
-            indices.push_back(columnIndex(columns, column));
-         }
-         for (int64_t row = 0; row < rows; ++row) {
-            for (size_t i = 0; i < indices.size(); ++i) {
-               if (i > 0) {
-                  buffer += format.delimiter;
-               }
-               if (indices[i] < 0 || values[static_cast<size_t>(indices[i])].isNull(row)) {
-                  continue;
-               }
-               const auto& value = values[static_cast<size_t>(indices[i])];
-               appendField(
-                  buffer, value.text(row, scratch), format.delimiter, i == 0, format.escaped
-               );
-            }
-            buffer += '\n';
-            write(false);
-         }
+      case Kind::DELIMITED:
+         writeDelimitedRows(rows, this->columns, format, sink);
          break;
-      }
       case Kind::TABLE_JSON:
       case Kind::JSON_ARRAY:
       case Kind::SEQUENCES_JSON:
-      case Kind::SEQUENCES_NDJSON: {
-         const std::string prefix = "unaligned_";
-         const bool strip =
-            (format.kind == Kind::SEQUENCES_JSON || format.kind == Kind::SEQUENCES_NDJSON) &&
-            request.endpoint == Endpoint::UNALIGNED_NUCLEOTIDE_SEQUENCES;
-         std::vector<std::string> keys;  // `"key":`, with the separating comma
-         for (int i = 0; i < columns.num_fields(); ++i) {
-            const auto& name = columns.field(i)->name();
-            const auto key = strip && name.starts_with(prefix) ? name.substr(prefix.size()) : name;
-            keys.push_back((i > 0 ? "," : "") + Json(key).dump() + ":");
-         }
-         for (int64_t row = 0; row < rows; ++row) {
-            if (format.kind != Kind::SEQUENCES_NDJSON && !std::exchange(first_row, false)) {
-               buffer += ',';
-            }
-            buffer += '{';
-            for (size_t i = 0; i < values.size(); ++i) {
-               buffer += keys[i];
-               values[i].appendJson(buffer, row, scratch);
-            }
-            buffer += '}';
-            if (format.kind == Kind::SEQUENCES_NDJSON) {
-               buffer += '\n';
-            }
-            write(false);
-         }
+      case Kind::SEQUENCES_NDJSON:
+         writeJsonRows(rows, request, format, first_row, sink);
          break;
-      }
-      case Kind::FASTA: {
-         // Per placeholder: the column it names (first case-insensitive match), -1 for none, or
-         // -2 for the sequence name
-         const auto placeholders = fastaPlaceholders(request.fasta_header_template);
-         std::vector<int> sources;
-         for (const auto& placeholder : placeholders) {
-            const auto name = lower(placeholder.name);
-            int source = name == ".segment" || name == ".gene" ? -2 : -1;
-            for (int i = 0; source == -1 && i < columns.num_fields(); ++i) {
-               if (lower(columns.field(i)->name()) == name) {
-                  source = i;
-               }
-            }
-            sources.push_back(source);
-         }
-         std::vector<int> sequence_columns;
-         for (const auto& name : request.sequence_names) {
-            sequence_columns.push_back(
-               columnIndex(columns, sequenceColumn(request.endpoint, name))
-            );
-         }
-         const auto& header_template = request.fasta_header_template;
-         for (int64_t row = 0; row < rows; ++row) {
-            for (size_t sequence = 0; sequence < sequence_columns.size(); ++sequence) {
-               const auto& name = request.sequence_names[sequence];
-               const int column = sequence_columns[sequence];
-               if (column < 0 || values[static_cast<size_t>(column)].isNull(row)) {
-                  continue;
-               }
-               buffer += '>';
-               size_t last = 0;
-               for (size_t i = 0; i < placeholders.size(); ++i) {
-                  buffer.append(header_template, last, placeholders[i].offset - last);
-                  last = placeholders[i].offset + placeholders[i].length;
-                  if (sources[i] == -2) {
-                     buffer += name;
-                  } else if (
-                     sources[i] >= 0 && !values[static_cast<size_t>(sources[i])].isNull(row)
-                  ) {
-                     buffer += values[static_cast<size_t>(sources[i])].text(row, scratch);
-                  }
-               }
-               buffer.append(header_template, last);
-               buffer += '\n';
-               buffer += values[static_cast<size_t>(column)].text(row, scratch);
-               buffer += '\n';
-               write(false);
-            }
-         }
+      case Kind::FASTA:
+         writeFastaRows(rows, request, sink);
          break;
-      }
    }
-   write(true);
+   sink.write(true);
    return out ? arrow::Status::OK() : arrow::Status::IOError("Could not write the response");
 }
 
@@ -775,10 +846,10 @@ void EncodingStream::Buffer::compressPending(ZSTD_EndDirective directive) {
       ZSTD_CCtx_setParameter(zstd_context.get(), ZSTD_c_compressionLevel, ZSTD_LEVEL);
    }
    compressed.resize(ZSTD_CStreamOutSize());
-   ZSTD_inBuffer input{pending.data(), pending.size(), 0};
+   ZSTD_inBuffer input{.src = pending.data(), .size = pending.size(), .pos = 0};
    size_t remaining = 0;
    do {
-      ZSTD_outBuffer output{compressed.data(), compressed.size(), 0};
+      ZSTD_outBuffer output{.dst = compressed.data(), .size = compressed.size(), .pos = 0};
       remaining = ZSTD_compressStream2(zstd_context.get(), &output, &input, directive);
       if (ZSTD_isError(remaining) != 0) {
          throw std::runtime_error(ZSTD_getErrorName(remaining));
