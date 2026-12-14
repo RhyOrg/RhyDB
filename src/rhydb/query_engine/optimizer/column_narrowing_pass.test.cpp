@@ -496,7 +496,8 @@ TEST(ColumnNarrowingPass, narrowsSemiJoinInputs) {
       makeScan({col("c"), col("right_key")}),
       std::vector<ColumnIdentifier>{col("key")},
       std::vector<ColumnIdentifier>{col("right_key")},
-      arrow::acero::JoinType::LEFT_SEMI
+      arrow::acero::JoinType::LEFT_SEMI,
+      std::vector<arrow::acero::JoinKeyCmp>{arrow::acero::JoinKeyCmp::EQ}
    );
    operators::QueryNodePtr root =
       std::make_unique<operators::ProjectNode>(std::move(join), std::vector{col("a")});
@@ -516,7 +517,8 @@ TEST(ColumnNarrowingPass, narrowsOuterJoinInputs) {
       makeScan({col("c"), col("d"), col("right_key")}),
       std::vector<ColumnIdentifier>{col("key")},
       std::vector<ColumnIdentifier>{col("right_key")},
-      arrow::acero::JoinType::LEFT_OUTER
+      arrow::acero::JoinType::LEFT_OUTER,
+      std::vector<arrow::acero::JoinKeyCmp>{arrow::acero::JoinKeyCmp::EQ}
    );
    operators::QueryNodePtr root =
       std::make_unique<operators::ProjectNode>(std::move(join), std::vector{col("b"), col("d")});

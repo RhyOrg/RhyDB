@@ -7,7 +7,7 @@ using rhydb::ReferenceGenomes;
 using rhydb::test::QueryTestData;
 using rhydb::test::QueryTestScenario;
 
-nlohmann::json createData(const std::string& primaryKey, const std::string& country) {
+nlohmann::json createData(const std::string& primaryKey, const nlohmann::json& country) {
    return {
       {"primaryKey", primaryKey},
       {"country", country},
@@ -16,6 +16,13 @@ nlohmann::json createData(const std::string& primaryKey, const std::string& coun
       {"unaligned_segment1", nullptr},
    };
 }
+
+const std::vector<nlohmann::json> NULL_DATA={
+   createData("id_0", "CH"),
+   createData("id_1", "DE"),
+   createData("id_2", nullptr),
+   createData("id_3", nullptr),
+};
 
 const std::vector<nlohmann::json> DATA = {
    createData("id_0", "CH"),
@@ -44,6 +51,12 @@ const auto REFERENCE_GENOMES = ReferenceGenomes{
 
 const QueryTestData TEST_DATA{
    .ndjson_input_data = DATA,
+   .database_config = DATABASE_CONFIG,
+   .reference_genomes = REFERENCE_GENOMES,
+};
+
+const QueryTestData NULL_TEST_DATA{
+   .ndjson_input_data = NULL_DATA,
    .database_config = DATABASE_CONFIG,
    .reference_genomes = REFERENCE_GENOMES,
 };
@@ -108,6 +121,66 @@ const QueryTestScenario JOIN_MANY_TO_MANY_SCENARIO = {
       {{"primaryKey", "id_1"}, {"country", "DE"}, {"pk", "id_3"}, {"ctry", "DE"}},
       {{"primaryKey", "id_3"}, {"country", "DE"}, {"pk", "id_1"}, {"ctry", "DE"}},
       {{"primaryKey", "id_3"}, {"country", "DE"}, {"pk", "id_3"}, {"ctry", "DE"}},
+   }),
+};
+
+const QueryTestScenario JOIN_EQUALS_IGNORES_NULL_VALUES = {
+   .name = "JOIN_EQUALS_IGNORES_NULL_VALUES",
+   .query = R"(join(
+      data.project({primaryKey, country}),
+      data.map({pk := primaryKey, ctry := country}).project({pk, ctry}),
+      country=ctry
+   ).order(by:={asc(primaryKey), asc(pk)}))",
+   .expected_query_result = nlohmann::json({
+      {{"primaryKey", "id_0"}, {"country", "CH"}, {"pk", "id_0"}, {"ctry", "CH"}},
+      {{"primaryKey", "id_1"}, {"country", "DE"}, {"pk", "id_1"}, {"ctry", "DE"}},
+   }),
+};
+const QueryTestScenario JOIN_IS_MATCHES_NULLS_SCENARIO = {
+   .name = "JOIN_IS_MATCHES_NULLS_SCENARIO",
+   .query = R"(join(
+      data.project({primaryKey, country}),
+      data.map({pk := primaryKey, ctry := country}).project({pk, ctry}),
+      country.is(ctry)
+   ).order(by:={asc(primaryKey), asc(pk)}))",
+   .expected_query_result = nlohmann::json({
+      {{"primaryKey", "id_0"}, {"country", "CH"}, {"pk", "id_0"}, {"ctry", "CH"}},
+      {{"primaryKey", "id_1"}, {"country", "DE"}, {"pk", "id_1"}, {"ctry", "DE"}},
+      {{"primaryKey", "id_2"}, {"country", nullptr}, {"pk", "id_2"}, {"ctry", nullptr}},
+      {{"primaryKey", "id_2"}, {"country", nullptr}, {"pk", "id_3"}, {"ctry", nullptr}},
+      {{"primaryKey", "id_3"}, {"country", nullptr}, {"pk", "id_2"}, {"ctry", nullptr}},
+      {{"primaryKey", "id_3"}, {"country", nullptr}, {"pk", "id_3"}, {"ctry", nullptr}},
+   }),
+};
+const QueryTestScenario JOIN_LEFT_OUTER_WITH_IS = {
+   .name = "JOIN_LEFT_OUTER_WITH_IS",
+   .query = R"(join(
+      data.project({primaryKey, country}),
+      data.filter(country.isNull()).map({pk := primaryKey, ctry := country}).project({pk, ctry}),
+      country.is(ctry),
+      type := left
+   ).order(by:={asc(primaryKey), asc(pk)}))",
+   .expected_query_result = nlohmann::json({
+      {{"primaryKey", "id_0"}, {"country", "CH"}, {"pk", nullptr}, {"ctry", nullptr}},
+      {{"primaryKey", "id_1"}, {"country", "DE"}, {"pk", nullptr}, {"ctry", nullptr}},
+      {{"primaryKey", "id_2"}, {"country", nullptr}, {"pk", "id_2"}, {"ctry", nullptr}},
+      {{"primaryKey", "id_2"}, {"country", nullptr}, {"pk", "id_3"}, {"ctry", nullptr}},
+      {{"primaryKey", "id_3"}, {"country", nullptr}, {"pk", "id_2"}, {"ctry", nullptr}},
+      {{"primaryKey", "id_3"}, {"country", nullptr}, {"pk", "id_3"}, {"ctry", nullptr}},
+   }),
+};
+const QueryTestScenario JOIN_MIXED_EQUALS_AND_IS = {
+   .name = "JOIN_MIXED_EQUALS_AND_IS",
+   .query = R"(join(
+      data.project({primaryKey, country}),
+      data.map({pk := primaryKey, ctry := country}).project({pk, ctry}),
+      primaryKey = pk && country.is(ctry)
+   ).order(by:={asc(primaryKey), asc(pk)}))",
+   .expected_query_result = nlohmann::json({
+      {{"primaryKey", "id_0"}, {"country", "CH"}, {"pk", "id_0"}, {"ctry", "CH"}},
+      {{"primaryKey", "id_1"}, {"country", "DE"}, {"pk", "id_1"}, {"ctry", "DE"}},
+      {{"primaryKey", "id_2"}, {"country", nullptr}, {"pk", "id_2"}, {"ctry", nullptr}},
+      {{"primaryKey", "id_3"}, {"country", nullptr}, {"pk", "id_3"}, {"ctry", nullptr}},
    }),
 };
 
@@ -340,5 +413,16 @@ QUERY_TEST(
       JOIN_PARTIALLY_OVERLAPPING_COLUMNS_SCENARIO,
       JOIN_UNKNOWN_COLUMN_SCENARIO,
       JOIN_INVALID_TYPE_SCENARIO
+   )
+);
+
+QUERY_TEST(
+   JoinNullTest,
+   NULL_TEST_DATA,
+   ::testing::Values(
+      JOIN_EQUALS_IGNORES_NULL_VALUES,
+      JOIN_IS_MATCHES_NULLS_SCENARIO,
+      JOIN_LEFT_OUTER_WITH_IS,
+      JOIN_MIXED_EQUALS_AND_IS
    )
 );

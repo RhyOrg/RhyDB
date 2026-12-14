@@ -18,16 +18,20 @@ JoinNode::JoinNode(
    QueryNodePtr right,
    std::vector<schema::ColumnIdentifier> left_keys,
    std::vector<schema::ColumnIdentifier> right_keys,
-   JoinType join_type
+   JoinType join_type,
+   std::vector<arrow::acero::JoinKeyCmp> key_comparisions
 )
     : left(std::move(left)),
       right(std::move(right)),
       left_keys(std::move(left_keys)),
       right_keys(std::move(right_keys)),
-      join_type(join_type) {
+      join_type(join_type),
+      key_comparisions(std::move(key_comparisions)) {
    // Equi-join key vectors are paired positionally (left_keys[i] == right_keys[i]), so they
    // must have the same length
    RHYDB_ASSERT_EQ(this->left_keys.size(), this->right_keys.size());
+      RHYDB_ASSERT_EQ(this->key_comparisions.size(), this->left_keys.size());
+
 }
 
 std::string_view joinTypeToString(JoinType join_type) {
@@ -85,11 +89,12 @@ arrow::Result<arrow::acero::ExecNode*> JoinNode::addToExecPlan(
       right_key_refs.emplace_back(key.name);
    }
 
-   const arrow::acero::HashJoinNodeOptions options{
+   arrow::acero::HashJoinNodeOptions options{
       join_type,
       std::move(left_key_refs),
       std::move(right_key_refs),
    };
+   options.key_cmp = key_comparisions;
    return arrow::acero::MakeExecNode("hashjoin", &plan, {left_node, right_node}, options);
 }
 
