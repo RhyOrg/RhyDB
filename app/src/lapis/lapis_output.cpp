@@ -1,12 +1,20 @@
 #include "lapis/lapis_output.h"
 
 #include <algorithm>
+#include <cctype>
+#include <charconv>
+#include <cmath>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 #include <Poco/DeflatingStream.h>
 #include <Poco/URI.h>
+#include <arrow/api.h>
 #include <zstd.h>
+
+#include <rhydb/common/base64.h>
+#include <rhydb/common/date32.h>
 
 namespace rhydb_app::lapis {
 
@@ -113,18 +121,14 @@ std::vector<std::string> tableColumns(const LapisRequest& request, const LapisSc
    return columns;
 }
 
-/// commons-csv QuoteMode.MINIMAL as used by CSVFormat.DEFAULT; null is printed unquoted as "".
+/// commons-csv QuoteMode.MINIMAL as used by CSVFormat.DEFAULT.
 void appendField(
    std::string& out,
-   const Json& value,
+   std::string_view field,
    char delimiter,
    bool first_in_record,
    bool escaped
 ) {
-   if (value.is_null()) {
-      return;
-   }
-   const auto field = text(value);
    if (escaped) {
       for (const char character : field) {
          if (character == '\n') {
@@ -142,10 +146,13 @@ void appendField(
       quote = first_in_record;
    } else if (static_cast<unsigned char>(field.front()) <= '#') {
       quote = true;
-   } else if (field.find_first_of(std::string{'\n', '\r', '"', delimiter}) != std::string::npos) {
-      quote = true;
    } else if (static_cast<unsigned char>(field.back()) <= ' ') {
       quote = true;
+   } else {
+      quote = std::ranges::any_of(field, [delimiter](char character) {
+         return character == '\n' || character == '\r' || character == '"' ||
+                character == delimiter;
+      });
    }
    if (!quote) {
       out += field;
@@ -160,6 +167,185 @@ void appendField(
    }
    out += '"';
 }
+
+/// Null is printed unquoted as "".
+void appendField(
+   std::string& out,
+   const Json& value,
+   char delimiter,
+   bool first_in_record,
+   bool escaped
+) {
+   if (!value.is_null()) {
+      appendField(out, std::string_view{text(value)}, delimiter, first_in_record, escaped);
+   }
+}
+
+/// The value types NdjsonSink writes, which are the ones RhyDB results have.
+bool isSupported(arrow::Type::type type) {
+   using arrow::Type;
+   switch (type) {
+      case Type::INT32:
+      case Type::INT64:
+      case Type::DOUBLE:
+      case Type::FLOAT:
+      case Type::DATE32:
+      case Type::LARGE_STRING:
+      case Type::LARGE_BINARY:
+      case Type::BOOL:
+         return true;
+      default:
+         return false;
+   }
+}
+
+/// A column of a result batch, as read by `writeBatch`.
+struct BatchColumn {
+   std::shared_ptr<arrow::Array> array;
+
+   [[nodiscard]] bool isNull(int64_t row) const {
+      return array->IsNull(row) || (isFloat() && !std::isfinite(floatValue(row)));
+   }
+
+   [[nodiscard]] bool isFloat() const {
+      return array->type_id() == arrow::Type::DOUBLE || array->type_id() == arrow::Type::FLOAT;
+   }
+
+   [[nodiscard]] double floatValue(int64_t row) const {
+      return array->type_id() == arrow::Type::DOUBLE
+                ? static_cast<const arrow::DoubleArray&>(*array).Value(row)
+                : static_cast<const arrow::FloatArray&>(*array).Value(row);
+   }
+
+   /// Strings, dates and binary values are JSON strings, the others are JSON literals.
+   [[nodiscard]] bool isString() const {
+      const auto type = array->type_id();
+      return type == arrow::Type::LARGE_STRING || type == arrow::Type::DATE32 ||
+             type == arrow::Type::LARGE_BINARY;
+   }
+
+   /// The value of a non-null row as `text(Json)` gives it for the parsed NDJSON value: strings
+   /// unquoted, numbers and booleans as JSON. Points into the array or into `scratch`.
+   [[nodiscard]] std::string_view text(int64_t row, std::string& scratch) const {
+      switch (array->type_id()) {
+         case arrow::Type::LARGE_STRING:
+            return static_cast<const arrow::LargeStringArray&>(*array).GetView(row);
+         case arrow::Type::INT32:
+         case arrow::Type::INT64: {
+            const int64_t value = array->type_id() == arrow::Type::INT32
+                                     ? static_cast<const arrow::Int32Array&>(*array).Value(row)
+                                     : static_cast<const arrow::Int64Array&>(*array).Value(row);
+            scratch.resize(24);
+            const auto result =
+               std::to_chars(scratch.data(), scratch.data() + scratch.size(), value);
+            scratch.resize(static_cast<size_t>(result.ptr - scratch.data()));
+            return scratch;
+         }
+         case arrow::Type::DOUBLE:
+         case arrow::Type::FLOAT:
+            scratch = Json(floatValue(row)).dump();
+            return scratch;
+         case arrow::Type::DATE32:
+            scratch = rhydb::common::date32ToString(
+               static_cast<const arrow::Date32Array&>(*array).Value(row)
+            );
+            return scratch;
+         case arrow::Type::LARGE_BINARY:
+            scratch = rhydb::encodeBase64(
+               static_cast<const arrow::LargeBinaryArray&>(*array).GetView(row)
+            );
+            return scratch;
+         case arrow::Type::BOOL:
+            return static_cast<const arrow::BooleanArray&>(*array).Value(row) ? "true" : "false";
+         default:
+            return {};
+      }
+   }
+
+   /// The value as JSON, as NdjsonSink writes it and nlohmann's dump of the parsed value repeats.
+   void appendJson(std::string& out, int64_t row, std::string& scratch) const {
+      if (isNull(row)) {
+         out += "null";
+         return;
+      }
+      const auto value = text(row, scratch);
+      if (!isString()) {
+         out += value;
+         return;
+      }
+      const bool plain = std::ranges::all_of(value, [](char character) {
+         const auto byte = static_cast<unsigned char>(character);
+         return byte >= 0x20 && byte < 0x7f && byte != '"' && byte != '\\';
+      });
+      if (plain) {
+         out += '"';
+         out += value;
+         out += '"';
+      } else {
+         out += Json(value).dump();
+      }
+   }
+
+   [[nodiscard]] Json json(int64_t row, std::string& scratch) const {
+      if (isNull(row)) {
+         return nullptr;
+      }
+      switch (array->type_id()) {
+         case arrow::Type::INT32:
+         case arrow::Type::INT64:
+            return Json::parse(text(row, scratch));
+         case arrow::Type::DOUBLE:
+         case arrow::Type::FLOAT:
+            return floatValue(row);
+         case arrow::Type::BOOL:
+            return static_cast<const arrow::BooleanArray&>(*array).Value(row);
+         default:
+            return text(row, scratch);
+      }
+   }
+};
+
+arrow::Result<std::vector<BatchColumn>> batchColumns(
+   const arrow::compute::ExecBatch& batch,
+   const arrow::Schema& schema
+) {
+   std::vector<BatchColumn> result;
+   for (int i = 0; i < schema.num_fields(); ++i) {
+      if (!isSupported(schema.field(i)->type()->id())) {
+         return arrow::Status::NotImplemented(
+            "LAPIS output of ", schema.field(i)->type()->ToString(), " values"
+         );
+      }
+      const auto& datum = batch.values.at(static_cast<size_t>(i));
+      if (datum.is_array()) {
+         result.push_back({datum.make_array()});
+      } else {
+         ARROW_ASSIGN_OR_RAISE(
+            auto array, arrow::MakeArrayFromScalar(*datum.scalar(), batch.length)
+         );
+         result.push_back({std::move(array)});
+      }
+   }
+   return result;
+}
+
+/// Index of the column named `name` in `schema`, or -1.
+int columnIndex(const arrow::Schema& schema, const std::string& name) {
+   for (int i = 0; i < schema.num_fields(); ++i) {
+      if (schema.field(i)->name() == name) {
+         return i;
+      }
+   }
+   return -1;
+}
+
+std::string lower(std::string text) {
+   std::ranges::transform(text, text.begin(), [](unsigned char c) { return std::tolower(c); });
+   return text;
+}
+
+/// Output is collected per batch and handed to the stream in blocks of this size.
+const size_t WRITE_BLOCK_SIZE = size_t{256} * 1024;
 
 const int ZSTD_LEVEL = 3;
 
@@ -380,6 +566,144 @@ void LapisWriter::writeRow(Json row) {
          break;
       }
    }
+}
+
+arrow::Status LapisWriter::writeBatch(
+   const arrow::compute::ExecBatch& batch,
+   const arrow::Schema& columns
+) {
+   ARROW_ASSIGN_OR_RAISE(const auto values, batchColumns(batch, columns));
+   const auto rows = batch.length;
+   std::string scratch;
+   auto write = [&](bool all) {
+      if (all || buffer.size() >= WRITE_BLOCK_SIZE) {
+         out.write(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+         buffer.clear();
+      }
+   };
+   const bool assembled = request.endpoint == Endpoint::NUCLEOTIDE_MUTATIONS ||
+                          request.endpoint == Endpoint::AMINO_ACID_MUTATIONS ||
+                          request.endpoint == Endpoint::NUCLEOTIDE_INSERTIONS ||
+                          request.endpoint == Endpoint::AMINO_ACID_INSERTIONS;
+   if (assembled) {
+      for (int64_t row = 0; row < rows; ++row) {
+         Json record = Json::object();
+         for (size_t i = 0; i < values.size(); ++i) {
+            record[columns.field(static_cast<int>(i))->name()] = values[i].json(row, scratch);
+         }
+         writeRow(std::move(record));
+      }
+      return out ? arrow::Status::OK() : arrow::Status::IOError("Could not write the response");
+   }
+   switch (format.kind) {
+      case Kind::DELIMITED: {
+         std::vector<int> indices;
+         for (const auto& column : this->columns) {
+            indices.push_back(columnIndex(columns, column));
+         }
+         for (int64_t row = 0; row < rows; ++row) {
+            for (size_t i = 0; i < indices.size(); ++i) {
+               if (i > 0) {
+                  buffer += format.delimiter;
+               }
+               if (indices[i] < 0 || values[static_cast<size_t>(indices[i])].isNull(row)) {
+                  continue;
+               }
+               const auto& value = values[static_cast<size_t>(indices[i])];
+               appendField(
+                  buffer, value.text(row, scratch), format.delimiter, i == 0, format.escaped
+               );
+            }
+            buffer += '\n';
+            write(false);
+         }
+         break;
+      }
+      case Kind::TABLE_JSON:
+      case Kind::JSON_ARRAY:
+      case Kind::SEQUENCES_JSON:
+      case Kind::SEQUENCES_NDJSON: {
+         const std::string prefix = "unaligned_";
+         const bool strip =
+            (format.kind == Kind::SEQUENCES_JSON || format.kind == Kind::SEQUENCES_NDJSON) &&
+            request.endpoint == Endpoint::UNALIGNED_NUCLEOTIDE_SEQUENCES;
+         std::vector<std::string> keys;  // `"key":`, with the separating comma
+         for (int i = 0; i < columns.num_fields(); ++i) {
+            const auto& name = columns.field(i)->name();
+            const auto key = strip && name.starts_with(prefix) ? name.substr(prefix.size()) : name;
+            keys.push_back((i > 0 ? "," : "") + Json(key).dump() + ":");
+         }
+         for (int64_t row = 0; row < rows; ++row) {
+            if (format.kind != Kind::SEQUENCES_NDJSON && !std::exchange(first_row, false)) {
+               buffer += ',';
+            }
+            buffer += '{';
+            for (size_t i = 0; i < values.size(); ++i) {
+               buffer += keys[i];
+               values[i].appendJson(buffer, row, scratch);
+            }
+            buffer += '}';
+            if (format.kind == Kind::SEQUENCES_NDJSON) {
+               buffer += '\n';
+            }
+            write(false);
+         }
+         break;
+      }
+      case Kind::FASTA: {
+         // Per placeholder: the column it names (first case-insensitive match), -1 for none, or
+         // -2 for the sequence name
+         const auto placeholders = fastaPlaceholders(request.fasta_header_template);
+         std::vector<int> sources;
+         for (const auto& placeholder : placeholders) {
+            const auto name = lower(placeholder.name);
+            int source = name == ".segment" || name == ".gene" ? -2 : -1;
+            for (int i = 0; source == -1 && i < columns.num_fields(); ++i) {
+               if (lower(columns.field(i)->name()) == name) {
+                  source = i;
+               }
+            }
+            sources.push_back(source);
+         }
+         std::vector<int> sequence_columns;
+         for (const auto& name : request.sequence_names) {
+            sequence_columns.push_back(
+               columnIndex(columns, sequenceColumn(request.endpoint, name))
+            );
+         }
+         const auto& header_template = request.fasta_header_template;
+         for (int64_t row = 0; row < rows; ++row) {
+            for (size_t sequence = 0; sequence < sequence_columns.size(); ++sequence) {
+               const auto& name = request.sequence_names[sequence];
+               const int column = sequence_columns[sequence];
+               if (column < 0 || values[static_cast<size_t>(column)].isNull(row)) {
+                  continue;
+               }
+               buffer += '>';
+               size_t last = 0;
+               for (size_t i = 0; i < placeholders.size(); ++i) {
+                  buffer.append(header_template, last, placeholders[i].offset - last);
+                  last = placeholders[i].offset + placeholders[i].length;
+                  if (sources[i] == -2) {
+                     buffer += name;
+                  } else if (
+                     sources[i] >= 0 && !values[static_cast<size_t>(sources[i])].isNull(row)
+                  ) {
+                     buffer += values[static_cast<size_t>(sources[i])].text(row, scratch);
+                  }
+               }
+               buffer.append(header_template, last);
+               buffer += '\n';
+               buffer += values[static_cast<size_t>(column)].text(row, scratch);
+               buffer += '\n';
+               write(false);
+            }
+         }
+         break;
+      }
+   }
+   write(true);
+   return out ? arrow::Status::OK() : arrow::Status::IOError("Could not write the response");
 }
 
 void LapisWriter::finish() {

@@ -12,6 +12,9 @@
 #include <Poco/Net/HTTPResponse.h>
 #include <Poco/Net/HTTPServerRequest.h>
 #include <Poco/Net/HTTPServerResponse.h>
+#include <arrow/compute/exec.h>
+#include <arrow/status.h>
+#include <arrow/type_fwd.h>
 #include <zstd.h>
 #include <nlohmann/json.hpp>
 
@@ -67,6 +70,9 @@ Encoding setBodyHeaders(
 /// `sequenceName` for single-segmented genomes, column order) in the chosen format, row by row.
 /// The constructor writes the opening (`[`, CSV header, ...), `finish()` the closing. For
 /// TABLE_JSON the closing stops before `info`, which `responseSuffix` adds.
+///
+/// `writeBatch` formats result batches straight from their Arrow columns; it gives the same bytes
+/// as `writeRow` on the rows that NdjsonSink would write for the batch.
 class LapisWriter {
    const LapisRequest& request;
    const LapisSchema& schema;
@@ -74,6 +80,7 @@ class LapisWriter {
    std::ostream& out;
    std::vector<std::string> columns;
    std::string line;
+   std::string buffer;  // output of writeBatch not yet written to `out`
    bool first_row = true;
 
    void writeRecord(const std::vector<nlohmann::ordered_json>& values);
@@ -88,6 +95,7 @@ class LapisWriter {
    );
 
    void writeRow(nlohmann::ordered_json row);
+   arrow::Status writeBatch(const arrow::compute::ExecBatch& batch, const arrow::Schema& columns);
    void finish();
 };
 

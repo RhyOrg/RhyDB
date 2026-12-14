@@ -121,7 +121,7 @@ rhydb::query_engine::QueryPlan planQuery(
    );
 }
 
-/// Runs the plan and hands each result row to `on_row` as soon as it is produced.
+/// Runs the plan and hands each result row to `on_row`.
 void executeQuery(rhydb::query_engine::QueryPlan& plan, std::function<void(Json)> on_row) {
    NdjsonRows rows{std::move(on_row)};
    std::ostream ndjson{&rows};
@@ -134,6 +134,23 @@ void executeQuery(rhydb::query_engine::QueryPlan& plan, std::function<void(Json)
    }
    rows.finish();
 }
+
+/// Hands each result batch to the writer.
+class WriterSink : public rhydb::query_engine::exec_node::ArrowBatchSink {
+   LapisWriter& writer;
+   const arrow::Schema& columns;
+
+  public:
+   WriterSink(LapisWriter& writer, const arrow::Schema& columns)
+       : writer(writer),
+         columns(columns) {}
+
+   arrow::Status writeBatch(const arrow::compute::ExecBatch& batch) override {
+      return writer.writeBatch(batch, columns);
+   }
+
+   arrow::Status finish() override { return arrow::Status::OK(); }
+};
 
 std::vector<Json> runQuery(
    rhydb::Database& database,
@@ -507,7 +524,8 @@ void LapisHandler::handle(
             CapturingStream capture{body, state->cache ? state->cache->maxEntryBytes() : 0};
             std::ostream& out = cached.flight ? capture : static_cast<std::ostream&>(body);
             LapisWriter writer{lapis_request, schema, format, out};
-            executeQuery(*plan, [&](Json row) { writer.writeRow(std::move(row)); });
+            WriterSink sink{writer, *plan->results_schema};
+            plan->executeAndWrite(sink, TIMEOUT_IN_SECONDS);
             writer.finish();
             if (cached.flight) {
                const std::chrono::duration<double> seconds =
