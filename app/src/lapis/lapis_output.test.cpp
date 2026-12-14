@@ -48,7 +48,8 @@ std::string render(
 ) {
    const auto format = rhydb_app::lapis::chooseOutput(request, accept);
    std::ostringstream out;
-   EncodingStream body{out, encoding};
+   // Without timed flushes, so that the bytes do not depend on timing
+   EncodingStream body{out, encoding, std::nullopt};
    LapisWriter writer{request, schema, format, body};
    for (const auto& row : rows) {
       writer.writeRow(row);

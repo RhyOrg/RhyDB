@@ -398,16 +398,24 @@ std::string responseSuffix(const OutputFormat& format, const ResponseInfo& info)
    return format.kind == Kind::TABLE_JSON ? R"(,"info":)" + infoJson(info) + "}" : "";
 }
 
-EncodingStream::Buffer::Buffer(std::ostream& sink, Encoding encoding)
+EncodingStream::Buffer::Buffer(
+   std::ostream& sink,
+   Encoding encoding,
+   std::optional<std::chrono::milliseconds> flush_interval
+)
     : sink(sink),
-      encoding(encoding) {
+      encoding(encoding),
+      flush_interval(flush_interval) {
+   if (flush_interval) {
+      next_flush = std::chrono::steady_clock::now() + *flush_interval;
+   }
    if (encoding == Encoding::GZIP) {
       gzip =
          std::make_unique<Poco::DeflatingOutputStream>(sink, Poco::DeflatingStreamBuf::STREAM_GZIP);
    }
 }
 
-void EncodingStream::Buffer::compressPending(bool end) {
+void EncodingStream::Buffer::compressPending(ZSTD_EndDirective directive) {
    if (zstd_context == nullptr) {
       zstd_context.reset(ZSTD_createCCtx());
       ZSTD_CCtx_setParameter(zstd_context.get(), ZSTD_c_compressionLevel, ZSTD_LEVEL);
@@ -417,14 +425,12 @@ void EncodingStream::Buffer::compressPending(bool end) {
    size_t remaining = 0;
    do {
       ZSTD_outBuffer output{compressed.data(), compressed.size(), 0};
-      remaining = ZSTD_compressStream2(
-         zstd_context.get(), &output, &input, end ? ZSTD_e_end : ZSTD_e_continue
-      );
+      remaining = ZSTD_compressStream2(zstd_context.get(), &output, &input, directive);
       if (ZSTD_isError(remaining) != 0) {
          throw std::runtime_error(ZSTD_getErrorName(remaining));
       }
       sink.write(compressed.data(), static_cast<std::streamsize>(output.pos));
-   } while (end ? remaining != 0 : input.pos < input.size);
+   } while (directive == ZSTD_e_continue ? input.pos < input.size : remaining != 0);
    pending.clear();
 }
 
@@ -432,18 +438,22 @@ std::streamsize EncodingStream::Buffer::xsputn(const char* data, std::streamsize
    switch (encoding) {
       case Encoding::NONE:
          sink.write(data, count);
-         return sink ? count : 0;
+         break;
       case Encoding::GZIP:
          gzip->write(data, count);
-         return *gzip ? count : 0;
+         if (!*gzip) {
+            return 0;
+         }
+         break;
       case Encoding::ZSTD:
          pending.append(data, static_cast<size_t>(count));
          if (zstd_context != nullptr || pending.size() > ZSTD_ONE_SHOT_LIMIT) {
-            compressPending(false);
+            compressPending(ZSTD_e_continue);
          }
-         return sink ? count : 0;
+         break;
    }
-   return 0;
+   flushIfDue();
+   return sink ? count : 0;
 }
 
 EncodingStream::Buffer::int_type EncodingStream::Buffer::overflow(int_type character) {
@@ -454,19 +464,44 @@ EncodingStream::Buffer::int_type EncodingStream::Buffer::overflow(int_type chara
    return xsputn(&as_char, 1) == 1 ? character : traits_type::eof();
 }
 
+void EncodingStream::Buffer::flushIfDue() {
+   if (!flush_interval) {
+      return;
+   }
+   const auto now = std::chrono::steady_clock::now();
+   if (now >= next_flush) {
+      next_flush = now + *flush_interval;
+      sync();
+   }
+}
+
+int EncodingStream::Buffer::sync() {
+   if (encoding == Encoding::GZIP) {
+      gzip->flush();
+   } else if (encoding == Encoding::ZSTD) {
+      compressPending(ZSTD_e_flush);
+   }
+   sink.flush();
+   return sink ? 0 : -1;
+}
+
 void EncodingStream::Buffer::finish() {
    if (encoding == Encoding::GZIP) {
       gzip->close();
    } else if (encoding == Encoding::ZSTD && zstd_context != nullptr) {
-      compressPending(true);
+      compressPending(ZSTD_e_end);
    } else if (encoding == Encoding::ZSTD) {
       sink << zstd(pending);
    }
 }
 
-EncodingStream::EncodingStream(std::ostream& sink, Encoding encoding)
+EncodingStream::EncodingStream(
+   std::ostream& sink,
+   Encoding encoding,
+   std::optional<std::chrono::milliseconds> flush_interval
+)
     : std::ostream(nullptr),
-      buffer(sink, encoding) {
+      buffer(sink, encoding, flush_interval) {
    rdbuf(&buffer);
 }
 

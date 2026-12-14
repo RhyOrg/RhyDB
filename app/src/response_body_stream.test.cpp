@@ -1,5 +1,6 @@
 #include "response_body_stream.h"
 
+#include <chrono>
 #include <ios>
 #include <stdexcept>
 #include <string>
@@ -106,4 +107,35 @@ TEST(ResponseBodyStream, refusesToFinishAStreamedBodyAfterTheClientWentAway) {
 
    EXPECT_FALSE(body);
    EXPECT_THROW(body.finish(), std::runtime_error);
+}
+
+TEST(ResponseBodyStream, aFlushSendsTheBodySoFarOnceTheDelayHasPassed) {
+   rhydb_app::test::MockResponse response;
+   rhydb_app::test::MockRequest request(response);
+   request.setVersion(Poco::Net::HTTPMessage::HTTP_1_1);
+
+   rhydb_app::ResponseBodyStream body{
+      request, response, BUFFER_LIMIT, std::chrono::milliseconds{0}
+   };
+   body << std::flush;
+   EXPECT_FALSE(response.sent());
+   body << "abc" << std::flush;
+   EXPECT_TRUE(body.isStreaming());
+   EXPECT_TRUE(response.getChunkedTransferEncoding());
+   EXPECT_EQ(response.out_stream.str(), "abc");
+   body << "def" << std::flush;
+   EXPECT_EQ(response.out_stream.str(), "abcdef");
+   body.finish();
+}
+
+TEST(ResponseBodyStream, flushesDoNotSendWithoutADelay) {
+   rhydb_app::test::MockResponse response;
+   rhydb_app::test::MockRequest request(response);
+   request.setVersion(Poco::Net::HTTPMessage::HTTP_1_1);
+
+   rhydb_app::ResponseBodyStream body{request, response, BUFFER_LIMIT, std::nullopt};
+   body << "abc" << std::flush;
+   EXPECT_FALSE(response.sent());
+   body.finish();
+   EXPECT_EQ(response.getContentLength64(), 3);
 }

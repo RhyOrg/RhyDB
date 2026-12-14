@@ -84,7 +84,8 @@ void sendQueryResult(
    const std::string accept_header = request.has("Accept") ? request.get("Accept") : "";
    const bool use_arrow_ipc = accept_header.contains("application/vnd.apache.arrow.stream");
 
-   ResponseBodyStream output_stream{request, response, response_buffer_limit};
+   // NdjsonSink flushes every few KiB; the body is sent in blocks of Poco's buffer size instead
+   ResponseBodyStream output_stream{request, response, response_buffer_limit, std::nullopt};
    if (use_arrow_ipc) {
       response.setContentType("application/vnd.apache.arrow.stream");
       auto output_sink =

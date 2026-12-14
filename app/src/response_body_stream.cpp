@@ -9,11 +9,16 @@ namespace rhydb_app {
 ResponseBodyStream::Buffer::Buffer(
    Poco::Net::HTTPServerRequest& request,
    Poco::Net::HTTPServerResponse& response,
-   size_t buffer_limit
+   size_t buffer_limit,
+   std::optional<std::chrono::milliseconds> send_on_flush_after
 )
     : request(request),
       response(response),
-      buffer_limit(buffer_limit) {}
+      buffer_limit(buffer_limit) {
+   if (send_on_flush_after) {
+      send_on_flush_from = std::chrono::steady_clock::now() + *send_on_flush_after;
+   }
+}
 
 void ResponseBodyStream::Buffer::startStreaming() {
    if (request.getVersion() == Poco::Net::HTTPMessage::HTTP_1_1) {
@@ -50,18 +55,27 @@ ResponseBodyStream::Buffer::int_type ResponseBodyStream::Buffer::overflow(int_ty
 }
 
 int ResponseBodyStream::Buffer::sync() {
-   // Writers flush after small pieces (e.g. every NDJSON line). Passing that on would turn each
-   // piece into its own socket write.
-   return 0;
+   if (!send_on_flush_from || std::chrono::steady_clock::now() < *send_on_flush_from) {
+      return 0;
+   }
+   if (network_stream == nullptr) {
+      if (buffered_body.empty()) {
+         return 0;
+      }
+      startStreaming();
+   }
+   network_stream->flush();
+   return *network_stream ? 0 : -1;
 }
 
 ResponseBodyStream::ResponseBodyStream(
    Poco::Net::HTTPServerRequest& request,
    Poco::Net::HTTPServerResponse& response,
-   size_t buffer_limit
+   size_t buffer_limit,
+   std::optional<std::chrono::milliseconds> send_on_flush_after
 )
     : std::ostream(nullptr),
-      buffer(request, response, buffer_limit) {
+      buffer(request, response, buffer_limit, send_on_flush_after) {
    rdbuf(&buffer);
 }
 
