@@ -1,14 +1,23 @@
 #include "lapis/lapis_output.h"
 
+#include <algorithm>
+#include <chrono>
+#include <future>
 #include <sstream>
 #include <string>
+#include <thread>
+#include <tuple>
 #include <vector>
 
 #include <Poco/DeflatingStream.h>
 #include <Poco/InflatingStream.h>
+#include <Poco/Net/HTTPMessage.h>
 #include <Poco/StreamCopier.h>
 #include <gtest/gtest.h>
 #include <zstd.h>
+
+#include "manual_poco_mocks.test.h"
+#include "response_body_stream.h"
 
 using rhydb_app::lapis::Encoding;
 using rhydb_app::lapis::EncodingStream;
@@ -248,4 +257,156 @@ TEST(LapisOutput, largeZstdBodiesAreCompressedAsAStream) {
    EXPECT_LT(compressed.size(), plain.size() / 10);
    EXPECT_EQ(unzstd(compressed), plain);
    EXPECT_EQ(gunzip(render(request, schema(), rows, "", Encoding::GZIP)), plain);
+}
+
+namespace {
+
+struct StreamedBody {
+   std::string body;
+   bool chunked = false;
+   int64_t content_length = -1;
+   std::vector<size_t> sent_after_row;  // bytes on the network after each row
+};
+
+/// Sends rows through the writer, encoder and network stream as the handler does, with `pause`
+/// between rows, and records how much reached the network after each row.
+StreamedBody sendThroughNetwork(
+   const LapisRequest& lapis_request,
+   const std::string& accept,
+   Encoding encoding,
+   const std::vector<Json>& rows,
+   std::chrono::microseconds pause
+) {
+   rhydb_app::test::MockResponse response;
+   rhydb_app::test::MockRequest request(response);
+   request.setVersion(Poco::Net::HTTPMessage::HTTP_1_1);
+   const auto format = rhydb_app::lapis::chooseOutput(lapis_request, accept);
+   StreamedBody result;
+   {
+      rhydb_app::ResponseBodyStream network{request, response, size_t{1024} * 1024};
+      EncodingStream body{network, encoding};
+      LapisWriter writer{lapis_request, schema(), format, body};
+      for (const auto& row : rows) {
+         writer.writeRow(row);
+         std::this_thread::sleep_for(pause);
+         result.sent_after_row.push_back(static_cast<size_t>(response.out_stream.tellp()));
+      }
+      writer.finish();
+      body << rhydb_app::lapis::responseSuffix(format, INFO);
+      body.finish();
+      network.finish();
+   }
+   result.body = response.out_stream.str();
+   result.chunked = response.getChunkedTransferEncoding();
+   result.content_length = response.getContentLength64();
+   return result;
+}
+
+std::string decode(const std::string& body, Encoding encoding) {
+   switch (encoding) {
+      case Encoding::GZIP:
+         return gunzip(body);
+      case Encoding::ZSTD:
+         return unzstd(body);
+      case Encoding::NONE:
+         return body;
+   }
+   return body;
+}
+
+/// One request per output format.
+std::vector<std::pair<LapisRequest, std::string>> formatCases() {
+   const LapisRequest sequences{
+      .endpoint = Endpoint::ALIGNED_NUCLEOTIDE_SEQUENCES,
+      .sequence_names = {"main"},
+      .fasta_header_template = "{primaryKey}",
+   };
+   auto sequences_json = sequences;
+   sequences_json.sequences_format = SequencesFormat::JSON;
+   auto sequences_ndjson = sequences;
+   sequences_ndjson.sequences_format = SequencesFormat::NDJSON;
+   return {
+      {LapisRequest{.endpoint = Endpoint::DETAILS}, ""},
+      {LapisRequest{.endpoint = Endpoint::DETAILS, .download_as_file = true}, ""},
+      {LapisRequest{.endpoint = Endpoint::DETAILS, .data_format = "csv"}, ""},
+      {LapisRequest{.endpoint = Endpoint::DETAILS, .data_format = "tsv"}, ""},
+      {sequences, ""},
+      {sequences_json, ""},
+      {sequences_ndjson, ""},
+   };
+}
+
+std::vector<Json> sequenceRows(int count, size_t length) {
+   std::vector<Json> rows;
+   for (int i = 0; i < count; ++i) {
+      rows.push_back(
+         Json{
+            {"primaryKey", "key" + std::to_string(i)},
+            {"age", i},
+            {"main", std::string(length, "ACGT"[i % 4])},
+         }
+      );
+   }
+   return rows;
+}
+
+}  // namespace
+
+/// A slow result reaches the client while it is produced, compressed or not, and keeps flowing:
+/// neither the encoder nor the response buffer may hold it back until the end.
+TEST(LapisStreaming, slowResultsReachTheNetworkWhileTheyAreProduced) {
+   const int row_count = 100;
+   const auto rows = sequenceRows(row_count, 300);
+   std::vector<std::tuple<LapisRequest, std::string, Encoding, std::future<StreamedBody>>> runs;
+   for (const auto& [request, accept] : formatCases()) {
+      for (const auto encoding : {Encoding::NONE, Encoding::GZIP, Encoding::ZSTD}) {
+         auto run = [&rows, request, accept, encoding] {
+            return sendThroughNetwork(
+               request, accept, encoding, rows, std::chrono::milliseconds{1}
+            );
+         };
+         runs.emplace_back(request, accept, encoding, std::async(std::launch::async, run));
+      }
+   }
+   for (auto& [request, accept, encoding, future] : runs) {
+      const auto result = future.get();
+      const auto label = rhydb_app::lapis::chooseOutput(request, accept).extension + "/" +
+                         std::to_string(static_cast<int>(request.sequences_format)) + "/" +
+                         std::to_string(static_cast<int>(encoding));
+      // The rows take at least 100 ms; the first bytes must leave well before the last row
+      const auto first =
+         std::ranges::find_if(result.sent_after_row, [](size_t sent) { return sent > 0; });
+      if (first == result.sent_after_row.end()) {
+         ADD_FAILURE() << label << ": nothing sent before the end";
+         continue;
+      }
+      EXPECT_LT(first - result.sent_after_row.begin(), row_count * 9 / 10) << label;
+      // ... and more follows at bounded intervals, not only at the end
+      size_t longest_quiet = 0;
+      size_t quiet = 0;
+      for (auto iter = first + 1; iter != result.sent_after_row.end(); ++iter) {
+         quiet = *iter > *(iter - 1) ? 0 : quiet + 1;
+         longest_quiet = std::max(longest_quiet, quiet);
+      }
+      EXPECT_LT(longest_quiet, row_count * 9 / 10) << label;
+      EXPECT_TRUE(result.chunked) << label;
+      EXPECT_EQ(decode(result.body, encoding), render(request, schema(), rows, accept)) << label;
+   }
+}
+
+/// A result that is complete quickly is sent in one piece with Content-Length.
+TEST(LapisStreaming, fastSmallResultsKeepContentLength) {
+   const auto rows = sequenceRows(3, 10);
+   for (const auto& [request, accept] : formatCases()) {
+      for (const auto encoding : {Encoding::NONE, Encoding::GZIP, Encoding::ZSTD}) {
+         const auto result =
+            sendThroughNetwork(request, accept, encoding, rows, std::chrono::microseconds{0});
+         EXPECT_FALSE(result.chunked);
+         EXPECT_EQ(result.content_length, static_cast<int64_t>(result.body.size()));
+         EXPECT_EQ(decode(result.body, encoding), render(request, schema(), rows, accept));
+         EXPECT_TRUE(std::ranges::all_of(result.sent_after_row, [](size_t sent) {
+            return sent == 0;
+         }));
+      }
+   }
 }
