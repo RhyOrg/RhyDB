@@ -45,8 +45,10 @@ class LapisDocsHandler : public RestResource {
       Kind kind
    );
 
-   void get(Poco::Net::HTTPServerRequest& request, Poco::Net::HTTPServerResponse& response)
-      override;
+   void get(
+      Poco::Net::HTTPServerRequest& request,
+      Poco::Net::HTTPServerResponse& response
+   ) override;
 };
 
 }  // namespace rhydb_app::lapis

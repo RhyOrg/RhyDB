@@ -64,12 +64,24 @@ struct Expr {
 };
 
 const std::set<std::string> SPECIAL_KEYS = {
-   "dataFormat",       "minProportion",       "fields",
-   "nucleotideMutations", "aminoAcidMutations", "nucleotideInsertions",
-   "aminoAcidInsertions", "orderBy",           "limit",
-   "offset",           "downloadAsFile",      "downloadFileBasename",
-   "compression",      "segments",            "genes",
-   "fastaHeaderTemplate", "printNodesNotInTree", "phyloTreeField",
+   "dataFormat",
+   "minProportion",
+   "fields",
+   "nucleotideMutations",
+   "aminoAcidMutations",
+   "nucleotideInsertions",
+   "aminoAcidInsertions",
+   "orderBy",
+   "limit",
+   "offset",
+   "downloadAsFile",
+   "downloadFileBasename",
+   "compression",
+   "segments",
+   "genes",
+   "fastaHeaderTemplate",
+   "printNodesNotInTree",
+   "phyloTreeField",
 };
 
 enum class FilterKind { EQUALS, FROM, TO, REGEX, IS_NULL };
@@ -88,8 +100,10 @@ std::map<std::string, AllowedKey> allowedFilterKeys(const LapisSchema& schema, s
    };
    for (const auto& field : schema.metadata) {
       add(field, field.name, FilterKind::EQUALS);
-      if (field.type == FieldType::DATE || field.type == FieldType::INT ||
-          field.type == FieldType::FLOAT) {
+      if (
+         field.type == FieldType::DATE || field.type == FieldType::INT ||
+         field.type == FieldType::FLOAT
+      ) {
          add(field, field.name + "From", FilterKind::FROM);
          add(field, field.name + "To", FilterKind::TO);
       }
@@ -196,7 +210,9 @@ Expr renderGroup(const FilterGroup& group) {
             group.entries[0].second->key + "'"
          );
       }
-      return Expr::leaf(flag == "true" ? isNull(column) : "isNotNull(" + quoteIdentifier(column) + ")");
+      return Expr::leaf(
+         flag == "true" ? isNull(column) : "isNotNull(" + quoteIdentifier(column) + ")"
+      );
    }
    if (group.group_kind == 1) {
       std::vector<Expr> terms;
@@ -206,7 +222,9 @@ Expr renderGroup(const FilterGroup& group) {
                "String search value for '" + group.entries[0].second->key + "' must not be null"
             );
          }
-         terms.push_back(Expr::leaf(quoteIdentifier(column) + ".like(" + quoteString(*value) + ")"));
+         terms.push_back(
+            Expr::leaf(quoteIdentifier(column) + ".like(" + quoteString(*value) + ")")
+         );
       }
       return Expr::junction(Expr::Kind::OR, terms);
    }
@@ -272,8 +290,8 @@ Expr renderGroup(const FilterGroup& group) {
                   sublineages = true;
                } else if (lineage.ends_with('.')) {
                   throw LapisBadRequest(
-                     "Invalid pango lineage: " + lineage + " must not end with a dot. Did you mean '" +
-                     lineage + "*'?"
+                     "Invalid pango lineage: " + lineage +
+                     " must not end with a dot. Did you mean '" + lineage + "*'?"
                   );
                }
                // Not `column.lineage(...)`: that only finds the lineage tables of `data`, so
@@ -391,16 +409,19 @@ std::string nucleotideMutation(const std::string& raw, const LapisSchema& schema
    } else {
       throw LapisBadRequest(
          "The reference genome is multi-segmented, but no segment was specified in the nucleotide "
-         "mutation '" + raw + "'. Please specify one, e.g. 'segmentName:A123T'."
+         "mutation '" +
+         raw + "'. Please specify one, e.g. 'segmentName:A123T'."
       );
    }
    const auto position = match[3].str();
    std::string expression;
    if (match[4].matched) {
-      expression = "nucleotideEquals(position:=" + position + ", symbol:=" +
-                   quoteString(upper(match[4].str())) + ", sequenceName:=" + quoteString(segment) + ")";
+      expression = "nucleotideEquals(position:=" + position +
+                   ", symbol:=" + quoteString(upper(match[4].str())) +
+                   ", sequenceName:=" + quoteString(segment) + ")";
    } else {
-      expression = "hasMutation(position:=" + position + ", sequenceName:=" + quoteString(segment) + ")";
+      expression =
+         "hasMutation(position:=" + position + ", sequenceName:=" + quoteString(segment) + ")";
    }
    return wrapMaybe(expression, maybe);
 }
@@ -417,10 +438,12 @@ std::string aminoAcidMutation(const std::string& raw, const LapisSchema& schema)
    const auto position = match[2].str();
    std::string expression;
    if (match[3].matched) {
-      expression = "aminoAcidEquals(position:=" + position + ", symbol:=" +
-                   quoteString(upper(match[3].str())) + ", sequenceName:=" + quoteString(gene) + ")";
+      expression = "aminoAcidEquals(position:=" + position +
+                   ", symbol:=" + quoteString(upper(match[3].str())) +
+                   ", sequenceName:=" + quoteString(gene) + ")";
    } else {
-      expression = "hasAAMutation(position:=" + position + ", sequenceName:=" + quoteString(gene) + ")";
+      expression =
+         "hasAAMutation(position:=" + position + ", sequenceName:=" + quoteString(gene) + ")";
    }
    return wrapMaybe(expression, maybe);
 }
@@ -447,7 +470,8 @@ std::string nucleotideInsertion(const std::string& raw, const LapisSchema& schem
    } else {
       throw LapisBadRequest(
          "The reference genome is multi-segmented, but no segment was specified in the nucleotide "
-         "insertion '" + raw + "'. Please specify one, e.g. 'ins_segmentName:123:ABC'."
+         "insertion '" +
+         raw + "'. Please specify one, e.g. 'ins_segmentName:123:ABC'."
       );
    }
    const auto value = upper(replaceAll(match[4].str(), "?", ".*"));
@@ -464,8 +488,8 @@ std::string aminoAcidInsertion(const std::string& raw, const LapisSchema& schema
    const Groups match{*groups};
    const auto gene = resolveName(schema.genes, match[1].str(), "gene");
    const auto value = upper(replaceAll(replaceAll(match[3].str(), "*", "\\*"), "?", ".*"));
-   return "aminoAcidInsertionContains(position:=" + match[2].str() + ", value:=" +
-          quoteString(value) + ", sequenceName:=" + quoteString(gene) + ")";
+   return "aminoAcidInsertionContains(position:=" + match[2].str() +
+          ", value:=" + quoteString(value) + ", sequenceName:=" + quoteString(gene) + ")";
 }
 
 /// GET binds list parameters from comma-separated values; JSON arrays arrive as several values.
@@ -499,7 +523,8 @@ class AdvancedQueryParser {
    const std::map<std::string, AllowedKey>& allowed;
    int maybe_depth = 0;
    int depth = 0;
-   static constexpr int MAX_DEPTH = 100;  // inside MAYBE only mutation expressions are allowed (variantExpr)
+   static constexpr int MAX_DEPTH =
+      100;  // inside MAYBE only mutation expressions are allowed (variantExpr)
 
    [[noreturn]] void fail(const std::string& message) const {
       throw LapisBadRequest(
@@ -585,7 +610,8 @@ class AdvancedQueryParser {
       if (lower(token).starts_with("ins_")) {
          const auto rest = token.substr(4);
          const auto colon = rest.find(':');
-         const bool named = colon != std::string::npos && rest.find(':', colon + 1) != std::string::npos;
+         const bool named =
+            colon != std::string::npos && rest.find(':', colon + 1) != std::string::npos;
          if (named && std::ranges::none_of(schema.nucleotide_sequences, [&](const auto& name) {
                 return lower(name) == lower(rest.substr(0, colon));
              })) {
@@ -594,10 +620,12 @@ class AdvancedQueryParser {
          return Expr::leaf(nucleotideInsertion(token, schema));
       }
       const auto colon = token.find(':');
-      if (colon != std::string::npos &&
-          std::ranges::none_of(schema.nucleotide_sequences, [&](const auto& name) {
-             return lower(name) == lower(token.substr(0, colon));
-          })) {
+      if (
+         colon != std::string::npos &&
+         std::ranges::none_of(schema.nucleotide_sequences, [&](const auto& name) {
+            return lower(name) == lower(token.substr(0, colon));
+         })
+      ) {
          return Expr::leaf(aminoAcidMutation(token, schema));
       }
       return Expr::leaf(nucleotideMutation(token, schema));
@@ -811,7 +839,14 @@ std::vector<OrderBy> parseOrderBy(const Param& param) {
 }
 
 const std::vector<std::string> MUTATION_FIELDS = {
-   "mutation", "count", "coverage", "proportion", "sequenceName", "mutationFrom", "mutationTo", "position"
+   "mutation",
+   "count",
+   "coverage",
+   "proportion",
+   "sequenceName",
+   "mutationFrom",
+   "mutationTo",
+   "position"
 };
 
 std::string orderStep(const std::vector<OrderBy>& order_by) {
@@ -878,7 +913,10 @@ void parseSequencesRequest(
    std::string default_template;
    if (context.route_sequence) {
       if (nucleotide && schema.isSingleSegmented()) {
-         throw LapisNotFound("No static resource sample/" + endpointName(request.endpoint) + "/" + *context.route_sequence + ".");
+         throw LapisNotFound(
+            "No static resource sample/" + endpointName(request.endpoint) + "/" +
+            *context.route_sequence + "."
+         );
       }
       request.sequence_names = {resolveName(known, *context.route_sequence, what)};
       default_template = pk;
@@ -893,8 +931,8 @@ void parseSequencesRequest(
       } else {
          request.sequence_names = known;
       }
-      default_template = nucleotide ? (schema.isSingleSegmented() ? pk : pk + "|{.segment}")
-                                    : pk + "|{.gene}";
+      default_template =
+         nucleotide ? (schema.isSingleSegmented() ? pk : pk + "|{.segment}") : pk + "|{.gene}";
    }
 
    request.sequences_format = sequencesFormat(request.data_format, context.accept);
@@ -1032,8 +1070,10 @@ LapisRequest parseRequest(
       } else if (param.key == "compression") {
          const auto value = singleValue(param);
          request.compression = value ? lower(*value) : "";
-         if (!request.compression.empty() && request.compression != "gzip" &&
-             request.compression != "zstd") {
+         if (
+            !request.compression.empty() && request.compression != "gzip" &&
+            request.compression != "zstd"
+         ) {
             throw LapisBadRequest("Unknown compression format: " + *value);
          }
       } else if (param.key == "downloadAsFile") {
@@ -1054,15 +1094,13 @@ LapisRequest parseRequest(
             } else if (endpoint == Endpoint::AGGREGATED || endpoint == Endpoint::DETAILS) {
                const auto* field = schema.findField(name);
                if (field == nullptr) {
-                  throw LapisBadRequest(
-                     "Unknown field: '" + name + "', known values are " + [&] {
-                        std::vector<std::string> names;
-                        for (const auto& field : schema.metadata) {
-                           names.push_back(field.name);
-                        }
-                        return join(names, ", ");
-                     }()
-                  );
+                  throw LapisBadRequest("Unknown field: '" + name + "', known values are " + [&] {
+                     std::vector<std::string> names;
+                     for (const auto& field : schema.metadata) {
+                        names.push_back(field.name);
+                     }
+                     return join(names, ", ");
+                  }());
                }
                canonical = field->name;
             } else {
@@ -1112,16 +1150,20 @@ std::string toSaneQl(const LapisRequest& request, const LapisSchema& schema) {
                   rhydb_fields.push_back(field);
                }
             }
-            if (order_by_mutation ||
-                std::ranges::find(request.fields, "mutation") != request.fields.end()) {
-               for (const auto* component : {"mutationFrom", "mutationTo", "position", "sequenceName"}) {
+            if (
+               order_by_mutation ||
+               std::ranges::find(request.fields, "mutation") != request.fields.end()
+            ) {
+               for (const auto* component :
+                    {"mutationFrom", "mutationTo", "position", "sequenceName"}) {
                   if (std::ranges::find(rhydb_fields, component) == rhydb_fields.end()) {
                      rhydb_fields.emplace_back(component);
                   }
                }
             }
          }
-         query += request.endpoint == Endpoint::NUCLEOTIDE_MUTATIONS ? ".mutations(" : ".aminoAcidMutations(";
+         query += request.endpoint == Endpoint::NUCLEOTIDE_MUTATIONS ? ".mutations("
+                                                                     : ".aminoAcidMutations(";
          query += "minProportion:=" + renderFloat(*request.min_proportion);
          if (!rhydb_fields.empty()) {
             query += ", fields:=" + identifierList(rhydb_fields);
@@ -1144,8 +1186,10 @@ std::string toSaneQl(const LapisRequest& request, const LapisSchema& schema) {
       }
       case Endpoint::NUCLEOTIDE_INSERTIONS:
       case Endpoint::AMINO_ACID_INSERTIONS:
-         query += request.endpoint == Endpoint::NUCLEOTIDE_INSERTIONS ? ".insertions()" : ".aminoAcidInsertions()";
-         order_by = expandOrderBy(order_by, "insertion", {"sequenceName", "position", "insertedSymbols"});
+         query += request.endpoint == Endpoint::NUCLEOTIDE_INSERTIONS ? ".insertions()"
+                                                                      : ".aminoAcidInsertions()";
+         order_by =
+            expandOrderBy(order_by, "insertion", {"sequenceName", "position", "insertedSymbols"});
          break;
    }
    query += orderStep(order_by);
@@ -1160,13 +1204,16 @@ std::string toSaneQl(const LapisRequest& request, const LapisSchema& schema) {
 
 std::vector<Placeholder> fastaPlaceholders(std::string_view text) {
    std::vector<Placeholder> result;
-   for (size_t open = text.find('{'); open != std::string_view::npos; open = text.find('{', open + 1)) {
+   for (size_t open = text.find('{'); open != std::string_view::npos;
+        open = text.find('{', open + 1)) {
       const size_t close = text.find('}', open + 1);
       if (close == std::string_view::npos) {
          break;
       }
       if (close > open + 1) {
-         result.push_back({open, close - open + 1, std::string(text.substr(open + 1, close - open - 1))});
+         result.push_back(
+            {open, close - open + 1, std::string(text.substr(open + 1, close - open - 1))}
+         );
          open = close;
       }
    }

@@ -224,9 +224,11 @@ LapisSchema introspectSchema(
    // `column_references`; the reference sequence names in `reference_genomes` are prefixed with
    // `<table>_` for a table other than `data`. Databases without `column_references` only have
    // the unprefixed sequences of `data`.
-   const bool has_column_references = database.tables.contains(rhydb::schema::TableName{
-      std::string{rhydb::initialize::Initializer::COLUMN_REFERENCES_TABLE_NAME}
-   });
+   const bool has_column_references = database.tables.contains(
+      rhydb::schema::TableName{
+         std::string{rhydb::initialize::Initializer::COLUMN_REFERENCES_TABLE_NAME}
+      }
+   );
    const auto add_sequence = [&](const Json& name, const Json& type) {
       (type == rhydb::schema::REFERENCE_GENOMES_NUCLEOTIDE_TYPE ? schema.nucleotide_sequences
                                                                 : schema.genes)
@@ -323,13 +325,19 @@ bool isLapisTable(
    if (table.empty() || !database.tables.contains(rhydb::schema::TableName{table})) {
       return false;
    }
-   if (table == rhydb::schema::REFERENCE_GENOMES_TABLE_NAME || table == rhydb::schema::LINEAGE_DEFINITIONS_TABLE_NAME || table == rhydb::initialize::Initializer::COLUMN_REFERENCES_TABLE_NAME) {
+   if (
+      table == rhydb::schema::REFERENCE_GENOMES_TABLE_NAME ||
+      table == rhydb::schema::LINEAGE_DEFINITIONS_TABLE_NAME ||
+      table == rhydb::initialize::Initializer::COLUMN_REFERENCES_TABLE_NAME
+   ) {
       return false;
    }
    for (const auto& row :
         runQuery(database, R"("lineage_definitions".project({"column_name"}))", options, "")) {
       const auto lineage_table = row["column_name"].get<std::string>();
-      if (table == lineage_table || table == rhydb::initialize::lineageAliasTableName(lineage_table)) {
+      if (
+         table == lineage_table || table == rhydb::initialize::lineageAliasTableName(lineage_table)
+      ) {
          return false;
       }
    }
@@ -609,8 +617,10 @@ void LapisHandler::handle(
          const auto lapis_request = parseRequest(endpoint, params, schema, context);
          const auto query = toSaneQl(lapis_request, schema);
          const bool cacheable = state.cache != nullptr && isCacheable(lapis_request);
-         auto cached = cacheable ? state.cache->lookup(resultCacheKey(target.table, lapis_request, accept, query))
-                                 : ResultCache::Lookup{};
+         auto cached =
+            cacheable
+               ? state.cache->lookup(resultCacheKey(target.table, lapis_request, accept, query))
+               : ResultCache::Lookup{};
          const auto start = std::chrono::steady_clock::now();
          std::optional<rhydb::query_engine::QueryPlan> plan;
          if (cached.entry == nullptr) {
@@ -742,9 +752,11 @@ void LapisMetaHandler::get(
          const auto rows = runQuery(
             *database,
             R"("lineage_definitions".filter("column_name" = )" +
-               quoteString(rhydb::initialize::Initializer::preprocessedName(
-                  rhydb::schema::TableName{target.table}, column
-               )) +
+               quoteString(
+                  rhydb::initialize::Initializer::preprocessedName(
+                     rhydb::schema::TableName{target.table}, column
+                  )
+               ) +
                R"().project({"definition"}))",
             query_options,
             request_id

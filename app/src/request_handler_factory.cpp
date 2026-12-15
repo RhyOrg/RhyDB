@@ -166,7 +166,9 @@ std::unique_ptr<Poco::Net::HTTPRequestHandler> RhyDBRequestHandlerFactory::route
                                 : lapis::LapisMetaHandler::Kind::HEALTH
       );
    }
-   if (segments.size() == 3 && segments.at(0) == "sample" && segments.at(1) == "lineageDefinition") {
+   if (
+      segments.size() == 3 && segments.at(0) == "sample" && segments.at(1) == "lineageDefinition"
+   ) {
       return std::make_unique<lapis::LapisMetaHandler>(
          database_handle,
          runtime_config.query_options,

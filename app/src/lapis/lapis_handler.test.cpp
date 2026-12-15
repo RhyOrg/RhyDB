@@ -60,7 +60,9 @@ TEST(LapisHandler, resultCacheKeyNamesTheTable) {
    EXPECT_NE(
       resultCacheKey("data", request, "", query), resultCacheKey("cchf", request, "", query)
    );
-   EXPECT_EQ(resultCacheKey("cchf", request, "", query), resultCacheKey("cchf", request, "", query));
+   EXPECT_EQ(
+      resultCacheKey("cchf", request, "", query), resultCacheKey("cchf", request, "", query)
+   );
 }
 
 namespace {
@@ -72,7 +74,10 @@ using rhydb::schema::TableSchema;
 using rhydb::storage::column::ColumnMetadata;
 using rhydb::storage::column::StringColumnMetadata;
 
-std::shared_ptr<TableSchema> makeSchema(const std::string& key_name, const std::string& other_name) {
+std::shared_ptr<TableSchema> makeSchema(
+   const std::string& key_name,
+   const std::string& other_name
+) {
    const ColumnIdentifier key{.name = key_name, .type = DataType::STRING};
    const ColumnIdentifier other{.name = other_name, .type = DataType::STRING};
    std::map<ColumnIdentifier, std::shared_ptr<ColumnMetadata>> column_metadata{

@@ -15,7 +15,6 @@
 #include "not_found_handler.h"
 #include "query_handler.h"
 #include "request_handler_factory.h"
-#include "lapis/lapis_handler.h"
 
 using rhydb_app::CorsPolicy;
 using rhydb_app::RhyDBRequestHandlerFactory;

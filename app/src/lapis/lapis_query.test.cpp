@@ -48,7 +48,10 @@ TEST(LapisQuery, aggregatedWithFieldsOrderLimitOffset) {
    EXPECT_EQ(
       translate(
          Endpoint::AGGREGATED,
-         {{"fields", {"COUNTRY,date"}}, {"orderBy", {"date:descending", "country"}}, {"limit", {"100"}}, {"offset", {"50"}}}
+         {{"fields", {"COUNTRY,date"}},
+          {"orderBy", {"date:descending", "country"}},
+          {"limit", {"100"}},
+          {"offset", {"50"}}}
       ),
       R"("data".filter(true).group(by:={"country", "date"}, aggs:={"count":=count()}).order(by:={"date".desc(), "country"}).offset(50).limit(100))"
    );
@@ -74,7 +77,9 @@ TEST(LapisQuery, filtersOfEveryType) {
 
 TEST(LapisQuery, nullAndExactDate) {
    EXPECT_EQ(
-      translate(Endpoint::DETAILS, {{"date", {"2021-01-01", std::nullopt}}, {"fields", {"primaryKey"}}}),
+      translate(
+         Endpoint::DETAILS, {{"date", {"2021-01-01", std::nullopt}}, {"fields", {"primaryKey"}}}
+      ),
       R"("data".filter(("date".between('2021-01-01'::date, '2021-01-01'::date) || isNull("date"))).project({"primaryKey"}))"
    );
 }
@@ -124,9 +129,14 @@ TEST(LapisQuery, rejectsBadRequests) {
    EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"unknownField", {"x"}}}), LapisBadRequest);
    EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"dateFrom", {"xx"}}}), LapisBadRequest);
    EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"age", {"abc"}}}), LapisBadRequest);
-   EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"date", {"2021-01-01"}}, {"dateTo", {"2021-01-01"}}}), LapisBadRequest);
+   EXPECT_THROW(
+      translate(Endpoint::AGGREGATED, {{"date", {"2021-01-01"}}, {"dateTo", {"2021-01-01"}}}),
+      LapisBadRequest
+   );
    EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"pangoLineage", {"B.1."}}}), LapisBadRequest);
-   EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"aminoAcidMutations", {"X:1A"}}}), LapisBadRequest);
+   EXPECT_THROW(
+      translate(Endpoint::AGGREGATED, {{"aminoAcidMutations", {"X:1A"}}}), LapisBadRequest
+   );
    EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"variantQuery", {"A123T"}}}), LapisBadRequest);
 }
 
@@ -141,7 +151,8 @@ TEST(LapisQuery, advancedQuerySubsetUsedByLoculus) {
    EXPECT_EQ(
       translate(
          Endpoint::AGGREGATED,
-         {{"advancedQuery", {"(country.regex='(?i)swi' or primaryKey.regex='(?i)key') and !isNull(age)"}}}
+         {{"advancedQuery",
+           {"(country.regex='(?i)swi' or primaryKey.regex='(?i)key') and !isNull(age)"}}}
       ),
       R"("data".filter(((("country".like('(?i)swi')) || ("primaryKey".like('(?i)key'))) && !(isNull("age")))).group(by:={}, aggs:={"count":=count()}))"
    );
@@ -151,17 +162,23 @@ TEST(LapisQuery, advancedQueryPrecedenceAndSequenceLeaves) {
    EXPECT_EQ(
       translate(
          Endpoint::AGGREGATED,
-         {{"advancedQuery", {"NOT age>=50 AND test_boolean_column=true | [2-of: 241T, S:501Y, ins_123:A]"}}}
+         {{"advancedQuery",
+           {"NOT age>=50 AND test_boolean_column=true | [2-of: 241T, S:501Y, ins_123:A]"}}}
       ),
       R"("data".filter(((!("age" >= 50) && ("test_boolean_column" = true)) || nOf(2, {nucleotideEquals(position:=241, symbol:='T', sequenceName:='main'), aminoAcidEquals(position:=501, symbol:='Y', sequenceName:='S'), insertionContains(position:=123, value:='A', sequenceName:='main')}))).group(by:={}, aggs:={"count":=count()}))"
    );
-   EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"advancedQuery", {"(country=x"}}}), LapisBadRequest);
+   EXPECT_THROW(
+      translate(Endpoint::AGGREGATED, {{"advancedQuery", {"(country=x"}}}), LapisBadRequest
+   );
 }
 
 TEST(LapisQuery, advancedQueryMaybeOnlyWrapsMutations) {
    EXPECT_NO_THROW(translate(Endpoint::AGGREGATED, {{"advancedQuery", {"MAYBE(S:501Y)"}}}));
-   for (const auto* query : {"MAYBE(country=x)", "MAYBE(country.regex='x')", "MAYBE(date>=2021-01-01)",
-                             "MAYBE(isNull(age))"}) {
+   for (const auto* query :
+        {"MAYBE(country=x)",
+         "MAYBE(country.regex='x')",
+         "MAYBE(date>=2021-01-01)",
+         "MAYBE(isNull(age))"}) {
       EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"advancedQuery", {query}}}), LapisBadRequest)
          << query;
    }
@@ -184,9 +201,7 @@ TEST(LapisQuery, sequencesProjectHeaderFieldsAndSequenceColumns) {
    );
    EXPECT_THROW(
       parseRequest(
-         Endpoint::ALIGNED_AMINO_ACID_SEQUENCES,
-         {{"fastaHeaderTemplate", {"{.segment}"}}},
-         schema
+         Endpoint::ALIGNED_AMINO_ACID_SEQUENCES, {{"fastaHeaderTemplate", {"{.segment}"}}}, schema
       ),
       LapisBadRequest
    );
@@ -217,7 +232,9 @@ TEST(LapisQuery, boundsHostileInput) {
       Endpoint::AGGREGATED, {{"advancedQuery", {many("(", 50) + "age=1" + many(")", 50)}}}
    ));
    EXPECT_THROW(
-      translate(Endpoint::AGGREGATED, {{"nucleotideMutations", {"MAYBE(" + many("A", 200000) + ")"}}}),
+      translate(
+         Endpoint::AGGREGATED, {{"nucleotideMutations", {"MAYBE(" + many("A", 200000) + ")"}}}
+      ),
       LapisBadRequest
    );
    EXPECT_THROW(
