@@ -24,6 +24,14 @@ Operator::Operator(storage::column::RowLayout row_layout)
 
 Operator::~Operator() noexcept = default;
 
+size_t Operator::nodeCountOf(const std::vector<std::unique_ptr<Operator>>& operators) {
+   size_t result = 0;
+   for (const auto& child : operators) {
+      result += child->nodeCount();
+   }
+   return result;
+}
+
 Bitmap Operator::evaluate() const {
    EVOBENCH_SCOPE("Operator", "evaluate");
    Bitmap result;

@@ -1,5 +1,6 @@
 #include "rhydb/query_engine/scalar_expressions/nof.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -34,6 +35,20 @@ using rhydb::query_engine::filter::operators::OperatorVector;
 using rhydb::query_engine::filter::operators::Threshold;
 using rhydb::query_engine::filter::operators::Union;
 using rhydb::storage::column::RowLayout;
+
+/// Compiling and rewriting exactly-n-of duplicates its children (see `NOf::compile` and
+/// `NOf::rewrite`), so that the filter doubles with every nesting level. Children larger than this
+/// are not duplicated, which bounds the work of compiling and rewriting nested exactly-n-of.
+constexpr size_t MAX_DUPLICATED_NODE_COUNT = 100'000;
+
+void checkDuplicatedNodeCount(size_t node_count) {
+   CHECK_RHYDB_QUERY(
+      node_count <= MAX_DUPLICATED_NODE_COUNT,
+      "The filter is too large: an exactly-n-of expression (nOf with matchExactly:=true) expands "
+      "to more than {} nodes. Reduce the nesting of exactly-n-of expressions.",
+      MAX_DUPLICATED_NODE_COUNT
+   );
+}
 
 std::unique_ptr<Operator> handleTrivialCases(
    const int updated_number_of_matchers,
@@ -295,13 +310,20 @@ std::unique_ptr<ScalarExpression> NOf::rewriteToNonExact(
    const storage::Table& table,
    ScalarExpression::AmbiguityMode mode
 ) const {
+   auto at_least_k_children = rewriteChildren(table, mode);
+   checkDuplicatedNodeCount(nodeCountOf(at_least_k_children));
+   ScalarExpressionVector at_least_k_plus_one_children;
+   at_least_k_plus_one_children.reserve(at_least_k_children.size());
+   for (const auto& child : at_least_k_children) {
+      at_least_k_plus_one_children.push_back(child->clone());
+   }
    auto at_least_k = std::make_unique<NOf>(
-      rewriteChildren(table, mode),
+      std::move(at_least_k_children),
       this->number_of_matchers,
       /*match_exactly=*/false
    );
    auto at_least_k_plus_one = std::make_unique<NOf>(
-      rewriteChildren(table, mode),
+      std::move(at_least_k_plus_one_children),
       this->number_of_matchers + 1,
       /*match_exactly=*/false
    );
@@ -349,11 +371,11 @@ std::unique_ptr<Operator> NOf::compile(const storage::Table& table, bool with_nu
    // otherwise. The negated `atLeast(n + 1)` is true or null where `atLeast(n + 1)` is not true
    // and it is true where `atLeast(n + 1)` is neither true nor null, so it is compiled with the
    // opposite option.
-   return intersectWithComplement(
-      compileAtLeast(table, number_of_matchers, with_null_rows),
-      compileAtLeast(table, number_of_matchers + 1, !with_null_rows),
-      table.row_layout
-   );
+   auto selected = compileAtLeast(table, number_of_matchers, with_null_rows);
+   checkDuplicatedNodeCount(selected->nodeCount());
+   auto excluded = compileAtLeast(table, number_of_matchers + 1, !with_null_rows);
+   checkDuplicatedNodeCount(excluded->nodeCount());
+   return intersectWithComplement(std::move(selected), std::move(excluded), table.row_layout);
 }
 
 }  // namespace rhydb::query_engine::scalar_expressions

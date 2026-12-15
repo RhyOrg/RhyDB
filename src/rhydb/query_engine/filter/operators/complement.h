@@ -30,6 +30,8 @@ class Complement : public Operator {
 
    [[nodiscard]] std::string toString() const override;
 
+   [[nodiscard]] size_t nodeCount() const override { return 1 + child->nodeCount(); }
+
    static std::unique_ptr<Operator> negate(std::unique_ptr<Complement>&& complement);
 };
 

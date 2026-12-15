@@ -34,6 +34,10 @@ class Threshold : public Operator {
 
    [[nodiscard]] std::string toString() const override;
 
+   [[nodiscard]] size_t nodeCount() const override {
+      return 1 + nodeCountOf(non_negated_children) + nodeCountOf(negated_children);
+   }
+
    static std::unique_ptr<Operator> negate(std::unique_ptr<Threshold>&& threshold);
 };
 
