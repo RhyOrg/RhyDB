@@ -1,6 +1,8 @@
 #include "rhydb/query_engine/saneql/ast_to_query.h"
 
+#include <algorithm>
 #include <chrono>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -1757,8 +1759,6 @@ struct JoinKeys {
    std::vector<schema::ColumnIdentifier> right;
 };
 
-/// Resolves an identifier appearing in a join condition against exactly one of the two
-/// join inputs. Errors if the name is present on neither side or both sides
 enum class JoinSide : uint8_t { LEFT, RIGHT };
 
 struct ResolvedJoinColumn {
@@ -1766,101 +1766,95 @@ struct ResolvedJoinColumn {
    schema::ColumnIdentifier column;
 };
 
+/// Resolves an operand of a join key comparison to the column it references and the input that
+/// column belongs to. The inputs have disjoint column names, so that input is unique.
 ResolvedJoinColumn resolveJoinColumn(
-   const ast::Expression& expression,
+   const ScalarExpression& operand,
    const std::vector<schema::ColumnIdentifier>& left_schema,
-   const std::vector<schema::ColumnIdentifier>& right_schema
+   const SourceLocation& location
 ) {
+   const auto* field = scalar_expressions::dynCast<scalar_expressions::FieldRef>(&operand);
    CHECK_RHYDB_QUERY(
-      std::holds_alternative<ast::Identifier>(expression.value),
-      "join() on-expression must compare column identifiers, got '{}' at {}:{}",
-      expression.toString(),
-      expression.location.line,
-      expression.location.column
+      field != nullptr,
+      "join() on-expression must compare column identifiers, got '{}' at {}",
+      operand.toString(),
+      location.toString()
    );
-   const auto name = extractIdentifierName(expression);
-   auto in_left = findColumnByName(left_schema, name);
-   auto in_right = findColumnByName(right_schema, name);
-   CHECK_RHYDB_QUERY(
-      !(in_left.has_value() && in_right.has_value()),
-      "join() on-expression references column '{}', which exists in both inputs and is therefore "
-      "ambiguous. Rename one side (e.g. via map()) before joining.",
-      name
-   );
-   CHECK_RHYDB_QUERY(
-      in_left.has_value() || in_right.has_value(),
-      "join() on-expression references unknown column '{}'",
-      name
-   );
-   if (in_left.has_value()) {
-      return {.side = JoinSide::LEFT, .column = in_left.value()};
-   }
-   return {.side = JoinSide::RIGHT, .column = in_right.value()};
+   const auto side = findColumnByName(left_schema, field->column.name).has_value()
+                        ? JoinSide::LEFT
+                        : JoinSide::RIGHT;
+   return {.side = side, .column = field->column};
 }
 
-// NOLINTNEXTLINE(misc-no-recursion)
-void collectJoinKeys(
-   const ast::Expression& on_expression,
+/// Adds the key pair of the join condition `first = second`, which must reference one column of
+/// each input, both of the same type.
+void addJoinKey(
+   const ScalarExpression& first_operand,
+   const ScalarExpression& second_operand,
    const std::vector<schema::ColumnIdentifier>& left_schema,
-   const std::vector<schema::ColumnIdentifier>& right_schema,
+   const SourceLocation& location,
    JoinKeys& keys
 ) {
-   if (const auto* logical = std::get_if<ast::LogicalExpr>(&on_expression.value)) {
-      CHECK_RHYDB_QUERY(
-         logical->op == ast::LogicalOp::AND,
-         "join() on-expression only supports equality (=) comparisons, optionally combined with "
-         "'&&', at {}:{}",
-         on_expression.location.line,
-         on_expression.location.column
-      );
-      for (const auto& operand : logical->operands) {
-         collectJoinKeys(*operand, left_schema, right_schema, keys);
-      }
-      return;
-   }
-   CHECK_RHYDB_QUERY(
-      std::holds_alternative<ast::BinaryExpr>(on_expression.value),
-      "join() on-expression must be an equality between a left and a right column, or a "
-      "conjunction (&&) of such equalities, at {}:{}",
-      on_expression.location.line,
-      on_expression.location.column
-   );
-   const auto& binary = std::get<ast::BinaryExpr>(on_expression.value);
-   CHECK_RHYDB_QUERY(
-      binary.op == BinaryOp::EQUALS,
-      "join() on-expression only supports equality (=) comparisons, optionally combined with "
-      "'&&', at {}:{}",
-      on_expression.location.line,
-      on_expression.location.column
-   );
-   auto first = resolveJoinColumn(*binary.left, left_schema, right_schema);
-   auto second = resolveJoinColumn(*binary.right, left_schema, right_schema);
+   auto first = resolveJoinColumn(first_operand, left_schema, location);
+   auto second = resolveJoinColumn(second_operand, left_schema, location);
    CHECK_RHYDB_QUERY(
       first.side != second.side,
       "join() on-expression equality must reference one column from each input, but both '{}' and "
       "'{}' resolve to the same input at {}",
-      binary.left->toString(),
-      binary.right->toString(),
-      on_expression.location.toString()
+      first_operand.toString(),
+      second_operand.toString(),
+      location.toString()
    );
    CHECK_RHYDB_QUERY(
       exec_node::columnTypeToArrowType(first.column.type)
          ->Equals(*exec_node::columnTypeToArrowType(second.column.type)),
       "join() on-expression equality must reference equal column types from each input, but "
       "'{}' and '{}' have mismatching types {} and {} at {}",
-      binary.left->toString(),
-      binary.right->toString(),
+      first_operand.toString(),
+      second_operand.toString(),
       dataTypeToString(first.column.type),
       dataTypeToString(second.column.type),
-      on_expression.location.toString()
+      location.toString()
    );
    if (first.side == JoinSide::LEFT) {
-      keys.left.push_back(first.column);
-      keys.right.push_back(second.column);
+      keys.left.push_back(std::move(first.column));
+      keys.right.push_back(std::move(second.column));
    } else {
-      keys.left.push_back(second.column);
-      keys.right.push_back(first.column);
+      keys.left.push_back(std::move(second.column));
+      keys.right.push_back(std::move(first.column));
    }
+}
+
+/// Collects the join keys from the on-expression, converted like any other predicate: a
+/// conjunction (&&) of key comparisons.
+// NOLINTNEXTLINE(misc-no-recursion)
+void collectJoinKeys(
+   ScalarExpressionPtr condition,
+   const std::vector<schema::ColumnIdentifier>& left_schema,
+   const SourceLocation& location,
+   JoinKeys& keys
+) {
+   using scalar_expressions::dynCast;
+   if (auto* conjunction = dynCast<scalar_expressions::And>(condition.get())) {
+      for (auto& child : conjunction->takeChildren()) {
+         collectJoinKeys(std::move(child), left_schema, location, keys);
+      }
+      return;
+   }
+   const auto* comparison = dynCast<scalar_expressions::Comparison>(condition.get());
+   CHECK_RHYDB_QUERY(
+      comparison != nullptr || scalar_expressions::isA<scalar_expressions::Or>(condition.get()),
+      "join() on-expression must be an equality between a left and a right column, or a "
+      "conjunction (&&) of such equalities, at {}",
+      location.toString()
+   );
+   CHECK_RHYDB_QUERY(
+      comparison != nullptr && comparison->getComparator() == Comparator::EQUALS,
+      "join() on-expression only supports equality (=) comparisons, optionally combined with "
+      "'&&', at {}",
+      location.toString()
+   );
+   addJoinKey(comparison->leftOperand(), comparison->rightOperand(), left_schema, location, keys);
 }
 
 arrow::acero::JoinType parseJoinType(const BoundArguments& args) {
@@ -1925,8 +1919,16 @@ operators::QueryNodePtr handleJoin(const BoundArguments& args, const Tables& tab
       fmt::join(overlapping_names, ", ")
    );
 
+   std::vector<schema::ColumnIdentifier> joined_schema = left_schema;
+   std::ranges::copy(right_schema, std::back_inserter(joined_schema));
+   const auto& on_expression = args.at("on");
    JoinKeys keys;
-   collectJoinKeys(args.at("on"), left_schema, right_schema, keys);
+   collectJoinKeys(
+      convertToFilter(on_expression, joined_schema, tables),
+      left_schema,
+      on_expression.location,
+      keys
+   );
    CHECK_RHYDB_QUERY(
       !keys.left.empty(),
       "join() on-expression must contain at least one equality between a left and a right column"
