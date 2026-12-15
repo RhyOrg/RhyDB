@@ -21,6 +21,7 @@ enum Type : uint8_t {
    THRESHOLD,
    UNION,
    BITMAP_PRODUCER,
+   ROW_SET_LEAF_SCAN,
 };
 
 /// A node of a compiled filter, which selects a set of rows. It is evaluated chunk by chunk: chunk

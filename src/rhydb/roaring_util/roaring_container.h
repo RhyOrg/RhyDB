@@ -644,6 +644,9 @@ class CopyOnWriteContainer {
    /// An independent owning copy of the current content.
    [[nodiscard]] RoaringContainer toOwning() const { return view().toOwning(); }
 
+   /// The content as an owning container: moved out if this owns it, otherwise copied.
+   [[nodiscard]] RoaringContainer intoOwning() && { return std::move(materializeOwned()); }
+
    /// Copy-on-write set operations: clone a borrowed container into a private copy on first write,
    /// then apply the operation. The borrowed source is never modified.
    CopyOnWriteContainer& operator|=(RoaringContainerView addend);

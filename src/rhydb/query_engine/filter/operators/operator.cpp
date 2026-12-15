@@ -77,6 +77,10 @@ std::unique_ptr<Operator> Operator::negate(std::unique_ptr<Operator>&& some_oper
          auto* bitmap_producer = dynamic_cast<BitmapProducer*>(some_operator.release());
          return BitmapProducer::negate(std::unique_ptr<BitmapProducer>(bitmap_producer));
       }
+      case ROW_SET_LEAF_SCAN: {
+         auto row_layout = some_operator->row_layout;
+         return std::make_unique<Complement>(std::move(some_operator), std::move(row_layout));
+      }
    }
    RHYDB_UNREACHABLE();
 }
