@@ -3,7 +3,7 @@
 //     mutation positions in performance/mutations.csv.
 //   * bareCountGroupByOverWastewaterReads: a bare `count()` group-by
 //   * coverageFilterOverWastewaterReads: count the reads covering a position, filtered by
-//     `!nucleotideEquals(..., symbol := 'N')`, which evaluates the IsInCoveredRegion predicate
+//     `!nucleotideEquals(..., symbol := 'N')`, which evaluates the covered rows leaf of its plan
 // Both share a single ingested database via the RealDataMutations test fixture.
 //
 // The co-occurrence benchmark is the one for the HorizontalCoverageIndex coverage-scan
