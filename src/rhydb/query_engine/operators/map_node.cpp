@@ -153,7 +153,7 @@ std::vector<schema::ColumnIdentifier> MapNode::getOutputSchema() const {
 }
 
 void MapNode::verifyColumnReferences() const {
-   const auto input = referenceableColumns(child());
+   const auto input = child().getOutputSchema();
    for (const auto& assignment : assignments_) {
       verifyColumnsProvided(*this, *assignment.expression, input);
    }

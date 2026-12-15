@@ -14,10 +14,14 @@
 
 #include "rhydb/common/nucleotide_symbols.h"
 #include "rhydb/query_engine/operators/aggregate_node.h"
+#include "rhydb/query_engine/operators/bitmap_aggregation_node.h"
+#include "rhydb/query_engine/operators/fetch_node.h"
 #include "rhydb/query_engine/operators/filter_node.h"
 #include "rhydb/query_engine/operators/map_node.h"
+#include "rhydb/query_engine/operators/order_by_node.h"
 #include "rhydb/query_engine/operators/query_node.h"
 #include "rhydb/query_engine/operators/table_scan_node.h"
+#include "rhydb/query_engine/order_by_field.h"
 #include "rhydb/query_engine/scalar_expressions/at.h"
 #include "rhydb/query_engine/scalar_expressions/concat.h"
 #include "rhydb/query_engine/scalar_expressions/field_ref.h"
@@ -237,6 +241,27 @@ TEST(AggregationRewritePass, rewritesIndexedColumnShape) {
    EXPECT_EQ(result->kind(), operators::NodeKind::BITMAP_AGGREGATION);
 }
 
+// The nodes above keep referencing the group key the aggregate output: the bitmap aggregation
+// outputs it with the same, dictionary-encoded type, also when a node that passes its input through
+// sits in between.
+TEST(AggregationRewritePass, keepsTheTypeOfAnIndexedGroupKeyForTheNodesAbove) {
+   auto group = makeGroupByCount(makeScan(), {"division"});
+   auto fetch = std::make_unique<operators::FetchNode>(std::move(group), 5, std::nullopt);
+   auto order = std::make_unique<operators::OrderByNode>(
+      std::move(fetch),
+      std::vector<rhydb::query_engine::OrderByField>{{.field = DIVISION_COLUMN, .ascending = true}},
+      std::nullopt
+   );
+
+   auto result = AggregationRewritePass::run(std::move(order));
+
+   const auto& rewritten_fetch = dynamic_cast<const operators::UnaryNode&>(*result).child();
+   const auto& bitmap_aggregation = dynamic_cast<const operators::BitmapAggregationNode&>(
+      dynamic_cast<const operators::UnaryNode&>(rewritten_fetch).child()
+   );
+   EXPECT_EQ(bitmap_aggregation.getOutputSchema().at(0), DIVISION_COLUMN);
+}
+
 // A sequence position and an indexed column can be grouped together in one node.
 TEST(AggregationRewritePass, rewritesMixedShape) {
    auto node = makeGroupByCount(makeMapWithAt(makeScan(), "s", NUC_COLUMN), {"s", "division"});
@@ -249,7 +274,9 @@ TEST(AggregationRewritePass, rewritesMixedShape) {
 // A bare field reference produced by the map over an indexed column (`r := division`) is rewritten:
 // the column is grouped straight from its inverted index, just under a different output name.
 TEST(AggregationRewritePass, rewritesMapFieldRefOverIndexedColumn) {
-   auto node = makeGroupByCount(makeMapWithFieldRef(makeScan(), "r", DIVISION_COLUMN), {"r"});
+   auto node = makeGroupByCount(
+      makeMapWithFieldRef(makeScan(), "r", DIVISION_COLUMN, DIVISION_COLUMN.type), {"r"}
+   );
 
    auto result = AggregationRewritePass::run(std::move(node));
 

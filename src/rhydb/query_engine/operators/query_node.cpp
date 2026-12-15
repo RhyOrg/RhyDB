@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <string>
 #include <string_view>
-#include <variant>
 #include <vector>
 
 #include <fmt/format.h>
@@ -11,7 +10,6 @@
 #include <nlohmann/json.hpp>
 
 #include "rhydb/common/panic.h"
-#include "rhydb/query_engine/operators/bitmap_aggregation_node.h"
 #include "rhydb/query_engine/scalar_expressions/scalar_expression.h"
 #include "rhydb/schema/database_schema.h"
 
@@ -143,23 +141,6 @@ void verifyColumnsProvided(
    for (const auto& column : expression.freeIUs()) {
       verifyColumnProvided(node, column, available);
    }
-}
-
-// Tolerates one known inconsistency, until plan columns are identified by more than their name:
-// AggregationRewritePass replaces an AggregateNode by a BitmapAggregationNode, which outputs an
-// indexed group key with its plain type (see `IndexedColumnDimension::outputColumn`) where the
-// AggregateNode kept it dictionary-encoded. The nodes above still reference the dictionary-encoded
-// column; that works only because Arrow lowering looks columns up by name.
-std::vector<schema::ColumnIdentifier> referenceableColumns(const QueryNode& child) {
-   auto columns = child.getOutputSchema();
-   if (const auto* bitmap_aggregation = dynamic_cast<const BitmapAggregationNode*>(&child)) {
-      for (const auto& dimension : bitmap_aggregation->dimensions()) {
-         if (const auto* indexed = std::get_if<IndexedColumnDimension>(&dimension)) {
-            columns.push_back({.name = indexed->output_name, .type = indexed->column.type});
-         }
-      }
-   }
-   return columns;
 }
 
 // Tolerates one known inconsistency, until plan columns are identified by more than their name: a

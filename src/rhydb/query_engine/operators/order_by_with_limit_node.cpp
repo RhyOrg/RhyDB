@@ -40,7 +40,7 @@ std::vector<schema::ColumnIdentifier> OrderByWithLimitNode::getOutputSchema() co
 }
 
 void OrderByWithLimitNode::verifyColumnReferences() const {
-   const auto input = referenceableColumns(child());
+   const auto input = child().getOutputSchema();
    for (const auto& field : fields_) {
       verifyColumnProvided(*this, field.field, input);
    }

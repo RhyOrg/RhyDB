@@ -23,7 +23,7 @@ std::vector<schema::ColumnIdentifier> FilterNode::getOutputSchema() const {
 }
 
 void FilterNode::verifyColumnReferences() const {
-   verifyColumnsProvided(*this, *filter_, referenceableColumns(child()));
+   verifyColumnsProvided(*this, *filter_, child().getOutputSchema());
 }
 
 arrow::Result<arrow::acero::ExecNode*> FilterNode::addToExecPlan(

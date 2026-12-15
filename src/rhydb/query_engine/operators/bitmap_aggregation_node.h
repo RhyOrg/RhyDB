@@ -47,6 +47,9 @@ struct IndexedColumnDimension {
 
    IndexedColumnDimension(schema::ColumnIdentifier column, std::string output_name);
 
+   /// The output column this dimension contributes to the result schema, holding the values of
+   /// `column`. It has `column`'s dictionary-encoded type, like the group key of the aggregate it
+   /// replaces; Arrow outputs it as the plain values (see `exec_node::columnTypeToArrowType`).
    [[nodiscard]] schema::ColumnIdentifier outputColumn() const;
 
    [[nodiscard]] nlohmann::json toJson() const;

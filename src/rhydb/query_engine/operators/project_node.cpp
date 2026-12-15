@@ -17,7 +17,7 @@ ProjectNode::ProjectNode(QueryNodePtr child, std::vector<schema::ColumnIdentifie
 }
 
 void ProjectNode::verifyColumnReferences() const {
-   verifyColumnsProvided(*this, fields_, referenceableColumns(child()));
+   verifyColumnsProvided(*this, fields_, child().getOutputSchema());
 }
 
 std::vector<schema::ColumnIdentifier> ProjectNode::getOutputSchema() const {

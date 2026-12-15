@@ -31,8 +31,8 @@ JoinNode::JoinNode(
 }
 
 void JoinNode::verifyColumnReferences() const {
-   verifyColumnsProvided(*this, left_keys_, referenceableColumns(left()));
-   verifyColumnsProvided(*this, right_keys_, referenceableColumns(right()));
+   verifyColumnsProvided(*this, left_keys_, left().getOutputSchema());
+   verifyColumnsProvided(*this, right_keys_, right().getOutputSchema());
 }
 
 std::string_view joinTypeToString(JoinType join_type) {

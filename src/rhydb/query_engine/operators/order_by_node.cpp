@@ -79,7 +79,7 @@ std::vector<schema::ColumnIdentifier> OrderByNode::getOutputSchema() const {
 }
 
 void OrderByNode::verifyColumnReferences() const {
-   const auto input = referenceableColumns(child());
+   const auto input = child().getOutputSchema();
    for (const auto& field : fields_) {
       verifyColumnProvided(*this, field.field, input);
    }

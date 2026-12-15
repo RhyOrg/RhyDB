@@ -173,10 +173,6 @@ void verifyColumnsProvided(
    const std::vector<schema::ColumnIdentifier>& available
 );
 
-/// The columns a node may reference in the output of its input `child`, see
-/// `QueryNode::verifyColumnReferences`.
-[[nodiscard]] std::vector<schema::ColumnIdentifier> referenceableColumns(const QueryNode& child);
-
 /// The columns a filter evaluated directly on `table` may reference, see
 /// `QueryNode::verifyColumnReferences`.
 [[nodiscard]] std::vector<schema::ColumnIdentifier> filterableColumns(const storage::Table& table);

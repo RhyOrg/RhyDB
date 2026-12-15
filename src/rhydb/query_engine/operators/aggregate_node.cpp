@@ -163,7 +163,7 @@ std::vector<schema::ColumnIdentifier> AggregateNode::getOutputSchema() const {
 }
 
 void AggregateNode::verifyColumnReferences() const {
-   const auto input = referenceableColumns(child());
+   const auto input = child().getOutputSchema();
    verifyColumnsProvided(*this, group_by_fields_, input);
    for (const auto& aggregate : aggregates_) {
       if (aggregate.source_column.has_value()) {
