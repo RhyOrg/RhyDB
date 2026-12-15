@@ -30,6 +30,7 @@
 #include "rhydb/storage/column/insertion_index.h"
 #include "rhydb/storage/column/row_compaction.h"
 #include "rhydb/storage/column/row_id.h"
+#include "rhydb/storage/sequence/row_set_plan.h"
 #include "rhydb/storage/sequence/sequence_chunk.h"
 #include "rhydb/zstd/zstd_decompressor.h"
 
@@ -254,6 +255,17 @@ class SequenceColumn {
    /// order (see `storedSymbolsAt`). A chunk id appears once per stored symbol of `symbols`.
    [[nodiscard]] std::vector<std::pair<uint16_t, roaring_util::RoaringContainerView>>
    storedRowsWithSymbolsAt(uint32_t position, sequence::SymbolSet<SymbolType> symbols) const;
+
+   /// The plan of the rows whose symbol at `position` is one of `symbols`, and the null rows
+   /// exactly if `with_null_rows`, see `sequence::planSymbolsAt`. Built from the chunks' metadata
+   /// only; the plan holds the chunks it reads, so it stays valid when the column changes.
+   [[nodiscard]] sequence::RowSetPlan<SymbolType> planSymbolsAt(
+      uint32_t position,
+      sequence::SymbolSet<SymbolType> symbols,
+      bool with_null_rows
+   ) const {
+      return sequence::planSymbolsAt<SymbolType>(chunks_, position, symbols, with_null_rows);
+   }
 
    /// Removes the rows `compaction` deletes and renumbers the remaining ones, see `RowCompaction`.
    /// The chunks that lose some rows are rebuilt without them; the others are kept as they are.
