@@ -34,9 +34,9 @@ bool isSequenceColumn(const schema::ColumnIdentifier& column) {
 /// The bare `count()` aggregate (a single count aggregate with no source column) is the only shape
 /// this rewrite recognizes.
 bool isBareCount(const operators::AggregateNode& node) {
-   return node.aggregates.size() == 1 &&
-          node.aggregates[0].function == operators::AggregateFunction::COUNT &&
-          !node.aggregates[0].source_column.has_value();
+   return node.aggregates().size() == 1 &&
+          node.aggregates()[0].function == operators::AggregateFunction::COUNT &&
+          !node.aggregates()[0].source_column.has_value();
 }
 
 /// The map assignment producing `field`, or nullopt if there is no map or none produces it (the key
@@ -48,7 +48,7 @@ std::optional<std::reference_wrapper<const operators::MapNode::Assignment>> find
    if (!map.has_value()) {
       return std::nullopt;
    }
-   const auto& assignments = map->get().assignments;
+   const auto& assignments = map->get().assignments();
    const auto assignment = std::ranges::find_if(assignments, [&](const auto& candidate) {
       return candidate.output_column.name == field;
    });
@@ -90,22 +90,21 @@ std::optional<SequencePositionKey> asSequencePositionKey(
 /// The plan beneath a candidate aggregate: the table scan the grouping reads from, and the single
 /// map computing the grouping keys if there is one.
 struct GroupBySource {
-   // Absent = no map, the aggregate reads straight from the scan. Only inspected, hence const.
+   // Absent = no map, the aggregate reads straight from the scan
    std::optional<std::reference_wrapper<const operators::MapNode>> map;
-   // Non-const: the rewrite moves the scan's `table` and `filter` out of it.
-   operators::TableScanNode& scan;
+   const operators::TableScanNode& scan;
 };
 
-std::optional<GroupBySource> groupBySource(operators::QueryNode& aggregate_child) {
+std::optional<GroupBySource> groupBySource(const operators::QueryNode& aggregate_child) {
    const auto* map = dynamic_cast<const operators::MapNode*>(&aggregate_child);
 
    // The table scan sits below the map when there is one, otherwise directly below the aggregate.
-   operators::QueryNode* scan_node = &aggregate_child;
+   const operators::QueryNode* scan_node = &aggregate_child;
    if (map != nullptr) {
-      scan_node = map->child.get();
+      scan_node = &map->child();
    }
 
-   auto* scan = dynamic_cast<operators::TableScanNode*>(scan_node);
+   const auto* scan = dynamic_cast<const operators::TableScanNode*>(scan_node);
    if (scan == nullptr) {
       return std::nullopt;
    }
@@ -130,7 +129,7 @@ std::optional<operators::GroupingDimension> matchSequencePositionDimension(
    if (!key.has_value()) {
       return std::nullopt;
    }
-   const auto column = source.scan.table->schema->getColumn(key->column.name);
+   const auto column = source.scan.table()->schema->getColumn(key->column.name);
    if (!column.has_value() || !isSequenceColumn(column.value())) {
       return std::nullopt;
    }
@@ -164,7 +163,7 @@ std::optional<operators::GroupingDimension> matchIndexedColumnDimension(
       }
       column_name = field_ref->column.name;
    }
-   const auto column = source.scan.table->schema->getColumn(column_name);
+   const auto column = source.scan.table()->schema->getColumn(column_name);
    if (!column.has_value() || !schema::isA<schema::DictionaryType>(column->type)) {
       return std::nullopt;
    }
@@ -257,7 +256,7 @@ std::optional<operators::GroupingDimension> matchScalarExpressionDimension(
    const auto& expression = *assignment->get().expression;
    if (
       expression.freeIUs().empty() || !isGroupableScalarType(expression.type()) ||
-      !isEvaluableGroupableExpression(expression, *source.scan.table->schema)
+      !isEvaluableGroupableExpression(expression, *source.scan.table()->schema)
    ) {
       return std::nullopt;
    }
@@ -294,7 +293,7 @@ bool isBitmapBacked(const operators::GroupingDimension& dimension) {
 
 // NOLINTNEXTLINE(misc-no-recursion)
 operators::QueryNodePtr AggregationRewritePass::operator()(operators::AggregateNode& node) {
-   propagateToNode(node.child);
+   propagateToChild(node);
 
    if (!isBareCount(node)) {
       return nullptr;
@@ -302,7 +301,7 @@ operators::QueryNodePtr AggregationRewritePass::operator()(operators::AggregateN
 
    // Whenever the plan is not a shape this rewrite can resolve, decline (nullptr) and leave the
    // generic map/group pipeline to handle it rather than erroring.
-   auto source = groupBySource(*node.child);
+   auto source = groupBySource(node.child());
    if (!source.has_value()) {
       return nullptr;
    }
@@ -311,17 +310,15 @@ operators::QueryNodePtr AggregationRewritePass::operator()(operators::AggregateN
    // scan's filter bitmap. The map (if any) only decompresses columns nobody reads here and does
    // not change the row count, so it is dropped. This is the fast path for
    // `data.group(aggs:={n := count()}, by:={})`.
-   if (node.group_by_fields.empty()) {
+   if (node.groupByFields().empty()) {
       return std::make_unique<operators::CountFilterNode>(
-         std::move(source->scan.table),
-         std::move(source->scan.filter),
-         node.aggregates[0].output_name
+         source->scan.table(), source->scan.filter().clone(), node.aggregates()[0].output_name
       );
    }
 
    std::vector<operators::GroupingDimension> dimensions;
-   dimensions.reserve(node.group_by_fields.size());
-   for (const auto& group_by_field : node.group_by_fields) {
+   dimensions.reserve(node.groupByFields().size());
+   for (const auto& group_by_field : node.groupByFields()) {
       auto dimension = resolveDimension(*source, group_by_field);
       if (!dimension.has_value()) {
          return nullptr;
@@ -335,10 +332,10 @@ operators::QueryNodePtr AggregationRewritePass::operator()(operators::AggregateN
    }
 
    return std::make_unique<operators::BitmapAggregationNode>(
-      std::move(source->scan.table),
-      std::move(source->scan.filter),
+      source->scan.table(),
+      source->scan.filter().clone(),
       std::move(dimensions),
-      node.aggregates[0].output_name
+      node.aggregates()[0].output_name
    );
 }
 

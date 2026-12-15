@@ -181,7 +181,7 @@ TEST(NodeResolutionPassMap, resolvesUnresolvedChildBelowMap) {
    // The MapNode is retained; its unresolved child was resolved into a concrete node.
    ASSERT_EQ(result->kind(), operators::NodeKind::MAP);
    auto* resolved_map = dynamic_cast<operators::MapNode*>(result.get());
-   EXPECT_EQ(resolved_map->child->kind(), operators::NodeKind::INSERTIONS_NUCLEOTIDE);
+   EXPECT_EQ(resolved_map->child().kind(), operators::NodeKind::INSERTIONS_NUCLEOTIDE);
 }
 
 TEST(NodeResolutionPassMap, propagatesChildErrorThroughMap) {

@@ -77,12 +77,16 @@ arrow::AsyncGenerator<std::optional<arrow::ExecBatch>> makeOrdinalityGenerator(
 }  // namespace
 
 WithOrdinalityNode::WithOrdinalityNode(QueryNodePtr child, std::string column_name)
-    : child(std::move(child)),
-      column_name(std::move(column_name)) {}
+    : UnaryNode(std::move(child)),
+      column_name_(std::move(column_name)) {
+   verifyColumnReferencesInDebugBuilds();
+}
 
 std::vector<schema::ColumnIdentifier> WithOrdinalityNode::getOutputSchema() const {
-   auto output = child->getOutputSchema();
-   output.push_back(schema::ColumnIdentifier{.name = column_name, .type = schema::DataType::INT64});
+   auto output = child().getOutputSchema();
+   output.push_back(
+      schema::ColumnIdentifier{.name = column_name_, .type = schema::DataType::INT64}
+   );
    return output;
 }
 
@@ -91,7 +95,7 @@ arrow::Result<arrow::acero::ExecNode*> WithOrdinalityNode::addToExecPlan(
    const std::map<schema::TableName, std::shared_ptr<storage::Table>>& tables,
    const config::QueryOptions& query_options
 ) const {
-   ARROW_ASSIGN_OR_RAISE(auto* child_node, child->addToExecPlan(plan, tables, query_options));
+   ARROW_ASSIGN_OR_RAISE(auto* child_node, child().addToExecPlan(plan, tables, query_options));
 
    // The ordinals number the rows in input order, so the output must be emitted in that order. We
    // route the batches through a sink/source bridge whose source re-declares an ordering: the
@@ -126,7 +130,7 @@ arrow::Result<arrow::acero::ExecNode*> WithOrdinalityNode::addToExecPlan(
    auto output_schema_fields = input_schema->fields();
    output_schema_fields.emplace_back(
       std::make_shared<arrow::Field>(
-         column_name, exec_node::columnTypeToArrowType(schema::DataType::INT64)
+         column_name_, exec_node::columnTypeToArrowType(schema::DataType::INT64)
       )
    );
    auto output_schema = arrow::schema(output_schema_fields);
@@ -151,8 +155,8 @@ arrow::Result<arrow::acero::ExecNode*> WithOrdinalityNode::addToExecPlan(
 nlohmann::json WithOrdinalityNode::toJson() const {
    return nlohmann::json{
       {"type", nodeKindToString(kind())},
-      {"child", child->toJson()},
-      {"column", column_name},
+      {"child", child().toJson()},
+      {"column", column_name_},
    };
 }
 

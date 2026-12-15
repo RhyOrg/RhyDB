@@ -1,6 +1,8 @@
 #include "rhydb/query_engine/optimizer/node_resolution_pass.h"
 
+#include <memory>
 #include <optional>
+#include <string_view>
 
 #include "rhydb/common/aa_symbols.h"
 #include "rhydb/common/nucleotide_symbols.h"
@@ -18,9 +20,19 @@ namespace rhydb::query_engine::optimizer {
 
 namespace {
 
-std::optional<operators::TableScanNode*> getTableScanOrNone(operators::QueryNode& node) {
-   auto* scan = dynamic_cast<operators::TableScanNode*>(&node);
-   return scan ? std::optional{scan} : std::nullopt;
+/// The table scan an unresolved node reads, taken out of `node`, which may then only be destroyed
+std::unique_ptr<operators::TableScanNode> releaseTableScan(
+   operators::UnaryNode& node,
+   std::string_view function
+) {
+   CHECK_RHYDB_QUERY(
+      node.child().kind() == operators::NodeKind::TABLE_SCAN,
+      "{}() must be applied to a table scan",
+      function
+   );
+   return std::unique_ptr<operators::TableScanNode>(
+      static_cast<operators::TableScanNode*>(node.releaseChild().release())
+   );
 }
 
 }  // namespace
@@ -30,12 +42,11 @@ template <typename SymbolType>
 operators::QueryNodePtr NodeResolutionPass::operator()(
    operators::UnresolvedMutationsNode<SymbolType>& node
 ) {
-   auto scan = getTableScanOrNone(*node.child);
-   CHECK_RHYDB_QUERY(scan.has_value(), "mutations() must be applied to a table scan");
+   auto scan = releaseTableScan(node, "mutations");
 
    std::vector<schema::ColumnIdentifier> bound_sequence_columns;
-   for (const auto& sequence_name : node.sequence_names) {
-      auto column_identifier = (*scan)->table->schema->getColumn(sequence_name);
+   for (const auto& sequence_name : node.sequenceNames()) {
+      auto column_identifier = scan->table()->schema->getColumn(sequence_name);
       CHECK_RHYDB_QUERY(
          column_identifier.has_value() &&
             column_identifier.value().type->getKind() == SymbolType::COLUMN_KIND,
@@ -45,15 +56,15 @@ operators::QueryNodePtr NodeResolutionPass::operator()(
       );
       bound_sequence_columns.emplace_back(column_identifier.value());
    }
-   if (node.sequence_names.empty()) {
+   if (node.sequenceNames().empty()) {
       for (const auto& column_identifier :
-           (*scan)->table->schema->template getColumnByType<typename SymbolType::Column>()) {
+           scan->table()->schema->template getColumnByType<typename SymbolType::Column>()) {
          bound_sequence_columns.emplace_back(column_identifier);
       }
    }
 
    std::vector<std::string_view> fields_to_use;
-   if (node.fields.empty()) {
+   if (node.fields().empty()) {
       fields_to_use = {
          operators::MutationsNode<SymbolType>::MUTATION_FROM_FIELD_NAME,
          operators::MutationsNode<SymbolType>::MUTATION_TO_FIELD_NAME,
@@ -64,7 +75,7 @@ operators::QueryNodePtr NodeResolutionPass::operator()(
          operators::MutationsNode<SymbolType>::COUNT_FIELD_NAME,
       };
    } else {
-      for (const auto& field_str : node.fields) {
+      for (const auto& field_str : node.fields()) {
          auto it = std::ranges::find(operators::MutationsNode<SymbolType>::VALID_FIELDS, field_str);
          CHECK_RHYDB_QUERY(
             it != operators::MutationsNode<SymbolType>::VALID_FIELDS.end(),
@@ -77,10 +88,10 @@ operators::QueryNodePtr NodeResolutionPass::operator()(
    }
 
    return std::make_unique<operators::MutationsNode<SymbolType>>(
-      std::move((*scan)->table),
-      std::move((*scan)->filter),
+      scan->table(),
+      scan->releaseFilter(),
       std::move(bound_sequence_columns),
-      node.min_proportion,
+      node.minProportion(),
       std::move(fields_to_use)
    );
 }
@@ -90,12 +101,11 @@ template <typename SymbolType>
 operators::QueryNodePtr NodeResolutionPass::operator()(
    operators::UnresolvedInsertionsNode<SymbolType>& node
 ) {
-   auto scan = getTableScanOrNone(*node.child);
-   CHECK_RHYDB_QUERY(scan.has_value(), "insertions() must be applied to a table scan");
+   auto scan = releaseTableScan(node, "insertions");
 
    std::vector<schema::ColumnIdentifier> bound_sequence_columns;
-   for (const auto& sequence_name : node.sequence_names) {
-      auto column_identifier = (*scan)->table->schema->getColumn(sequence_name);
+   for (const auto& sequence_name : node.sequenceNames()) {
+      auto column_identifier = scan->table()->schema->getColumn(sequence_name);
       CHECK_RHYDB_QUERY(
          column_identifier.has_value() &&
             column_identifier.value().type->getKind() == SymbolType::COLUMN_KIND,
@@ -105,15 +115,15 @@ operators::QueryNodePtr NodeResolutionPass::operator()(
       );
       bound_sequence_columns.emplace_back(column_identifier.value());
    }
-   if (node.sequence_names.empty()) {
+   if (node.sequenceNames().empty()) {
       for (const auto& column_identifier :
-           (*scan)->table->schema->template getColumnByType<typename SymbolType::Column>()) {
+           scan->table()->schema->template getColumnByType<typename SymbolType::Column>()) {
          bound_sequence_columns.emplace_back(column_identifier);
       }
    }
 
    return std::make_unique<operators::InsertionsNode<SymbolType>>(
-      std::move((*scan)->table), std::move((*scan)->filter), std::move(bound_sequence_columns)
+      scan->table(), scan->releaseFilter(), std::move(bound_sequence_columns)
    );
 }
 
@@ -121,15 +131,14 @@ operators::QueryNodePtr NodeResolutionPass::operator()(
 operators::QueryNodePtr NodeResolutionPass::operator()(
    operators::UnresolvedPhyloSubtreeNode& node
 ) {
-   auto scan = getTableScanOrNone(*node.child);
-   CHECK_RHYDB_QUERY(scan.has_value(), "phyloSubtree() must be applied to a table scan");
+   auto scan = releaseTableScan(node, "phyloSubtree");
 
    return std::make_unique<operators::PhyloSubtreeNode>(
-      std::move((*scan)->table),
-      std::move((*scan)->filter),
-      std::move(node.column_name),
-      node.print_nodes_not_in_tree,
-      node.contract_unary_nodes
+      scan->table(),
+      scan->releaseFilter(),
+      node.columnName(),
+      node.printNodesNotInTree(),
+      node.contractUnaryNodes()
    );
 }
 
@@ -137,22 +146,16 @@ operators::QueryNodePtr NodeResolutionPass::operator()(
 operators::QueryNodePtr NodeResolutionPass::operator()(
    operators::UnresolvedMostRecentCommonAncestorNode& node
 ) {
-   auto scan = getTableScanOrNone(*node.child);
-   CHECK_RHYDB_QUERY(
-      scan.has_value(), "mostRecentCommonAncestor() must be applied to a table scan"
-   );
+   auto scan = releaseTableScan(node, "mostRecentCommonAncestor");
    return std::make_unique<operators::MostRecentCommonAncestorNode>(
-      std::move((*scan)->table),
-      std::move((*scan)->filter),
-      std::move(node.column_name),
-      node.print_nodes_not_in_tree
+      scan->table(), scan->releaseFilter(), node.columnName(), node.printNodesNotInTree()
    );
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
 operators::QueryNodePtr NodeResolutionPass::operator()(operators::SchemaNode& node) {
    // Resolution does not change a node's output schema, so the reported schema is unaffected.
-   propagateToNode(node.child);
+   propagateToChild(node);
    return nullptr;
 }
 

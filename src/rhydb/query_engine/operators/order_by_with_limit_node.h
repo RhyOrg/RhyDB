@@ -24,14 +24,8 @@ namespace rhydb::query_engine::operators {
 /// Like `OrderByNode`, a `randomize_seed` orders rows by a per-row random hash (as an extra,
 /// lowest-priority sort key when `fields` are also present), so a randomized query followed by a
 /// limit selects a random sample via the same top-k path.
-class OrderByWithLimitNode final : public QueryNode {
+class OrderByWithLimitNode final : public UnaryNode {
   public:
-   QueryNodePtr child;
-   std::vector<OrderByField> fields;
-   uint32_t limit;
-   std::optional<uint32_t> offset;
-   std::optional<uint32_t> randomize_seed;
-
    OrderByWithLimitNode(
       QueryNodePtr child,
       std::vector<OrderByField> fields,
@@ -39,6 +33,11 @@ class OrderByWithLimitNode final : public QueryNode {
       std::optional<uint32_t> offset,
       std::optional<uint32_t> randomize_seed
    );
+
+   [[nodiscard]] const std::vector<OrderByField>& fields() const { return fields_; }
+   [[nodiscard]] uint32_t limit() const { return limit_; }
+   [[nodiscard]] std::optional<uint32_t> offset() const { return offset_; }
+   [[nodiscard]] std::optional<uint32_t> randomizeSeed() const { return randomize_seed_; }
 
    [[nodiscard]] std::vector<schema::ColumnIdentifier> getOutputSchema() const override;
 
@@ -51,6 +50,14 @@ class OrderByWithLimitNode final : public QueryNode {
    [[nodiscard]] NodeKind kind() const override { return NodeKind::ORDER_BY_WITH_LIMIT; }
 
    [[nodiscard]] nlohmann::json toJson() const override;
+
+  private:
+   void verifyColumnReferences() const override;
+
+   std::vector<OrderByField> fields_;
+   uint32_t limit_;
+   std::optional<uint32_t> offset_;
+   std::optional<uint32_t> randomize_seed_;
 };
 
 }  // namespace rhydb::query_engine::operators

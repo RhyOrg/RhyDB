@@ -25,14 +25,20 @@ CountFilterNode::CountFilterNode(
    std::unique_ptr<scalar_expressions::ScalarExpression> filter,
    std::string output_name
 )
-    : table(std::move(table)),
-      filter(std::move(filter)),
-      output_name(std::move(output_name)) {}
+    : table_(std::move(table)),
+      filter_(std::move(filter)),
+      output_name_(std::move(output_name)) {
+   verifyColumnReferencesInDebugBuilds();
+}
 
 std::vector<schema::ColumnIdentifier> CountFilterNode::getOutputSchema() const {
    std::vector<schema::ColumnIdentifier> output_fields;
-   output_fields.emplace_back(output_name, schema::DataType::INT64);
+   output_fields.emplace_back(output_name_, schema::DataType::INT64);
    return output_fields;
+}
+
+void CountFilterNode::verifyColumnReferences() const {
+   verifyColumnsProvided(*this, *filter_, filterableColumns(*table_));
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
@@ -41,7 +47,7 @@ arrow::Result<arrow::acero::ExecNode*> CountFilterNode::addToExecPlan(
    const std::map<schema::TableName, std::shared_ptr<storage::Table>>& /*tables*/,
    const config::QueryOptions& /*query_options*/
 ) const {
-   auto compiled_filter = compileFilter(filter, table);
+   auto compiled_filter = compileFilter(filter_, table_);
 
    exec_node::BatchProducer producer =
       [compiled_filter,
@@ -78,9 +84,9 @@ arrow::Result<arrow::acero::ExecNode*> CountFilterNode::addToExecPlan(
 nlohmann::json CountFilterNode::toJson() const {
    return {
       {"type", nodeKindToString(kind())},
-      {"table", table->logTable()},
-      {"filter", filter->toString()},
-      {"output_name", output_name},
+      {"table", table_->logTable()},
+      {"filter", filter_->toString()},
+      {"output_name", output_name_},
    };
 }
 

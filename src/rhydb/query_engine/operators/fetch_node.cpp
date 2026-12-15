@@ -59,12 +59,12 @@ FetchNode::FetchNode(
    std::optional<uint32_t> count,
    std::optional<uint32_t> offset
 )
-    : child(std::move(child)),
-      count(count),
-      offset(offset) {}
+    : UnaryNode(std::move(child)),
+      count_(count),
+      offset_(offset) {}
 
 std::vector<schema::ColumnIdentifier> FetchNode::getOutputSchema() const {
-   return child->getOutputSchema();
+   return child().getOutputSchema();
 }
 
 arrow::Result<arrow::acero::ExecNode*> FetchNode::addToExecPlan(
@@ -72,7 +72,7 @@ arrow::Result<arrow::acero::ExecNode*> FetchNode::addToExecPlan(
    const std::map<schema::TableName, std::shared_ptr<storage::Table>>& tables,
    const config::QueryOptions& query_options
 ) const {
-   ARROW_ASSIGN_OR_RAISE(auto* child_node, child->addToExecPlan(plan, tables, query_options));
+   ARROW_ASSIGN_OR_RAISE(auto* child_node, child().addToExecPlan(plan, tables, query_options));
 
    // arrow's fetch node requires an ordered input so that limit/offset is well-defined. If the
    // child produces an unordered result (e.g. an aggregation/group-by), the user is nonetheless
@@ -89,7 +89,7 @@ arrow::Result<arrow::acero::ExecNode*> FetchNode::addToExecPlan(
    }
 
    const arrow::acero::FetchNodeOptions fetch_options(
-      offset.value_or(0), count.value_or(std::numeric_limits<int64_t>::max())
+      offset_.value_or(0), count_.value_or(std::numeric_limits<int64_t>::max())
    );
    ARROW_ASSIGN_OR_RAISE(
       auto* fetch_node,
@@ -111,13 +111,13 @@ arrow::Result<arrow::acero::ExecNode*> FetchNode::addToExecPlan(
 nlohmann::json FetchNode::toJson() const {
    nlohmann::json result{
       {"type", nodeKindToString(kind())},
-      {"child", child->toJson()},
+      {"child", child().toJson()},
    };
-   if (count.has_value()) {
-      result["count"] = count.value();
+   if (count_.has_value()) {
+      result["count"] = count_.value();
    }
-   if (offset.has_value()) {
-      result["offset"] = offset.value();
+   if (offset_.has_value()) {
+      result["offset"] = offset_.value();
    }
    return result;
 }

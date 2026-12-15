@@ -13,11 +13,8 @@ namespace rhydb::query_engine::operators {
 
 /// Concatenates the output of two child pipelines (UNION ALL semantics).
 /// Both children must produce compatible output schemas (same column names and types).
-class UnionAllNode final : public QueryNode {
+class UnionAllNode final : public BinaryNode {
   public:
-   QueryNodePtr left;
-   QueryNodePtr right;
-
    UnionAllNode(QueryNodePtr left, QueryNodePtr right);
 
    [[nodiscard]] std::vector<schema::ColumnIdentifier> getOutputSchema() const override;
@@ -31,6 +28,10 @@ class UnionAllNode final : public QueryNode {
    [[nodiscard]] NodeKind kind() const override { return NodeKind::UNION_ALL; }
 
    [[nodiscard]] nlohmann::json toJson() const override;
+
+  private:
+   // A union references no column
+   void verifyColumnReferences() const override {}
 };
 
 }  // namespace rhydb::query_engine::operators

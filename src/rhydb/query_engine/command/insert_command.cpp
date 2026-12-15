@@ -24,7 +24,7 @@ class ScannedTableCollector : public optimizer::PipelinePassBase<ScannedTableCol
    std::set<schema::TableName> scanned_tables;
 
    operators::QueryNodePtr operator()(operators::TableScanNode& node) {
-      scanned_tables.insert(node.table->table_name);
+      scanned_tables.insert(node.table()->table_name);
       return nullptr;
    }
 

@@ -26,18 +26,22 @@ class InsertionsNode final : public QueryNode {
    static constexpr std::string_view SEQUENCE_FIELD_NAME = "sequenceName";
    static constexpr std::string_view COUNT_FIELD_NAME = "count";
 
-   std::shared_ptr<storage::Table> table;
-   std::unique_ptr<scalar_expressions::ScalarExpression> filter;
-   std::vector<schema::ColumnIdentifier> sequence_columns;
-
    InsertionsNode(
       std::shared_ptr<storage::Table> table,
       std::unique_ptr<scalar_expressions::ScalarExpression> filter,
       std::vector<schema::ColumnIdentifier> sequence_columns
    )
-       : table(std::move(table)),
-         filter(std::move(filter)),
-         sequence_columns(std::move(sequence_columns)) {}
+       : table_(std::move(table)),
+         filter_(std::move(filter)),
+         sequence_columns_(std::move(sequence_columns)) {
+      verifyColumnReferencesInDebugBuilds();
+   }
+
+   [[nodiscard]] const std::shared_ptr<storage::Table>& table() const { return table_; }
+   [[nodiscard]] const scalar_expressions::ScalarExpression& filter() const { return *filter_; }
+   [[nodiscard]] const std::vector<schema::ColumnIdentifier>& sequenceColumns() const {
+      return sequence_columns_;
+   }
 
    [[nodiscard]] std::vector<schema::ColumnIdentifier> getOutputSchema() const override {
       std::vector<schema::ColumnIdentifier> fields;
@@ -63,6 +67,13 @@ class InsertionsNode final : public QueryNode {
    }
 
    [[nodiscard]] nlohmann::json toJson() const override;
+
+  private:
+   void verifyColumnReferences() const override;
+
+   std::shared_ptr<storage::Table> table_;
+   std::unique_ptr<scalar_expressions::ScalarExpression> filter_;
+   std::vector<schema::ColumnIdentifier> sequence_columns_;
 };
 
 }  // namespace rhydb::query_engine::operators

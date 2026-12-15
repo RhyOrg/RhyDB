@@ -33,6 +33,10 @@ class TablesNode final : public QueryNode {
    [[nodiscard]] NodeKind kind() const override { return NodeKind::TABLES_LIST; }
 
    [[nodiscard]] nlohmann::json toJson() const override;
+
+  private:
+   // Reads no input
+   void verifyColumnReferences() const override {}
 };
 
 }  // namespace rhydb::query_engine::operators

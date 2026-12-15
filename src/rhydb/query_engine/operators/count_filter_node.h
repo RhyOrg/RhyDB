@@ -17,15 +17,15 @@ namespace rhydb::query_engine::operators {
 
 class CountFilterNode final : public QueryNode {
   public:
-   std::shared_ptr<storage::Table> table;
-   std::unique_ptr<scalar_expressions::ScalarExpression> filter;
-   std::string output_name;
-
    CountFilterNode(
       std::shared_ptr<storage::Table> table,
       std::unique_ptr<scalar_expressions::ScalarExpression> filter,
       std::string output_name
    );
+
+   [[nodiscard]] const std::shared_ptr<storage::Table>& table() const { return table_; }
+   [[nodiscard]] const scalar_expressions::ScalarExpression& filter() const { return *filter_; }
+   [[nodiscard]] const std::string& outputName() const { return output_name_; }
 
    [[nodiscard]] std::vector<schema::ColumnIdentifier> getOutputSchema() const override;
 
@@ -38,6 +38,13 @@ class CountFilterNode final : public QueryNode {
    [[nodiscard]] NodeKind kind() const override { return NodeKind::COUNT_FILTER; }
 
    [[nodiscard]] nlohmann::json toJson() const override;
+
+  private:
+   void verifyColumnReferences() const override;
+
+   std::shared_ptr<storage::Table> table_;
+   std::unique_ptr<scalar_expressions::ScalarExpression> filter_;
+   std::string output_name_;
 };
 
 }  // namespace rhydb::query_engine::operators

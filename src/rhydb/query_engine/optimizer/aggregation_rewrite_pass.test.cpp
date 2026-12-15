@@ -1,8 +1,10 @@
 #include "rhydb/query_engine/optimizer/aggregation_rewrite_pass.h"
 
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -12,10 +14,14 @@
 
 #include "rhydb/common/nucleotide_symbols.h"
 #include "rhydb/query_engine/operators/aggregate_node.h"
+#include "rhydb/query_engine/operators/bitmap_aggregation_node.h"
+#include "rhydb/query_engine/operators/fetch_node.h"
 #include "rhydb/query_engine/operators/filter_node.h"
 #include "rhydb/query_engine/operators/map_node.h"
+#include "rhydb/query_engine/operators/order_by_node.h"
 #include "rhydb/query_engine/operators/query_node.h"
 #include "rhydb/query_engine/operators/table_scan_node.h"
+#include "rhydb/query_engine/order_by_field.h"
 #include "rhydb/query_engine/scalar_expressions/at.h"
 #include "rhydb/query_engine/scalar_expressions/concat.h"
 #include "rhydb/query_engine/scalar_expressions/field_ref.h"
@@ -82,11 +88,12 @@ std::shared_ptr<rhydb::storage::Table> tableWithColumns() {
    return std::make_shared<rhydb::storage::Table>(rhydb::schema::TableName::getDefault(), schema);
 }
 
+/// A scan outputting every column of its table, as one does before ColumnNarrowingPass
 operators::QueryNodePtr makeScan() {
+   auto table = tableWithColumns();
+   auto fields = table->schema->getColumnIdentifiers();
    return std::make_unique<operators::TableScanNode>(
-      tableWithColumns(),
-      std::make_unique<scalar_expressions::BoolLiteral>(true),
-      std::vector<ColumnIdentifier>{}
+      std::move(table), std::make_unique<scalar_expressions::BoolLiteral>(true), std::move(fields)
    );
 }
 
@@ -159,12 +166,14 @@ operators::QueryNodePtr makeMapWithFieldRef(
 /// sequence-position key next to whatever the map already computes.
 operators::QueryNodePtr withSequencePosition(operators::QueryNodePtr map) {
    auto& map_node = dynamic_cast<operators::MapNode&>(*map);
-   map_node.assignments.push_back({
+   auto assignments = map_node.releaseAssignments();
+   assignments.push_back({
       .output_column = {.name = "s", .type = DataType::STRING},
       .expression = std::make_unique<scalar_expressions::At>(
          std::make_unique<scalar_expressions::FieldRef>(NUC_COLUMN), 1
       ),
    });
+   map_node.setAssignments(std::move(assignments));
    return map;
 }
 
@@ -189,10 +198,16 @@ operators::QueryNodePtr makeGroupByCount(
    const std::vector<std::string>& fields,
    std::optional<ColumnIdentifier> count_source = std::nullopt
 ) {
+   // The group keys are the columns of these names that `child` outputs, as ast_to_query resolves
+   const auto input = child->getOutputSchema();
    std::vector<ColumnIdentifier> group_by;
    group_by.reserve(fields.size());
    for (const auto& field : fields) {
-      group_by.push_back({.name = field, .type = DataType::STRING});
+      const auto column = std::ranges::find(input, field, &ColumnIdentifier::name);
+      if (column == input.end()) {
+         throw std::logic_error("makeGroupByCount: the child has no column " + field);
+      }
+      group_by.push_back(*column);
    }
    std::vector<operators::AggregateDefinition> aggregates{
       {
@@ -226,6 +241,27 @@ TEST(AggregationRewritePass, rewritesIndexedColumnShape) {
    EXPECT_EQ(result->kind(), operators::NodeKind::BITMAP_AGGREGATION);
 }
 
+// The nodes above keep referencing the group key the aggregate output: the bitmap aggregation
+// outputs it with the same, dictionary-encoded type, also when a node that passes its input through
+// sits in between.
+TEST(AggregationRewritePass, keepsTheTypeOfAnIndexedGroupKeyForTheNodesAbove) {
+   auto group = makeGroupByCount(makeScan(), {"division"});
+   auto fetch = std::make_unique<operators::FetchNode>(std::move(group), 5, std::nullopt);
+   auto order = std::make_unique<operators::OrderByNode>(
+      std::move(fetch),
+      std::vector<rhydb::query_engine::OrderByField>{{.field = DIVISION_COLUMN, .ascending = true}},
+      std::nullopt
+   );
+
+   auto result = AggregationRewritePass::run(std::move(order));
+
+   const auto& rewritten_fetch = dynamic_cast<const operators::UnaryNode&>(*result).child();
+   const auto& bitmap_aggregation = dynamic_cast<const operators::BitmapAggregationNode&>(
+      dynamic_cast<const operators::UnaryNode&>(rewritten_fetch).child()
+   );
+   EXPECT_EQ(bitmap_aggregation.getOutputSchema().at(0), DIVISION_COLUMN);
+}
+
 // A sequence position and an indexed column can be grouped together in one node.
 TEST(AggregationRewritePass, rewritesMixedShape) {
    auto node = makeGroupByCount(makeMapWithAt(makeScan(), "s", NUC_COLUMN), {"s", "division"});
@@ -238,7 +274,9 @@ TEST(AggregationRewritePass, rewritesMixedShape) {
 // A bare field reference produced by the map over an indexed column (`r := division`) is rewritten:
 // the column is grouped straight from its inverted index, just under a different output name.
 TEST(AggregationRewritePass, rewritesMapFieldRefOverIndexedColumn) {
-   auto node = makeGroupByCount(makeMapWithFieldRef(makeScan(), "r", DIVISION_COLUMN), {"r"});
+   auto node = makeGroupByCount(
+      makeMapWithFieldRef(makeScan(), "r", DIVISION_COLUMN, DIVISION_COLUMN.type), {"r"}
+   );
 
    auto result = AggregationRewritePass::run(std::move(node));
 

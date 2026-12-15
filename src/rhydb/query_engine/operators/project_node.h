@@ -14,12 +14,16 @@ namespace rhydb::query_engine::operators {
 
 /// Selects specific columns from its child's output.
 /// Can be eliminated during pushdown before query plan generation
-class ProjectNode final : public QueryNode {
+class ProjectNode final : public UnaryNode {
   public:
-   QueryNodePtr child;
-   std::vector<schema::ColumnIdentifier> fields;
-
    ProjectNode(QueryNodePtr child, std::vector<schema::ColumnIdentifier> fields);
+
+   [[nodiscard]] const std::vector<schema::ColumnIdentifier>& fields() const { return fields_; }
+
+   void setFields(std::vector<schema::ColumnIdentifier> fields) {
+      fields_ = std::move(fields);
+      verifyColumnReferencesInDebugBuilds();
+   }
 
    [[nodiscard]] std::vector<schema::ColumnIdentifier> getOutputSchema() const override;
 
@@ -32,6 +36,11 @@ class ProjectNode final : public QueryNode {
    [[nodiscard]] NodeKind kind() const override { return NodeKind::PROJECT; }
 
    [[nodiscard]] nlohmann::json toJson() const override;
+
+  private:
+   void verifyColumnReferences() const override;
+
+   std::vector<schema::ColumnIdentifier> fields_;
 };
 
 }  // namespace rhydb::query_engine::operators
