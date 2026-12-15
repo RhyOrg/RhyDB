@@ -181,7 +181,9 @@ Symbol filters (`SymbolInSet`) do not read the indexes themselves. The column de
 selected rows as a `RowSetPlan` (`row_set_plan.h`, `SequenceColumn::planSymbolsAt`) from the chunks'
 metadata alone, and the query engine translates the plan into its filter operators
 (`compileRowSetPlan`). A plan is set algebra (union, difference) over leaves that storage evaluates
-lazily, one chunk at a time, each restricted to a `ChunkGroup`, which holds the chunks it reads:
+one chunk at a time, each restricted to a `ChunkGroup`, which holds the chunks it reads. The query
+engine collects the views of the cheap leaves for all chunks when compiling and evaluates the
+coverage scans lazily, only for the chunks a query evaluates:
 
 | Leaf | Rows | Evaluated by |
 |------|------|--------------|
