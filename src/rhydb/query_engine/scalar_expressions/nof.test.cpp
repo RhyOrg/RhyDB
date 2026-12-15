@@ -212,7 +212,7 @@ TEST(NOfRewrite, deeplyNestedExactlyNIsRejected) {
 TEST(NOfCompile, wideExactlyNBelowTheLimitCompiles) {
    const auto table = tableOfAllBoolCombinations();
    ScalarExpressionVector children;
-   for (int i = 0; i < 50'000; ++i) {
+   for (int i = 0; i < 5'000; ++i) {
       children.emplace_back(
          std::make_unique<FieldRef>(ColumnIdentifier{.name = "a", .type = DataType::BOOL})
       );

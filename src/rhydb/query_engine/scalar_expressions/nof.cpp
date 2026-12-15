@@ -39,7 +39,7 @@ using rhydb::storage::column::RowLayout;
 /// Compiling and rewriting exactly-n-of duplicates its children (see `NOf::compile` and
 /// `NOf::rewrite`), so that the filter doubles with every nesting level. Children larger than this
 /// are not duplicated, which bounds the work of compiling and rewriting nested exactly-n-of.
-constexpr size_t MAX_DUPLICATED_NODE_COUNT = 100'000;
+constexpr size_t MAX_DUPLICATED_NODE_COUNT = 10'000;
 
 void checkDuplicatedNodeCount(size_t node_count) {
    CHECK_RHYDB_QUERY(

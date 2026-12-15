@@ -1186,7 +1186,7 @@ exact(nucleotideEquals(position:=300, symbol:='G', sequenceName:='main'))
 
 True if at least `count` of the child expressions are true. If `matchExactly` is `true`, returns true if exactly `count` child expressions are true.
 
-An `nOf` with `matchExactly:=true` is evaluated as two filters over its children, so nesting it doubles the filter with every level. A query is rejected when the children of one such `nOf` expand to more than 100000 filter nodes, which happens at a nesting depth of about 15.
+An `nOf` with `matchExactly:=true` is evaluated as two filters over its children, so nesting it doubles the filter with every level. A query is rejected when the children of one such `nOf` expand to more than 10000 filter nodes, which happens at a nesting depth of about 12.
 
 ```
 nOf(2, {
