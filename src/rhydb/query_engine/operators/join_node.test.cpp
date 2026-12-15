@@ -299,7 +299,8 @@ const QueryTestScenario JOIN_UNKNOWN_COLUMN_SCENARIO = {
       primaryKey = doesNotExist
    ))",
    .expected_query_result = {},
-   .expected_error_message = "join() on-expression references unknown column 'doesNotExist'",
+   .expected_error_message =
+      "the right side of a comparison references unknown column 'doesNotExist' at 4:20",
 };
 
 // An unknown join type symbol.

@@ -38,6 +38,10 @@ class Comparison : public ScalarExpression {
       return std::make_unique<Comparison>(left->clone(), right->clone(), comparator);
    }
 
+   [[nodiscard]] const ScalarExpression& leftOperand() const { return *left; }
+   [[nodiscard]] const ScalarExpression& rightOperand() const { return *right; }
+   [[nodiscard]] filter::operators::Comparator getComparator() const { return comparator; }
+
    [[nodiscard]] std::string toString() const override;
    static constexpr Kind KIND = Kind::COMPARISON;
    [[nodiscard]] Kind kind() const override { return KIND; }
