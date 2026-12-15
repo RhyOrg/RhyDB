@@ -225,6 +225,7 @@ precedence.
 | `reference(reference_name, reference_type := 'nucleotide')`   | The sequence of `reference_genomes` with this name and type, as a one-column table `sequence` |
 | `lineageEdges(lineages, aliases)`, `lineageEdgesWithRecombinants(lineages, aliases)`, `lineageEdgesWithContainedRecombinants(lineages, aliases)` | The graph of a lineage system as an edge table, see [`cladeOf`](#cladeofedges-lineagename-and-lineage-edges) |
 | `cladeOf(edges, lineageName)` | The lineages reachable from `lineageName` in such a graph, see [`cladeOf`](#cladeofedges-lineagename-and-lineage-edges) |
+| `groupBy(input, by, aggs)` | Another name for `group(input, by, aggs)` |
 
 ```
 data.filter(sequence_text.in(reference('main')))
