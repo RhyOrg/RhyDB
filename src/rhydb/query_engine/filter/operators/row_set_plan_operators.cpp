@@ -23,7 +23,10 @@ RowSetLeafScan<SymbolType>::RowSetLeafScan(
    storage::column::RowLayout row_layout
 )
     : Operator(std::move(row_layout)),
-      leaf(std::move(leaf)) {}
+      leaf(std::move(leaf)),
+      rows(Bitmap::fromChunks(this->row_layout.numChunks(), [this](size_t chunk_id) {
+         return this->leaf.evaluate(static_cast<uint16_t>(chunk_id));
+      })) {}
 
 template <typename SymbolType>
 RowSetLeafScan<SymbolType>::~RowSetLeafScan() noexcept = default;
@@ -32,8 +35,8 @@ template <typename SymbolType>
 roaring_util::CopyOnWriteContainer RowSetLeafScan<SymbolType>::evaluateChunk(
    uint16_t chunk_id
 ) const {
-   EVOBENCH_SCOPE("RowSetLeafScan", "evaluateChunk");
-   return leaf.evaluate(chunk_id);
+   // A copy, so that a container owned by `rows` is cloned instead of borrowed
+   return rows.containerAt(chunk_id);
 }
 
 template <typename SymbolType>

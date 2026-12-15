@@ -4,21 +4,25 @@
 #include <memory>
 #include <string>
 
+#include "rhydb/common/bitmap.h"
 #include "rhydb/query_engine/filter/operators/operator.h"
 #include "rhydb/query_engine/filter/operators/selection.h"
 #include "rhydb/storage/column/row_layout.h"
 #include "rhydb/storage/sequence/row_set_plan.h"
 
-/// The translation of a sequence storage `RowSetPlan` into filter operators. The leaves stay lazy:
-/// they call back into storage chunk by chunk, so the chunks a query never evaluates are never
-/// computed. A leaf owns the chunks it reads (`storage::sequence::ChunkGroup`).
+/// The translation of a sequence storage `RowSetPlan` into filter operators. The expensive leaves
+/// stay lazy: they call back into storage chunk by chunk, so the chunks a query never evaluates are
+/// never computed. A leaf owns the chunks it reads (`storage::sequence::ChunkGroup`).
 namespace rhydb::query_engine::filter::operators {
 
-/// Evaluates a leaf chunk by chunk. For the cheap leaves, whose rows storage can hand out as views
-/// of its indexes.
+/// The rows of a cheap leaf, whose rows storage hands out as views of its indexes. They are
+/// collected for all chunks up front, which costs no more than evaluating them chunk by chunk and
+/// keeps the evaluation of a chunk a lookup. The leaf is kept, as it owns the chunks the views
+/// borrow.
 template <typename SymbolType>
 class RowSetLeafScan : public Operator {
    storage::sequence::RowSetLeaf<SymbolType> leaf;
+   Bitmap rows;
 
   public:
    RowSetLeafScan(
