@@ -7,7 +7,7 @@
 #include "rhydb/common/bitmap.h"
 #include "rhydb/common/nucleotide_symbols.h"
 #include "rhydb/query_engine/filter/operators/bitmap_producer.h"
-#include "rhydb/query_engine/filter/operators/is_in_covered_region.h"
+#include "rhydb/query_engine/filter/operators/row_set_plan_operators.h"
 #include "rhydb/storage/column/int_column.h"
 #include "rhydb/storage/sequence/sequence_chunk.h"
 
@@ -16,14 +16,15 @@ using rhydb::Nucleotide;
 using rhydb::query_engine::filter::operators::BitmapProducer;
 using rhydb::query_engine::filter::operators::Comparator;
 using rhydb::query_engine::filter::operators::CompareToValueSelection;
-using IsInCoveredRegion =
-   rhydb::query_engine::filter::operators::IsInCoveredRegion<rhydb::Nucleotide>;
 using rhydb::query_engine::filter::operators::Operator;
 using rhydb::query_engine::filter::operators::Predicate;
+using RowSetLeafPredicate = rhydb::query_engine::filter::operators::RowSetLeafPredicate<Nucleotide>;
 using rhydb::query_engine::filter::operators::Selection;
 using rhydb::storage::column::ColumnMetadata;
 using rhydb::storage::column::Int32Column;
 using rhydb::storage::column::RowLayout;
+using ChunkGroup = rhydb::storage::sequence::ChunkGroup<Nucleotide>;
+using RowSetLeaf = rhydb::storage::sequence::RowSetLeaf<Nucleotide>;
 using SequenceChunk = rhydb::storage::sequence::SequenceChunk<Nucleotide>;
 using SequenceChunkBuilder = rhydb::storage::sequence::SequenceChunkBuilder<Nucleotide>;
 using SequenceReference = rhydb::storage::sequence::SequenceReference<Nucleotide>;
@@ -256,19 +257,23 @@ TEST(OperatorSelection, bulkPredicateWithLargeChildReturnsCorrectValues) {
          rhydb::Coverage{.start = 0, .end = 5, .missing_positions = missing_positions}, {}
       );
    }
-   const std::vector<std::shared_ptr<const SequenceChunk>> chunks{
-      std::make_shared<const SequenceChunk>(std::move(chunk_builder).finish()),
+   const RowSetLeaf covered_rows{
+      .kind = RowSetLeaf::Kind::COVERED_ROWS,
+      .chunks =
+         std::make_shared<const ChunkGroup>(std::vector<std::shared_ptr<const SequenceChunk>>{
+            std::make_shared<const SequenceChunk>(std::move(chunk_builder).finish()),
+         }),
+      .position = 2,
+      .symbols = {},
    };
 
    std::vector<std::unique_ptr<Predicate>> predicates;
    predicates.push_back(
       std::make_unique<CompareToValueSelection<Int32Column>>(test_column, Comparator::LESS, 50)
    );
-   predicates.push_back(
-      std::make_unique<IsInCoveredRegion>(chunks, 2, IsInCoveredRegion::Comparator::IS_COVERED)
-   );
+   predicates.push_back(std::make_unique<RowSetLeafPredicate>(covered_rows));
 
-   // IsInCoveredRegion evaluates chunks in bulk, so with a child this large Selection may
+   // The covered rows predicate evaluates chunks in bulk, so with a child this large Selection may
    // intersect the child with the predicate's whole chunk.
    const roaring::Roaring child_bitmap = rangeBitmap(5, 80);
    std::unique_ptr<Operator> child =

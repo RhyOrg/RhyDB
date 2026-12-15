@@ -172,12 +172,39 @@ the missing symbol everywhere for them); callers that distinguish them consult
 
 The column-level operations call them chunk by chunk, each against the chunk's local reference:
 the mutations operator sums `addSymbolCounts` over the chunks of the filter, the `seq.at(p)`
-dimension index of the bitmap aggregation calls `groupRowsBySymbolAt`, `IsInCoveredRegion` uses
-`coveredRows`, mutation profiles reconstruct single rows, and the table scan reconstructs the texts
-of the scanned rows per chunk. Symbol filters assemble their row sets from `storedSymbolsAt` views
-(`SequenceColumn::storedRowsWithSymbolsAt`) if all chunks agree on whether their reference symbol at
-the position is in the set; otherwise the `HasSymbolInSet` predicate evaluates `rowsWithSymbolsAt`
-per chunk.
+dimension index of the bitmap aggregation calls `groupRowsBySymbolAt`, mutation profiles
+reconstruct single rows, and the table scan reconstructs the texts of the scanned rows per chunk.
+
+### Row set plans
+
+Symbol filters (`SymbolInSet`) do not read the indexes themselves. The column describes the
+selected rows as a `RowSetPlan` (`row_set_plan.h`, `SequenceColumn::planSymbolsAt`) from the chunks'
+metadata alone, and the query engine translates the plan into its filter operators
+(`compileRowSetPlan`). A plan is set algebra (union, difference) over leaves that storage evaluates
+one chunk at a time, each restricted to a `ChunkGroup`, which holds the chunks it reads. The query
+engine collects the views of the cheap leaves for all chunks when compiling and evaluates the
+coverage scans lazily, only for the chunks a query evaluates:
+
+| Leaf | Rows | Evaluated by |
+|------|------|--------------|
+| `ALL_ROWS` | every row | a range |
+| `NULL_ROWS` | the rows without a sequence | a view of the null rows |
+| `STORED_ROWS_WITH(p, S)` | the rows storing a symbol of `S` at `p` | views from `storedSymbolsAt` |
+| `COVERED_ROWS(p)` | the rows covering `p` | `coveredRows` (a scan) |
+
+Only whether the chunk's reference symbol at `p` is in the queried set varies between chunks, so
+the chunks are split into at most two groups, each with one of these plans (`¬S` is the complement
+of `S`):
+
+| reference in `S` | missing in `S` | plan |
+|------------------|----------------|------|
+| no | no | `STORED_ROWS_WITH(p, S)` |
+| no | yes | `(ALL_ROWS − COVERED_ROWS(p)) ∪ STORED_ROWS_WITH(p, S)` |
+| yes | no | `COVERED_ROWS(p) − STORED_ROWS_WITH(p, ¬S)` |
+| yes | yes | `ALL_ROWS − STORED_ROWS_WITH(p, ¬S)` |
+
+The plans with `ALL_ROWS` contain the null rows, the others do not; `NULL_ROWS` is subtracted or
+added so that the null rows are selected exactly if the filter asks for them.
 
 ## Sequence Column
 

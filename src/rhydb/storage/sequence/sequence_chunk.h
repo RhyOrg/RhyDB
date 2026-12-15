@@ -145,6 +145,15 @@ class SymbolSet {
    }
 
    [[nodiscard]] bool empty() const { return mask == 0; }
+
+   /// The symbols of `SymbolType` that are not in this set
+   [[nodiscard]] SymbolSet complement() const {
+      constexpr uint32_t ALL_SYMBOLS =
+         SymbolType::COUNT == 32 ? ~uint32_t{0} : (uint32_t{1} << SymbolType::COUNT) - 1;
+      SymbolSet result;
+      result.mask = ALL_SYMBOLS & ~mask;
+      return result;
+   }
 };
 
 /// The rows of one 2^16-row chunk of a sequence column: an immutable, self-contained value.
