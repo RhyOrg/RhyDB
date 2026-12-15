@@ -380,6 +380,40 @@ RoaringContainer operator|(RoaringContainerView lhs, RoaringContainerView rhs) {
    return ContainerAccess::adopt(result, typecode);
 }
 
+void orIntoBitset(RoaringContainerView view, std::span<uint64_t, BITSET_CONTAINER_WORDS> words) {
+   if (view.empty()) {
+      return;
+   }
+   const auto container = ContainerAccess::header(view);
+   switch (container.getTypecode()) {
+      case BITSET_CONTAINER_TYPE: {
+         const auto* bitset =
+            static_cast<const roaring::internal::bitset_container_t*>(container.get());
+         for (size_t word = 0; word < BITSET_CONTAINER_WORDS; ++word) {
+            words[word] |= bitset->words[word];
+         }
+         return;
+      }
+      case ARRAY_CONTAINER_TYPE: {
+         const auto* array =
+            static_cast<const roaring::internal::array_container_t*>(container.get());
+         roaring::internal::bitset_set_list(
+            words.data(), array->array, static_cast<uint64_t>(array->cardinality)
+         );
+         return;
+      }
+      case RUN_CONTAINER_TYPE: {
+         const auto* run = static_cast<const roaring::internal::run_container_t*>(container.get());
+         for (const auto& range : std::span{run->runs, static_cast<size_t>(run->n_runs)}) {
+            roaring::internal::bitset_set_lenrange(words.data(), range.value, range.length);
+         }
+         return;
+      }
+      default:
+         detail::unreachableTypecode(container.getTypecode());
+   }
+}
+
 RoaringContainer complement(RoaringContainerView view, uint32_t universe_size) {
    RHYDB_ASSERT_LE(universe_size, uint32_t{1} << 16);
    if (view.empty()) {
