@@ -76,7 +76,10 @@ Table table(std::vector<std::pair<std::string, std::shared_ptr<arrow::Array>>> c
       values.emplace_back(std::move(array));
    }
    const auto length = values.front().length();
-   return {arrow::schema(fields), arrow::compute::ExecBatch(std::move(values), length)};
+   return {
+      .schema = arrow::schema(fields),
+      .batch = arrow::compute::ExecBatch(std::move(values), length),
+   };
 }
 
 const std::vector<std::optional<std::string>> NASTY_STRINGS = {
@@ -147,48 +150,70 @@ Table metadata() {
 Table sequences(const std::string& prefix) {
    using Strings = std::vector<std::optional<std::string>>;
    return table({
-      {"primaryKey",
-       column<arrow::LargeStringBuilder>(arrow::large_utf8(), Strings{"a\"b", std::nullopt, "k"})},
-      {prefix + "L",
-       column<arrow::LargeStringBuilder>(
-          arrow::large_utf8(), Strings{"AC", std::nullopt, std::nullopt}
-       )},
-      {prefix + "S",
-       column<arrow::LargeStringBuilder>(arrow::large_utf8(), Strings{std::nullopt, "GG", "T"})},
+      {
+         "primaryKey",
+         column<arrow::LargeStringBuilder>(arrow::large_utf8(), Strings{"a\"b", std::nullopt, "k"}),
+      },
+      {
+         prefix + "L",
+         column<arrow::LargeStringBuilder>(
+            arrow::large_utf8(), Strings{"AC", std::nullopt, std::nullopt}
+         ),
+      },
+      {
+         prefix + "S",
+         column<arrow::LargeStringBuilder>(arrow::large_utf8(), Strings{std::nullopt, "GG", "T"}),
+      },
    });
 }
 
 Table mutations() {
    return table({
-      {"mutationFrom",
-       column<arrow::LargeStringBuilder>(
-          arrow::large_utf8(), std::vector<std::optional<std::string>>{"A", "C"}
-       )},
-      {"position",
-       column<arrow::Int32Builder>(arrow::int32(), std::vector<std::optional<int32_t>>{12, 7})},
-      {"mutationTo",
-       column<arrow::LargeStringBuilder>(
-          arrow::large_utf8(), std::vector<std::optional<std::string>>{"T", "-"}
-       )},
-      {"sequenceName",
-       column<arrow::LargeStringBuilder>(
-          arrow::large_utf8(), std::vector<std::optional<std::string>>{"L", "S"}
-       )},
-      {"count",
-       column<arrow::Int64Builder>(arrow::int64(), std::vector<std::optional<int64_t>>{3, 1})},
-      {"coverage",
-       column<arrow::Int64Builder>(arrow::int64(), std::vector<std::optional<int64_t>>{4, 3})},
-      {"proportion",
-       column<arrow::DoubleBuilder>(
-          arrow::float64(), std::vector<std::optional<double>>{0.75, 1.0 / 3}
-       )},
+      {
+         "mutationFrom",
+         column<arrow::LargeStringBuilder>(
+            arrow::large_utf8(), std::vector<std::optional<std::string>>{"A", "C"}
+         ),
+      },
+      {
+         "position",
+         column<arrow::Int32Builder>(arrow::int32(), std::vector<std::optional<int32_t>>{12, 7}),
+      },
+      {
+         "mutationTo",
+         column<arrow::LargeStringBuilder>(
+            arrow::large_utf8(), std::vector<std::optional<std::string>>{"T", "-"}
+         ),
+      },
+      {
+         "sequenceName",
+         column<arrow::LargeStringBuilder>(
+            arrow::large_utf8(), std::vector<std::optional<std::string>>{"L", "S"}
+         ),
+      },
+      {
+         "count",
+         column<arrow::Int64Builder>(arrow::int64(), std::vector<std::optional<int64_t>>{3, 1}),
+      },
+      {
+         "coverage",
+         column<arrow::Int64Builder>(arrow::int64(), std::vector<std::optional<int64_t>>{4, 3}),
+      },
+      {
+         "proportion",
+         column<arrow::DoubleBuilder>(
+            arrow::float64(), std::vector<std::optional<double>>{0.75, 1.0 / 3}
+         ),
+      },
    });
 }
 
 LapisSchema lapisSchema(const Table& data) {
    LapisSchema schema;
    for (const auto& field : data.schema->fields()) {
-      schema.metadata.push_back({field->name(), rhydb_app::lapis::FieldType::STRING});
+      schema.metadata.push_back(
+         {.name = field->name(), .type = rhydb_app::lapis::FieldType::STRING}
+      );
    }
    schema.nucleotide_sequences = {"L", "S"};
    schema.genes = {"S"};
@@ -240,12 +265,14 @@ TEST(LapisBatchOutput, metadataEqualsTheRowPathInEveryFormat) {
       {LapisRequest{.endpoint = Endpoint::DETAILS, .data_format = "tsv-escaped"}, ""},
       {LapisRequest{.endpoint = Endpoint::DETAILS}, "text/tab-separated-values;headers=false"},
       // Requested fields in another order than the result's, and one the result lacks
-      {LapisRequest{
-          .endpoint = Endpoint::DETAILS,
-          .fields = {"date", "text", "missing", "primaryKey"},
-          .data_format = "csv",
-       },
-       ""},
+      {
+         LapisRequest{
+            .endpoint = Endpoint::DETAILS,
+            .fields = {"date", "text", "missing", "primaryKey"},
+            .data_format = "csv",
+         },
+         "",
+      },
       {LapisRequest{.endpoint = Endpoint::AGGREGATED, .fields = {"text", "int"}}, "text/csv"},
       {LapisRequest{.endpoint = Endpoint::AGGREGATED, .fields = {"text", "int"}}, ""},
    };
@@ -277,7 +304,9 @@ TEST(LapisBatchOutput, sequencesInEveryFormat) {
       // Two batches, to cover the separators between them
       EXPECT_EQ(viaBatches(request, "", data, 2), fasta + fasta);
       request.sequences_format = SequencesFormat::JSON;
-      EXPECT_EQ(viaBatches(request, "", data, 2), "[" + records + "," + records + "]");
+      const std::string array =
+         std::string{"["}.append(records).append(",").append(records).append("]");
+      EXPECT_EQ(viaBatches(request, "", data, 2), array);
       request.sequences_format = SequencesFormat::NDJSON;
       EXPECT_EQ(viaBatches(request, "", data, 2), lines + lines);
    }
@@ -317,8 +346,10 @@ TEST(LapisBatchOutput, mutationsAreAssembledAsInTheRowPath) {
 
 TEST(LapisBatchOutput, unsupportedColumnTypesAreAnError) {
    const auto data = table({
-      {"small",
-       column<arrow::Int16Builder>(arrow::int16(), std::vector<std::optional<int16_t>>{1})},
+      {
+         "small",
+         column<arrow::Int16Builder>(arrow::int16(), std::vector<std::optional<int16_t>>{1}),
+      },
    });
    const LapisRequest request{.endpoint = Endpoint::DETAILS};
    const auto schema = lapisSchema(data);
@@ -327,7 +358,7 @@ TEST(LapisBatchOutput, unsupportedColumnTypesAreAnError) {
    EXPECT_FALSE(writer.writeBatch(data.batch, *data.schema).ok());
 }
 
-#if defined(__has_feature)
+#ifdef __has_feature
 #if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
 #define LAPIS_TEST_SANITIZED
 #endif

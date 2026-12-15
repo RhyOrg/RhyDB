@@ -161,7 +161,8 @@ class EncodingStream : public std::ostream {
 void sendNotFound(
    Poco::Net::HTTPServerRequest& request,
    Poco::Net::HTTPServerResponse& response,
-   const std::string& instance_name
+   const std::string& instance_name,
+   const std::string& path_prefix = ""  // "/<table>" when routed under a table prefix
 );
 
 /// A LAPIS error response. Drops body headers set for a result that could not be sent.

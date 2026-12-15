@@ -16,13 +16,13 @@ LapisSchema testSchema() {
       .primary_key = "primaryKey",
       .metadata =
          {
-            {"primaryKey", FieldType::STRING},
-            {"date", FieldType::DATE},
-            {"country", FieldType::STRING},
-            {"pangoLineage", FieldType::STRING, true},
-            {"age", FieldType::INT},
-            {"qc_value", FieldType::FLOAT},
-            {"test_boolean_column", FieldType::BOOLEAN},
+            {.name = "primaryKey", .type = FieldType::STRING},
+            {.name = "date", .type = FieldType::DATE},
+            {.name = "country", .type = FieldType::STRING},
+            {.name = "pangoLineage", .type = FieldType::STRING, .is_lineage = true},
+            {.name = "age", .type = FieldType::INT},
+            {.name = "qc_value", .type = FieldType::FLOAT},
+            {.name = "test_boolean_column", .type = FieldType::BOOLEAN},
          },
       .nucleotide_sequences = {"main"},
       .genes = {"S", "ORF1a"},
@@ -48,7 +48,10 @@ TEST(LapisQuery, aggregatedWithFieldsOrderLimitOffset) {
    EXPECT_EQ(
       translate(
          Endpoint::AGGREGATED,
-         {{"fields", {"COUNTRY,date"}}, {"orderBy", {"date:descending", "country"}}, {"limit", {"100"}}, {"offset", {"50"}}}
+         {{"fields", {"COUNTRY,date"}},
+          {"orderBy", {"date:descending", "country"}},
+          {"limit", {"100"}},
+          {"offset", {"50"}}}
       ),
       R"("data".filter(true).group(by:={"country", "date"}, aggs:={"count":=count()}).order(by:={"date".desc(), "country"}).offset(50).limit(100))"
    );
@@ -68,13 +71,15 @@ TEST(LapisQuery, filtersOfEveryType) {
           {"country.regex", {"^S"}},
           {"age.isNull", {"false"}}}
       ),
-      R"("data".filter(("country" = 'Côte d''Ivoire') && "date".between('2021-03-31'::date, '2022-06-03'::date) && ("age" = 42) && "qc_value" >= 0.5 && ("test_boolean_column" = true) && ("pangoLineage".lineage('B.1.1.7', includeSublineages:=true) || "pangoLineage".lineage('A', includeSublineages:=false)) && ("country".like('^S')) && isNotNull("age")).group(by:={}, aggs:={"count":=count()}))"
+      R"("data".filter(("country" = 'Côte d''Ivoire') && "date".between('2021-03-31'::date, '2022-06-03'::date) && ("age" = 42) && "qc_value" >= 0.5 && ("test_boolean_column" = true) && ("pangoLineage".in(cladeOf(lineageEdges("pangoLineage", "pangoLineage_aliases"), 'B.1.1.7')) || "pangoLineage".lineageFromTables('A', "pangoLineage", "pangoLineage_aliases", includeSublineages:=false)) && ("country".like('^S')) && isNotNull("age")).group(by:={}, aggs:={"count":=count()}))"
    );
 }
 
 TEST(LapisQuery, nullAndExactDate) {
    EXPECT_EQ(
-      translate(Endpoint::DETAILS, {{"date", {"2021-01-01", std::nullopt}}, {"fields", {"primaryKey"}}}),
+      translate(
+         Endpoint::DETAILS, {{"date", {"2021-01-01", std::nullopt}}, {"fields", {"primaryKey"}}}
+      ),
       R"("data".filter(("date".between('2021-01-01'::date, '2021-01-01'::date) || isNull("date"))).project({"primaryKey"}))"
    );
 }
@@ -124,9 +129,14 @@ TEST(LapisQuery, rejectsBadRequests) {
    EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"unknownField", {"x"}}}), LapisBadRequest);
    EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"dateFrom", {"xx"}}}), LapisBadRequest);
    EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"age", {"abc"}}}), LapisBadRequest);
-   EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"date", {"2021-01-01"}}, {"dateTo", {"2021-01-01"}}}), LapisBadRequest);
+   EXPECT_THROW(
+      translate(Endpoint::AGGREGATED, {{"date", {"2021-01-01"}}, {"dateTo", {"2021-01-01"}}}),
+      LapisBadRequest
+   );
    EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"pangoLineage", {"B.1."}}}), LapisBadRequest);
-   EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"aminoAcidMutations", {"X:1A"}}}), LapisBadRequest);
+   EXPECT_THROW(
+      translate(Endpoint::AGGREGATED, {{"aminoAcidMutations", {"X:1A"}}}), LapisBadRequest
+   );
    EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"variantQuery", {"A123T"}}}), LapisBadRequest);
 }
 
@@ -141,7 +151,8 @@ TEST(LapisQuery, advancedQuerySubsetUsedByLoculus) {
    EXPECT_EQ(
       translate(
          Endpoint::AGGREGATED,
-         {{"advancedQuery", {"(country.regex='(?i)swi' or primaryKey.regex='(?i)key') and !isNull(age)"}}}
+         {{"advancedQuery",
+           {"(country.regex='(?i)swi' or primaryKey.regex='(?i)key') and !isNull(age)"}}}
       ),
       R"("data".filter(((("country".like('(?i)swi')) || ("primaryKey".like('(?i)key'))) && !(isNull("age")))).group(by:={}, aggs:={"count":=count()}))"
    );
@@ -151,17 +162,24 @@ TEST(LapisQuery, advancedQueryPrecedenceAndSequenceLeaves) {
    EXPECT_EQ(
       translate(
          Endpoint::AGGREGATED,
-         {{"advancedQuery", {"NOT age>=50 AND test_boolean_column=true | [2-of: 241T, S:501Y, ins_123:A]"}}}
+         {{"advancedQuery",
+           {"NOT age>=50 AND test_boolean_column=true | [2-of: 241T, S:501Y, ins_123:A]"}}}
       ),
       R"("data".filter(((!("age" >= 50) && ("test_boolean_column" = true)) || nOf(2, {nucleotideEquals(position:=241, symbol:='T', sequenceName:='main'), aminoAcidEquals(position:=501, symbol:='Y', sequenceName:='S'), insertionContains(position:=123, value:='A', sequenceName:='main')}))).group(by:={}, aggs:={"count":=count()}))"
    );
-   EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"advancedQuery", {"(country=x"}}}), LapisBadRequest);
+   EXPECT_THROW(
+      translate(Endpoint::AGGREGATED, {{"advancedQuery", {"(country=x"}}}), LapisBadRequest
+   );
 }
 
 TEST(LapisQuery, advancedQueryMaybeOnlyWrapsMutations) {
    EXPECT_NO_THROW(translate(Endpoint::AGGREGATED, {{"advancedQuery", {"MAYBE(S:501Y)"}}}));
-   for (const auto* query : {"MAYBE(country=x)", "MAYBE(country.regex='x')", "MAYBE(date>=2021-01-01)",
-                             "MAYBE(isNull(age))"}) {
+   for (const auto* query : {
+           "MAYBE(country=x)",
+           "MAYBE(country.regex='x')",
+           "MAYBE(date>=2021-01-01)",
+           "MAYBE(isNull(age))",
+        }) {
       EXPECT_THROW(translate(Endpoint::AGGREGATED, {{"advancedQuery", {query}}}), LapisBadRequest)
          << query;
    }
@@ -171,7 +189,10 @@ TEST(LapisQuery, sequencesProjectHeaderFieldsAndSequenceColumns) {
    const auto schema = testSchema();
    const auto request = parseRequest(
       Endpoint::UNALIGNED_NUCLEOTIDE_SEQUENCES,
-      {{"fastaHeaderTemplate", {"{primaryKey}|{COUNTRY}"}}, {"limit", {"2"}}},
+      {
+         {.key = "fastaHeaderTemplate", .values = {"{primaryKey}|{COUNTRY}"}},
+         {.key = "limit", .values = {"2"}},
+      },
       schema
    );
    EXPECT_EQ(
@@ -184,14 +205,13 @@ TEST(LapisQuery, sequencesProjectHeaderFieldsAndSequenceColumns) {
    );
    EXPECT_THROW(
       parseRequest(
-         Endpoint::ALIGNED_AMINO_ACID_SEQUENCES,
-         {{"fastaHeaderTemplate", {"{.segment}"}}},
-         schema
+         Endpoint::ALIGNED_AMINO_ACID_SEQUENCES, {{"fastaHeaderTemplate", {"{.segment}"}}}, schema
       ),
       LapisBadRequest
    );
 }
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST(LapisQuery, boundsHostileInput) {
    const auto many = [](const std::string& unit, size_t count) {
       std::string result;
@@ -217,7 +237,9 @@ TEST(LapisQuery, boundsHostileInput) {
       Endpoint::AGGREGATED, {{"advancedQuery", {many("(", 50) + "age=1" + many(")", 50)}}}
    ));
    EXPECT_THROW(
-      translate(Endpoint::AGGREGATED, {{"nucleotideMutations", {"MAYBE(" + many("A", 200000) + ")"}}}),
+      translate(
+         Endpoint::AGGREGATED, {{"nucleotideMutations", {"MAYBE(" + many("A", 200000) + ")"}}}
+      ),
       LapisBadRequest
    );
    EXPECT_THROW(
@@ -250,4 +272,53 @@ TEST(LapisQuery, fastaPlaceholders) {
    EXPECT_EQ(placeholders[0].offset, 1);
    EXPECT_EQ(placeholders[1].name, "b{c");
    EXPECT_EQ(placeholders[1].length, 5);
+}
+
+// A table other than `data` (here with a hyphenated name, as Loculus organism keys) has prefixed
+// lineage tables: the filter names them explicitly instead of using `lineage(...)`.
+TEST(LapisQuery, lineageFiltersOfAPrefixedTable) {
+   const LapisSchema schema{
+      .table = "ebola-sudan",
+      .primary_key = "accession",
+      .metadata =
+         {
+            {.name = "accession", .type = FieldType::STRING},
+            {
+               .name = "lineage",
+               .type = FieldType::STRING,
+               .is_lineage = true,
+               .lineage_table = "ebola-sudan_lineage",
+            },
+         },
+      .nucleotide_sequences = {"main"},
+      .genes = {},
+   };
+   const auto query = toSaneQl(
+      parseRequest(
+         Endpoint::AGGREGATED, {{.key = "lineage", .values = {"B.1*", "A", "C.*"}}}, schema
+      ),
+      schema
+   );
+   EXPECT_EQ(
+      query,
+      R"("ebola-sudan".filter(("lineage".in(cladeOf(lineageEdges("ebola-sudan_lineage", "ebola-sudan_lineage_aliases"), 'B.1')) || "lineage".lineageFromTables('A', "ebola-sudan_lineage", "ebola-sudan_lineage_aliases", includeSublineages:=false) || "lineage".in(cladeOf(lineageEdges("ebola-sudan_lineage", "ebola-sudan_lineage_aliases"), 'C')))).group(by:={}, aggs:={"count":=count()}))"
+   );
+}
+
+TEST(LapisQuery, quotesHyphenatedTableNames) {
+   const LapisSchema schema{
+      .table = "cchf-multi-ref",
+      .primary_key = "accession",
+      .metadata = {{.name = "accession", .type = FieldType::STRING}},
+      .nucleotide_sequences = {"L", "M", "S"},
+      .genes = {"RdRp"},
+   };
+   EXPECT_EQ(
+      toSaneQl(parseRequest(Endpoint::DETAILS, {{"accession", {"x"}}}, schema), schema),
+      R"("cchf-multi-ref".filter(("accession" = 'x')).project({"accession"}))"
+   );
+   EXPECT_EQ(
+      toSaneQl(parseRequest(Endpoint::NUCLEOTIDE_INSERTIONS, {}, schema), schema),
+      R"("cchf-multi-ref".filter(true).insertions())"
+   );
 }

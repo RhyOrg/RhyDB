@@ -37,7 +37,7 @@ ResultCache::Flight::~Flight() {
 void ResultCache::Flight::finish(std::shared_ptr<const Entry> entry) {
    done = true;
    {
-      const std::lock_guard lock(cache.in_flight_mutex);
+      const std::scoped_lock lock(cache.in_flight_mutex);
       cache.in_flight.erase(key);
    }
    promise.set_value(std::move(entry));
@@ -82,7 +82,7 @@ ResultCache::Shard& ResultCache::shardFor(std::string_view key) {
 
 std::shared_ptr<const ResultCache::Entry> ResultCache::find(const std::string& key) {
    auto& shard = shardFor(key);
-   const std::lock_guard lock(shard.mutex);
+   const std::scoped_lock lock(shard.mutex);
    const auto iter = shard.index.find(key);
    if (iter == shard.index.end()) {
       return nullptr;
@@ -98,7 +98,7 @@ std::shared_ptr<const ResultCache::Entry> ResultCache::insert(const std::string&
    }
    auto shared = std::make_shared<const Entry>(std::move(entry));
    auto& shard = shardFor(key);
-   const std::lock_guard lock(shard.mutex);
+   const std::scoped_lock lock(shard.mutex);
    auto remove = [&](decltype(Shard::lru)::iterator iter) {
       const size_t removed =
          iter->second->payload.size() + iter->first.size() + ENTRY_OVERHEAD_BYTES;
@@ -138,7 +138,7 @@ ResultCache::Lookup ResultCache::lookup(const std::string& key) {
    }
    std::shared_future<std::shared_ptr<const Entry>> pending;
    {
-      const std::lock_guard lock(in_flight_mutex);
+      const std::scoped_lock lock(in_flight_mutex);
       if (auto entry = find(key)) {  // completed meanwhile
          return hit(std::move(entry));
       }

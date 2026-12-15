@@ -36,6 +36,10 @@ struct MetadataField {
    std::string name;
    FieldType type;
    bool is_lineage = false;
+   /// The lineage relation table of a lineage column (its alias table is
+   /// `<lineage_table>_aliases`). Preprocessing names it after the column, prefixed with `<table>_`
+   /// for a table other than `data`. Empty means the unprefixed column name.
+   std::string lineage_table;
 };
 
 struct LapisSchema {
@@ -75,7 +79,7 @@ enum class SequencesFormat { FASTA, JSON, NDJSON };
 /// What the request carries outside its parameters.
 struct RequestContext {
    std::optional<std::string> route_sequence;  // `/sample/<endpoint>/<segment or gene>`
-   std::string accept;                          // Accept header
+   std::string accept;                         // Accept header
 };
 
 struct OrderBy {
@@ -85,25 +89,25 @@ struct OrderBy {
 
 struct LapisRequest {
    Endpoint endpoint;
-   std::string filter;                    // SaneQL predicate
-   std::vector<std::string> fields;       // as requested (canonical names)
-   std::vector<OrderBy> order_by;         // as requested
+   std::string filter;               // SaneQL predicate
+   std::vector<std::string> fields;  // as requested (canonical names)
+   std::vector<OrderBy> order_by;    // as requested
    std::optional<int> limit;
    std::optional<int> offset;
    std::optional<double> min_proportion;  // mutations only
    std::string data_format;               // lowercased dataFormat, "" if absent
    std::string compression;               // lowercased compression property, "" if absent
    bool download_as_file = false;
-   std::string download_file_basename;    // "" if absent
+   std::string download_file_basename;  // "" if absent
    // sequence endpoints only
    std::vector<std::string> sequence_names;  // segments or genes, without `unaligned_` prefix
    std::string fasta_header_template;
-   std::vector<std::string> header_fields;   // metadata fields used by the template
+   std::vector<std::string> header_fields;  // metadata fields used by the template
    SequencesFormat sequences_format = SequencesFormat::FASTA;
 };
 
 /// The `/sample/<name>` path segment of an endpoint.
-std::string endpointName(Endpoint endpoint);
+std::string_view endpointName(Endpoint endpoint);
 
 LapisRequest parseRequest(
    Endpoint endpoint,

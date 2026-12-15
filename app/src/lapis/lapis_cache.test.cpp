@@ -1,6 +1,7 @@
 #include "lapis/lapis_cache.h"
 
 #include <chrono>
+#include <cstddef>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -32,7 +33,7 @@ size_t cost(const std::string& key, const std::string& payload) {
 }  // namespace
 
 TEST(ResultCache, missThenHit) {
-   ResultCache cache{1024 * 1024};
+   ResultCache cache{size_t{1024} * 1024};
    EXPECT_FALSE(lookupOrStore(cache, "a", "payload"));
    EXPECT_TRUE(lookupOrStore(cache, "a", "payload"));
    EXPECT_FALSE(lookupOrStore(cache, "b", "other"));
@@ -61,7 +62,7 @@ TEST(ResultCache, evictsTheLeastRecentlyUsedEntryAtTheByteCap) {
 }
 
 TEST(ResultCache, rejectsOversizeEntries) {
-   ResultCache cache{1024 * 1024, 10};
+   ResultCache cache{size_t{1024} * 1024, 10};
    EXPECT_FALSE(lookupOrStore(cache, "a", std::string(11, 'x')));
    EXPECT_FALSE(lookupOrStore(cache, "a", std::string(11, 'x')));
    auto lookup = cache.lookup("b");
@@ -78,11 +79,12 @@ TEST(ResultCache, aZeroBudgetKeepsNothing) {
 }
 
 TEST(ResultCache, identicalConcurrentMissesAreComputedOnce) {
-   ResultCache cache{1024 * 1024};
+   ResultCache cache{size_t{1024} * 1024};
    auto leader = cache.lookup("k");
    ASSERT_NE(leader.flight, nullptr);
    std::vector<std::thread> waiters;
    std::atomic<int> hits{0};
+   waiters.reserve(4);
    for (int i = 0; i < 4; ++i) {
       waiters.emplace_back([&] {
          auto lookup = cache.lookup("k");
@@ -102,7 +104,7 @@ TEST(ResultCache, identicalConcurrentMissesAreComputedOnce) {
 }
 
 TEST(ResultCache, waitersComputeThemselvesWhenTheLeaderFails) {
-   ResultCache cache{1024 * 1024};
+   ResultCache cache{size_t{1024} * 1024};
    auto leader = std::make_unique<ResultCache::Lookup>(cache.lookup("k"));
    std::thread waiter([&] {
       const auto lookup = cache.lookup("k");

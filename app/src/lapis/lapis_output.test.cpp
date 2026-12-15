@@ -29,7 +29,6 @@ using rhydb_app::lapis::Endpoint;
 using rhydb_app::lapis::LapisRequest;
 using rhydb_app::lapis::LapisSchema;
 using rhydb_app::lapis::LapisWriter;
-using rhydb_app::lapis::OutputFormat;
 using rhydb_app::lapis::ResponseInfo;
 using rhydb_app::lapis::SequencesFormat;
 using Json = nlohmann::ordered_json;
@@ -40,7 +39,7 @@ const ResponseInfo INFO{
    .data_version = "1",
    .request_id = "id",
    .request_info = "at",
-   .rhydb_version = "v"
+   .rhydb_version = "v",
 };
 
 /// The rows as one Arrow batch: columns from the first row's keys, typed by their values.
@@ -142,10 +141,10 @@ std::string unzstd(const std::string& input) {
    std::unique_ptr<ZSTD_DCtx, size_t (*)(ZSTD_DCtx*)> context{ZSTD_createDCtx(), ZSTD_freeDCtx};
    std::string output;
    std::string chunk(ZSTD_DStreamOutSize(), '\0');
-   ZSTD_inBuffer in{input.data(), input.size(), 0};
-   while (in.pos < in.size) {
-      ZSTD_outBuffer out{chunk.data(), chunk.size(), 0};
-      EXPECT_EQ(ZSTD_isError(ZSTD_decompressStream(context.get(), &out, &in)), 0);
+   ZSTD_inBuffer input_buffer{.src = input.data(), .size = input.size(), .pos = 0};
+   while (input_buffer.pos < input_buffer.size) {
+      ZSTD_outBuffer out{.dst = chunk.data(), .size = chunk.size(), .pos = 0};
+      EXPECT_EQ(ZSTD_isError(ZSTD_decompressStream(context.get(), &out, &input_buffer)), 0);
       output.append(chunk.data(), out.pos);
    }
    return output;
@@ -154,7 +153,8 @@ std::string unzstd(const std::string& input) {
 LapisSchema schema(size_t segments = 1) {
    LapisSchema result;
    result.metadata = {
-      {"primaryKey", rhydb_app::lapis::FieldType::STRING}, {"age", rhydb_app::lapis::FieldType::INT}
+      {.name = "primaryKey", .type = rhydb_app::lapis::FieldType::STRING},
+      {.name = "age", .type = rhydb_app::lapis::FieldType::INT},
    };
    result.nucleotide_sequences =
       segments == 1 ? std::vector<std::string>{"main"} : std::vector<std::string>{"L", "S"};
@@ -172,7 +172,9 @@ const std::vector<Json> DETAILS_ROWS = {
 
 TEST(LapisOutput, csvQuotesLikeCommonsCsv) {
    const LapisRequest request{
-      .endpoint = Endpoint::DETAILS, .fields = {"a", "b"}, .data_format = "csv"
+      .endpoint = Endpoint::DETAILS,
+      .fields = {"a", "b"},
+      .data_format = "csv",
    };
    const std::vector<Json> rows = {
       Json{{"a", "x,y"}, {"b", nullptr}},
@@ -181,7 +183,9 @@ TEST(LapisOutput, csvQuotesLikeCommonsCsv) {
    };
    EXPECT_EQ(render(request, schema(), rows), "a,b\n\"x,y\",\n\"\",\"#c\"\n\"q\"\"\",1\n");
    LapisRequest escaped{
-      .endpoint = Endpoint::DETAILS, .fields = {"a"}, .data_format = "tsv-escaped"
+      .endpoint = Endpoint::DETAILS,
+      .fields = {"a"},
+      .data_format = "tsv-escaped",
    };
    EXPECT_EQ(render(escaped, schema(), {Json{{"a", "x\ty\nz"}}}), "a\nx\\ty\\nz\n");
    const LapisRequest no_headers{.endpoint = Endpoint::DETAILS, .fields = {"a"}};
@@ -212,15 +216,17 @@ TEST(LapisOutput, jsonTablesSpliceTheInfoAfterTheData) {
 
 TEST(LapisOutput, mutationsAndInsertionsAreAssembledPerRow) {
    const LapisRequest mutations{.endpoint = Endpoint::NUCLEOTIDE_MUTATIONS, .data_format = "tsv"};
-   const std::vector<Json> rows = {Json{
-      {"mutationFrom", "A"},
-      {"position", 12},
-      {"mutationTo", "T"},
-      {"sequenceName", "main"},
-      {"count", 3},
-      {"coverage", 4},
-      {"proportion", 0.75},
-   }};
+   const std::vector<Json> rows = {
+      Json{
+         {"mutationFrom", "A"},
+         {"position", 12},
+         {"mutationTo", "T"},
+         {"sequenceName", "main"},
+         {"count", 3},
+         {"coverage", 4},
+         {"proportion", 0.75},
+      },
+   };
    EXPECT_EQ(
       render(mutations, schema(), rows),
       "mutation\tcount\tcoverage\tproportion\tsequenceName\tmutationFrom\tmutationTo\tposition\n"
@@ -274,20 +280,23 @@ TEST(LapisOutput, encodedBodiesEqualOneShotCompression) {
       {LapisRequest{.endpoint = Endpoint::DETAILS}, "text/csv"},
       {LapisRequest{.endpoint = Endpoint::DETAILS, .data_format = "tsv"}, ""},
       {LapisRequest{.endpoint = Endpoint::DETAILS, .download_as_file = true}, ""},
-      {LapisRequest{
-          .endpoint = Endpoint::ALIGNED_NUCLEOTIDE_SEQUENCES,
-          .sequence_names = {"main"},
-          .fasta_header_template = "{primaryKey}",
-       },
-       ""},
+      {
+         LapisRequest{
+            .endpoint = Endpoint::ALIGNED_NUCLEOTIDE_SEQUENCES,
+            .sequence_names = {"main"},
+            .fasta_header_template = "{primaryKey}",
+         },
+         "",
+      },
    };
    std::vector<Json> rows;
+   rows.reserve(2000);
    for (int i = 0; i < 2000; ++i) {
       rows.push_back(
          Json{
             {"primaryKey", "key" + std::to_string(i)},
             {"age", i},
-            {"main", std::string(i % 97, 'A')}
+            {"main", std::string(i % 97, 'A')},
          }
       );
    }
@@ -306,6 +315,7 @@ TEST(LapisOutput, largeZstdBodiesAreCompressedAsAStream) {
       .fasta_header_template = "{primaryKey}",
    };
    std::vector<Json> rows;
+   rows.reserve(300);
    for (int i = 0; i < 300; ++i) {
       rows.push_back(
          Json{{"primaryKey", std::to_string(i)}, {"main", std::string(10000, "ACGT"[i % 4])}}
@@ -400,6 +410,7 @@ std::vector<std::pair<LapisRequest, std::string>> formatCases() {
 
 std::vector<Json> sequenceRows(int count, size_t length) {
    std::vector<Json> rows;
+   rows.reserve(count);
    for (int i = 0; i < count; ++i) {
       rows.push_back(
          Json{
@@ -412,16 +423,17 @@ std::vector<Json> sequenceRows(int count, size_t length) {
    return rows;
 }
 
-}  // namespace
-
 std::string label(const LapisRequest& request, const std::string& accept, Encoding encoding) {
    return rhydb_app::lapis::chooseOutput(request, accept).extension + "/" +
           std::to_string(static_cast<int>(request.sequences_format)) + "/" +
           std::to_string(static_cast<int>(encoding));
 }
 
+}  // namespace
+
 /// With flushes due at every write, each row reaches the network as soon as it is written, in
 /// every format and encoding: neither the encoder nor the response buffer holds it back.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST(LapisStreaming, everyDueFlushReachesTheNetwork) {
    const auto rows = sequenceRows(20, 300);
    for (const auto& [request, accept] : formatCases()) {
@@ -449,6 +461,7 @@ TEST(LapisStreaming, everyDueFlushReachesTheNetwork) {
 
 /// With the default interval, a result whose rows come at least 1 ms apart is first sent by row 50
 /// and then at least every 50 rows.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST(LapisStreaming, slowResultsAreSentAtTheDefaultInterval) {
    const int row_count = 120;
    const auto rows = sequenceRows(row_count, 300);
@@ -481,6 +494,7 @@ TEST(LapisStreaming, slowResultsAreSentAtTheDefaultInterval) {
 
 /// A result that is complete before the first flush is due is sent in one piece with
 /// Content-Length.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST(LapisStreaming, resultsCompleteBeforeTheFirstFlushKeepContentLength) {
    const auto rows = sequenceRows(3, 10);
    for (const auto& [request, accept] : formatCases()) {
