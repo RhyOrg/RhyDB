@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <ranges>
 #include <span>
 #include <string>
 #include <utility>
@@ -61,17 +62,24 @@ CopyOnWriteContainer RowSetLeaf<SymbolType>::evaluate(uint16_t chunk_id) const {
       case Kind::NULL_ROWS:
          return CopyOnWriteContainer{chunk->nullRows()};
       case Kind::STORED_ROWS_WITH: {
-         std::vector<RoaringContainerView> stored_in_set;
-         for (const auto& [symbol, rows] : storedSymbolsAt(*chunk, position)) {
-            if (symbols.contains(symbol)) {
-               stored_in_set.push_back(rows);
-            }
-         }
-         if (stored_in_set.empty()) {
+         // Read the vertical index directly, so that a single stored symbol, the common case, is
+         // handed out as a view without allocating
+         const auto& mutations = chunk->mutations();
+         const auto entries = mutations.entriesAtPosition(position);
+         const auto in_set = [&](const auto& entry) {
+            return symbols.contains(symbolOfId<SymbolType>(entry.symbol));
+         };
+         const auto count = std::ranges::count_if(entries, in_set);
+         if (count == 0) {
             return {};
          }
-         if (stored_in_set.size() == 1) {
-            return CopyOnWriteContainer{stored_in_set.front()};
+         if (count == 1) {
+            const auto& entry = *std::ranges::find_if(entries, in_set);
+            return CopyOnWriteContainer{mutations.container(entry)};
+         }
+         std::vector<RoaringContainerView> stored_in_set;
+         for (const auto& entry : entries | std::views::filter(in_set)) {
+            stored_in_set.push_back(mutations.container(entry));
          }
          return CopyOnWriteContainer{roaring_util::fastUnion(stored_in_set)};
       }
@@ -241,19 +249,30 @@ RowSetPlan<SymbolType> planSymbolsAt(
    SymbolSet<SymbolType> symbols,
    bool with_null_rows
 ) {
-   // Index 1 holds the chunks whose reference symbol at `position` is in `symbols`
-   std::array<std::vector<std::shared_ptr<const SequenceChunk<SymbolType>>>, 2> groups;
+   // Group 1 holds the chunks whose reference symbol at `position` is in `symbols`. The chunks are
+   // copied into a group only once its members are known, mostly all chunks at once.
+   std::vector<uint8_t> group_of_chunk(chunks.size());
    std::array<bool, 2> group_is_empty{true, true};
    std::array<bool, 2> group_has_null_rows{false, false};
-   for (auto& group : groups) {
-      group.resize(chunks.size());
-   }
    for (size_t chunk_id = 0; chunk_id < chunks.size(); ++chunk_id) {
-      const auto& chunk = chunks[chunk_id];
-      const size_t group = symbols.contains(chunk->reference().symbolAt(position)) ? 1 : 0;
-      groups.at(group)[chunk_id] = chunk;
+      const auto& chunk = *chunks[chunk_id];
+      const uint8_t group = symbols.contains(chunk.reference().symbolAt(position)) ? 1 : 0;
+      group_of_chunk[chunk_id] = group;
       group_is_empty.at(group) = false;
-      group_has_null_rows.at(group) = group_has_null_rows.at(group) || !chunk->nullRows().empty();
+      group_has_null_rows.at(group) = group_has_null_rows.at(group) || !chunk.nullRows().empty();
+   }
+   std::array<std::vector<std::shared_ptr<const SequenceChunk<SymbolType>>>, 2> groups;
+   for (size_t group = 0; group < groups.size(); ++group) {
+      if (group_is_empty.at(1 - group)) {
+         groups.at(group).assign(chunks.begin(), chunks.end());
+      } else if (!group_is_empty.at(group)) {
+         groups.at(group).resize(chunks.size());
+         for (size_t chunk_id = 0; chunk_id < chunks.size(); ++chunk_id) {
+            if (group_of_chunk[chunk_id] == group) {
+               groups.at(group)[chunk_id] = chunks[chunk_id];
+            }
+         }
+      }
    }
 
    std::vector<RowSetPlan<SymbolType>> group_plans;
