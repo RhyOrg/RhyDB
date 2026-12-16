@@ -44,6 +44,7 @@ class DataType : public std::enable_shared_from_this<DataType> {
       NUCLEOTIDE_SEQUENCE,
       ZSTD_COMPRESSED_STRING,
       BINARY,
+      TIMESTAMP,
    };
 
   private:
@@ -68,6 +69,7 @@ class DataType : public std::enable_shared_from_this<DataType> {
    static const DataTypePtr FLOAT;
    static const DataTypePtr ZSTD_COMPRESSED_STRING;
    static const DataTypePtr BINARY;
+   static const DataTypePtr TIMESTAMP;
 
    DataType(const DataType&) = delete;
    DataType& operator=(const DataType&) = delete;
@@ -243,6 +245,18 @@ class BinaryType final : public DataType {
    static constexpr Kind KIND = Kind::BINARY;
 };
 
+/// A point in time with microsecond resolution, in UTC. Only query results and expressions have
+/// this type; there are no columns of it.
+class TimestampType final : public DataType {
+   friend class DataType;
+
+   TimestampType()
+       : DataType(KIND) {}
+
+  public:
+   static constexpr Kind KIND = Kind::TIMESTAMP;
+};
+
 /// A column storing each distinct value of type `getValueType()` once in a sorted dictionary
 class DictionaryType final : public DataType {
    friend class DataType;
@@ -331,6 +345,7 @@ inline const DataTypePtr DataType::FLOAT = DataType::make<FloatType>();
 inline const DataTypePtr DataType::ZSTD_COMPRESSED_STRING =
    DataType::make<ZstdCompressedStringType>();
 inline const DataTypePtr DataType::BINARY = DataType::make<BinaryType>();
+inline const DataTypePtr DataType::TIMESTAMP = DataType::make<TimestampType>();
 inline const DataTypePtr DictionaryType::STRING = DataType::make<DictionaryType>(DataType::STRING);
 inline const DataTypePtr DictionaryType::DATE32 = DataType::make<DictionaryType>(DataType::DATE32);
 

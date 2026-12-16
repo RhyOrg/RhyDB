@@ -56,6 +56,7 @@ class ScalarExpression {
       STRING_LITERAL,
       BOOL_LITERAL,
       DATE_LITERAL,
+      TIMESTAMP_LITERAL,
       BINARY_LITERAL,
       NULL_LITERAL,
       HAS_MUTATION_NUCLEOTIDE,
