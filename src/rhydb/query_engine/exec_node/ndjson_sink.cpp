@@ -156,7 +156,7 @@ class ArrayToJsonTypeVisitor : public arrow::ArrayVisitor {
 };
 
 template <size_t BatchSize>
-void sendJsonLinesInBatches(
+arrow::Status sendJsonLinesInBatches(
    size_t& row_idx_base,
    size_t row_count,
    const std::vector<std::string>& prepared_column_strings_for_json_attributes,
@@ -172,7 +172,7 @@ void sendJsonLinesInBatches(
          const auto& column_array = column_arrays.at(column_idx);
          ndjson_line_streams << prepared_column_strings_for_json_attributes.at(column_idx);
 
-         (void)column_array->Accept(&my_visitor);
+         ARROW_RETURN_NOT_OK(column_array->Accept(&my_visitor));
       }
       ndjson_line_streams << "}\n";
       {
@@ -182,7 +182,7 @@ void sendJsonLinesInBatches(
    }
    if constexpr (BatchSize > 1) {
       // Send remaining lines
-      sendJsonLinesInBatches<1>(
+      return sendJsonLinesInBatches<1>(
          row_idx_base,
          row_count,
          prepared_column_strings_for_json_attributes,
@@ -190,6 +190,7 @@ void sendJsonLinesInBatches(
          output_stream
       );
    }
+   return arrow::Status::OK();
 }
 
 }  // namespace
@@ -222,8 +223,14 @@ arrow::Status NdjsonSink::writeBatch(const arrow::compute::ExecBatch& batch) {
    }
    size_t row_idx = 0;
    constexpr size_t BATCH_SIZE = 8;
-   sendJsonLinesInBatches<BATCH_SIZE>(
-      row_idx, row_count, prepared_column_strings_for_json_attributes, column_arrays, *output_stream
+   ARROW_RETURN_NOT_OK(
+      sendJsonLinesInBatches<BATCH_SIZE>(
+         row_idx,
+         row_count,
+         prepared_column_strings_for_json_attributes,
+         column_arrays,
+         *output_stream
+      )
    );
    if (!*output_stream) {
       return arrow::Status::IOError("Could not write to network stream");
