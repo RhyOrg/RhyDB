@@ -22,7 +22,6 @@
 
 using rhydb::query_engine::IllegalQueryException;
 using rhydb::query_engine::saneql::convertToFilter;
-using rhydb::query_engine::saneql::convertToScalar;
 using rhydb::query_engine::saneql::parseAndConvertToQueryTree;
 using rhydb::query_engine::saneql::Parser;
 namespace ast = rhydb::query_engine::saneql::ast;
@@ -1046,19 +1045,6 @@ TEST(AstToQueryMap, coalesceWithOutOfRangeIntegerLiteralThrows) {
          "coalesce(): cannot cast 3000000000 from INT64 to INT32: Integer value 3000000000 not in "
          "range"
       ))
-   );
-}
-
-TEST(AstToQueryMap, coalesceOfSequenceColumnThrows) {
-   EXPECT_THAT(
-      []() {
-         (void)convertToScalar(
-            *Parser("coalesce(segment1, segment1)").parse(), SEQUENCE_SCHEMA, "test", Tables{}
-         );
-      },
-      ThrowsMessage<IllegalQueryException>(
-         ::testing::HasSubstr("coalesce(): the argument segment1 of type")
-      )
    );
 }
 

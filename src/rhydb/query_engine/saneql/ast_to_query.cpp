@@ -783,14 +783,6 @@ ScalarExpressionPtr handleConcat(
    return std::make_unique<scalar_expressions::Concat>(std::move(left), std::move(right));
 }
 
-bool isCoalesceSupportedType(const DataTypePtr& type) {
-   const auto plain_type = type->getPlainType();
-   return plain_type == DataType::STRING || plain_type == DataType::DATE32 ||
-          plain_type == DataType::BOOL || plain_type == DataType::INT32 ||
-          plain_type == DataType::INT64 || plain_type == DataType::FLOAT ||
-          plain_type == DataType::BINARY;
-}
-
 /// Integer literals are width-agnostic (int64). When the other side of a coalesce is an int32 or a
 /// float, the literal takes that type, so e.g. `age.coalesce(0)` stays an int32.
 ScalarExpressionPtr adaptIntegerLiteral(ScalarExpressionPtr literal, const DataTypePtr& target) {
@@ -835,21 +827,6 @@ ScalarExpressionPtr handleCoalesce(
    ScalarExpressionPtr right =
       right_is_null ? nullptr
                     : convertToScalar(right_ast, schema, "coalesce() right argument", context);
-   const auto check_supported = [](const ScalarExpressionPtr& argument,
-                                   const ast::Expression& argument_ast) {
-      CHECK_RHYDB_QUERY(
-         isCoalesceSupportedType(argument->type()),
-         "coalesce(): the argument {} of type {} is not supported",
-         argument_ast.toString(),
-         dataTypeToString(argument->type())
-      );
-   };
-   if (!left_is_null) {
-      check_supported(left, left_ast);
-   }
-   if (!right_is_null) {
-      check_supported(right, right_ast);
-   }
    if (left_is_null) {
       left = std::make_unique<NullLiteral>(right->type()->getPlainType());
    }
