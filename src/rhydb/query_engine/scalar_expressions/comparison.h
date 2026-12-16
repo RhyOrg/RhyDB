@@ -11,6 +11,11 @@
 
 namespace rhydb::query_engine::scalar_expressions {
 
+/// Throws an IllegalQueryException if values of the two expressions' types cannot be compared.
+/// Only checks the types; whether a column's storage supports the comparison is checked when
+/// compiling against a table.
+void checkComparable(const ScalarExpression& left, const ScalarExpression& right);
+
 /// Comparison predicate: `left <op> right`, for every comparison operator the
 /// query language offers (`=`, `<>`, `<`, `<=`, `>`, `>=`). One side is a column
 /// reference (FieldRef) and the other a literal value; compile() recognises this

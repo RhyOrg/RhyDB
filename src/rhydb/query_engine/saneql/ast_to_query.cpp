@@ -277,8 +277,8 @@ DataTypePtr resolveCastTargetType(const TypeCast& cast, const SourceLocation& lo
    const bool is_value_type = type != nullptr && type != DataType::ZSTD_COMPRESSED_STRING;
    CHECK_RHYDB_QUERY(
       is_value_type,
-      "cannot cast to unknown type '{}' at {}:{}; supported types are string, date, boolean, "
-      "int32, int64, float, binary",
+      "cannot cast to unknown type '{}' at {}:{}; supported types are string, date, timestamp, "
+      "boolean, int32, int64, float, binary",
       cast.target_type,
       location.line,
       location.column
@@ -295,6 +295,7 @@ bool isLiteral(const ScalarExpression& expression) {
       case Kind::STRING_LITERAL:
       case Kind::BOOL_LITERAL:
       case Kind::DATE_LITERAL:
+      case Kind::TIMESTAMP_LITERAL:
       case Kind::BINARY_LITERAL:
       case Kind::NULL_LITERAL:
          return true;
@@ -1140,7 +1141,8 @@ void validateSumArguments(
 bool isOrderedColumnType(const DataTypePtr& type) {
    const DataTypePtr plain_type = type->getPlainType();
    return isNumericColumnType(plain_type) || plain_type == DataType::DATE32 ||
-          plain_type == DataType::STRING || plain_type == DataType::BOOL;
+          plain_type == DataType::TIMESTAMP || plain_type == DataType::STRING ||
+          plain_type == DataType::BOOL;
 }
 
 /// Checks the arguments of `min(column)` / `max(column)`: exactly one source column, whose
@@ -1159,7 +1161,9 @@ void validateMinMaxArguments(
    );
    CHECK_RHYDB_QUERY(
       isOrderedColumnType(source_column->type),
-      "aggregate '{}': {} requires a numeric, date, string or boolean column, but '{}' has type {}",
+      "aggregate '{}': {} requires a numeric, date, timestamp, string or boolean column, but '{}' "
+      "has type "
+      "{}",
       field.name,
       func.function_name,
       source_column->name,
