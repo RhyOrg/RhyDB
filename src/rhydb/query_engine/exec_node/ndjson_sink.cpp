@@ -193,24 +193,28 @@ arrow::Status sendJsonLinesInBatches(
    return arrow::Status::OK();
 }
 
-}  // namespace
-
-arrow::Status NdjsonSink::writeBatch(const arrow::compute::ExecBatch& batch) {
-   EVOBENCH_SCOPE("QueryPlan", "writeBatchAsNdjson");
-   const size_t row_count = batch.length;
+arrow::Result<std::vector<std::shared_ptr<arrow::Array>>> toColumnArrays(
+   const arrow::compute::ExecBatch& batch
+) {
    std::vector<std::shared_ptr<arrow::Array>> column_arrays;
    for (const auto& datum : batch.values) {
       RHYDB_ASSERT(datum.is_array() || datum.is_scalar());
       if (datum.is_array()) {
          column_arrays.emplace_back(datum.make_array());
       } else {
-         ARROW_ASSIGN_OR_RAISE(auto array, arrow::MakeArrayFromScalar(*datum.scalar(), row_count));
+         ARROW_ASSIGN_OR_RAISE(
+            auto array, arrow::MakeArrayFromScalar(*datum.scalar(), batch.length)
+         );
          column_arrays.emplace_back(array);
       }
    }
-   std::vector<std::string> prepared_column_strings_for_json_attributes;
+   return column_arrays;
+}
+
+std::vector<std::string> prepareJsonAttributePrefixes(const arrow::Schema& schema) {
+   std::vector<std::string> prefixes;
    bool first_column = true;
-   for (const auto& column_name : schema->fields()) {
+   for (const auto& column_name : schema.fields()) {
       const nlohmann::json column_name_json = column_name->name();
       std::string json_formatted_column_name;
       if (!first_column) {
@@ -219,8 +223,18 @@ arrow::Status NdjsonSink::writeBatch(const arrow::compute::ExecBatch& batch) {
       first_column = false;
       json_formatted_column_name += column_name_json.dump();
       json_formatted_column_name += ':';
-      prepared_column_strings_for_json_attributes.emplace_back(json_formatted_column_name);
+      prefixes.emplace_back(json_formatted_column_name);
    }
+   return prefixes;
+}
+
+}  // namespace
+
+arrow::Status NdjsonSink::writeBatch(const arrow::compute::ExecBatch& batch) {
+   EVOBENCH_SCOPE("QueryPlan", "writeBatchAsNdjson");
+   const size_t row_count = batch.length;
+   ARROW_ASSIGN_OR_RAISE(auto column_arrays, toColumnArrays(batch));
+   const auto prepared_column_strings_for_json_attributes = prepareJsonAttributePrefixes(*schema);
    size_t row_idx = 0;
    constexpr size_t BATCH_SIZE = 8;
    ARROW_RETURN_NOT_OK(
