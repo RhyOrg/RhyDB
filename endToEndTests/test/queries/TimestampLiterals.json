@@ -1,0 +1,18 @@
+{
+  "testCaseName": "Timestamps are output as ISO 8601 strings in UTC and can be ordered",
+  "query": "table({{id:=1, t:='2026-12-16T09:03:15.123Z'::timestamp}, {2, '2026-12-16T10:03:15+01:00'::timestamp}, {3, null}}).order(by:={t})",
+  "expectedQueryResult": [
+    {
+      "id": 3,
+      "t": null
+    },
+    {
+      "id": 2,
+      "t": "2026-12-16T09:03:15.000000Z"
+    },
+    {
+      "id": 1,
+      "t": "2026-12-16T09:03:15.123000Z"
+    }
+  ]
+}
