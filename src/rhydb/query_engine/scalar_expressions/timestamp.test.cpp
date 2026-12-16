@@ -14,6 +14,8 @@ const std::vector<nlohmann::json> DATA = {
    {
       {"primaryKey", "id_0"},
       {"country", "CH"},
+      {"timestamp_str", "2026-12-16T09:03:15Z"},
+      {"region", "Europe"},
       {"segment1", nullptr},
       {"unaligned_segment1", nullptr},
       {"gene1", nullptr},
@@ -21,6 +23,8 @@ const std::vector<nlohmann::json> DATA = {
    {
       {"primaryKey", "id_1"},
       {"country", "DE"},
+      {"timestamp_str", "2026-12-16T10:03:15+01:00"},
+      {"region", "Europe"},
       {"segment1", nullptr},
       {"unaligned_segment1", nullptr},
       {"gene1", nullptr},
@@ -28,6 +32,8 @@ const std::vector<nlohmann::json> DATA = {
    {
       {"primaryKey", "id_2"},
       {"country", "CH"},
+      {"timestamp_str", nullptr},
+      {"region", "Europe"},
       {"segment1", nullptr},
       {"unaligned_segment1", nullptr},
       {"gene1", nullptr},
@@ -43,6 +49,11 @@ schema:
       type: "string"
     - name: "country"
       type: "string"
+    - name: "timestamp_str"
+      type: "string"
+    - name: "region"
+      type: "string"
+      generateIndex: true
   primaryKey: "primaryKey"
 )";
 
@@ -250,6 +261,19 @@ const QueryTestScenario GROUP_BY_MAPPED_TIMESTAMP_ON_TABLE_SCAN_SCENARIO = {
    }),
 };
 
+// The indexed `region` would let the bitmap aggregation take this grouping, but it has no
+// timestamp support, so the generic aggregation must handle it
+const QueryTestScenario GROUP_BY_TIMESTAMP_FROM_COLUMN_AND_INDEXED_COLUMN_SCENARIO = {
+   .name = "GROUP_BY_TIMESTAMP_FROM_COLUMN_AND_INDEXED_COLUMN",
+   .query =
+      "data.map({t := timestamp_str::timestamp})"
+      ".group(by:={t, region}, aggs:={n := count()}).order(by:={t})",
+   .expected_query_result = nlohmann::json({
+      {{"t", nullptr}, {"region", "Europe"}, {"n", 1}},
+      {{"t", "2026-12-16T09:03:15.000000Z"}, {"region", "Europe"}, {"n", 2}},
+   }),
+};
+
 const QueryTestScenario SUM_OF_TIMESTAMP_THROWS_SCENARIO = {
    .name = "SUM_OF_TIMESTAMP_THROWS",
    .query = TIMESTAMP_TABLE + ".group(by:={}, aggs:={s := sum(t)})",
@@ -285,6 +309,7 @@ QUERY_TEST(
       MIN_AND_MAX_SCENARIO,
       GROUP_BY_TIMESTAMP_SCENARIO,
       GROUP_BY_MAPPED_TIMESTAMP_ON_TABLE_SCAN_SCENARIO,
+      GROUP_BY_TIMESTAMP_FROM_COLUMN_AND_INDEXED_COLUMN_SCENARIO,
       SUM_OF_TIMESTAMP_THROWS_SCENARIO
    )
 );
