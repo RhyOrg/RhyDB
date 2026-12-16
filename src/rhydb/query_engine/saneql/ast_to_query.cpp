@@ -752,6 +752,14 @@ ScalarExpressionPtr handleHash(
    return std::make_unique<scalar_expressions::Hash>(std::move(input));
 }
 
+ScalarExpressionPtr handleCurrentTime(
+   const BoundArguments& /*args*/,
+   const std::vector<schema::ColumnIdentifier>& /*schema*/,
+   const QueryContext& context
+) {
+   return std::make_unique<scalar_expressions::TimestampLiteral>(context.start_time);
+}
+
 // NOLINTNEXTLINE(misc-no-recursion)
 ScalarExpressionPtr handleConcat(
    const BoundArguments& args,
@@ -2300,6 +2308,7 @@ ScalarFunctionRegistry::ScalarFunctionRegistry() {
    registerFunction("concat", {{pos("left"), pos("right")}}, handleConcat);
    registerFunction("hash", {{pos("input")}}, handleHash);
    registerFunction("coalesce", {{pos("left"), pos("right")}}, handleCoalesce);
+   registerFunction("currentTime", {{}}, handleCurrentTime);
 
    auto symbol_equals_sig =
       FunctionSignature{{named("position"), named("symbol"), named("sequenceName")}};

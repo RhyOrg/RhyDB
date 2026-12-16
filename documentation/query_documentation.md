@@ -1054,6 +1054,17 @@ data.map({country := country.coalesce('unknown')})
 data.map({age := age.coalesce(0)}).filter(age > 3)
 ```
 
+### `currentTime()`
+
+The time the query started, as a `timestamp` in UTC with microsecond resolution. Every call in a query,
+including calls in subqueries, returns the same value. `currentTime()` takes no arguments, so it cannot
+be called with the method call syntax.
+
+```
+data.map({queried_at := currentTime()})
+table({{now := currentTime(), micros := currentTime()::int64}})
+```
+
 ### `between(column, from, to)`
 
 True if `column` is between `from` and `to` (both bounds inclusive). Use `null` for an open bound. Works for dates, integers, and floats. It does not work for timestamps; use comparison operators instead.

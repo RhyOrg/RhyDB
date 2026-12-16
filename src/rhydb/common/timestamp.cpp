@@ -10,6 +10,11 @@
 
 namespace rhydb::common {
 
+Timestamp currentTimestamp() {
+   const auto now = std::chrono::floor<std::chrono::microseconds>(std::chrono::system_clock::now());
+   return now.time_since_epoch().count();
+}
+
 std::string timestampToString(Timestamp timestamp) {
    using std::chrono::days;
    using std::chrono::microseconds;

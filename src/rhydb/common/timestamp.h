@@ -9,6 +9,9 @@ namespace rhydb::common {
 /// Arrow `timestamp[us, UTC]`.
 using Timestamp = int64_t;
 
+/// The current wall-clock time, truncated to microseconds
+Timestamp currentTimestamp();
+
 /// ISO 8601 in UTC with always six fractional digits, e.g. `2026-12-16T09:03:15.123456Z`
 std::string timestampToString(Timestamp timestamp);
 
