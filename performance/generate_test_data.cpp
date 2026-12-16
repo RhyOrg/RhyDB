@@ -93,7 +93,11 @@ constexpr auto DATASETS = std::to_array<Dataset>({
    // Mutations in bands of fixed density for nof_density_benchmark (uses its own all-A reference).
    {
       .name = NOF_DENSITY_NDJSON,
-      .write = [](std::ostream& out) { writeNOfDensityNdjson(out); },
+      .write = [](std::ostream& out) { writeNOfDensityNdjson(out, nofDensityLayout()); },
+   },
+   {
+      .name = NOF_DENSITY_WIDE_NDJSON,
+      .write = [](std::ostream& out) { writeNOfDensityNdjson(out, nofDensityWideLayout()); },
    },
 });
 
