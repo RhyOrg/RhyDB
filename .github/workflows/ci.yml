@@ -582,6 +582,11 @@ jobs:
   buildWheelsMacos:
     name: Build wheel (macos-${{ matrix.arch }})
     needs: release-please
+    # macOS runners are the slowest part of CI, so only build on main (which
+    # includes releases) or when a PR is labeled with 'trigger-macos'.
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'trigger-macos'))
     strategy:
       matrix:
         include:
