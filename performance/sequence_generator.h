@@ -73,6 +73,7 @@ constexpr std::string_view SEQUENCE_COLUMN_NDJSON = "sequence_column_sequences.n
 constexpr std::string_view MUTATION_READS_NDJSON = "mutation_reads.ndjson";
 constexpr std::string_view STRING_EQUALS_NDJSON = "string_equals_records.ndjson";
 constexpr std::string_view CO_OCCURRENCE_NDJSON = "co_occurrence_sequences.ndjson";
+constexpr std::string_view NOF_DENSITY_NDJSON = "nof_density_sequences.ndjson";
 // The one downloaded dataset: a `.zst` that InputStreamWrapper decompresses on the fly.
 constexpr std::string_view WASAP_MUTATION_COVERAGE_ZST = "wasap_mutation_coverage.ndjson.zst";
 
@@ -525,6 +526,41 @@ inline void writeCoOccurrenceNdjson(std::ostream& out, const std::string& refere
                 R"({{"primaryKey":"id_{}","main":{{"sequence":"{}","insertions":[]}}}})",
                 row,
                 sequence
+             )
+          << '\n';
+   }
+}
+
+// --- n-of density benchmark data (independent mutations in bands of fixed density) ---
+
+/// The reference is `NOF_DENSITY_BAND_LENGTH` positions per band, all `A`. In band `b`, every
+/// sequence has a `T` at each position independently with probability `NOF_DENSITY_BANDS[b]`, so
+/// the rows that `nucleotideEquals(position, 'T')` matches have that density.
+constexpr std::array<double, 4> NOF_DENSITY_BANDS = {0.5, 0.05, 0.01, 0.001};
+constexpr size_t NOF_DENSITY_BAND_LENGTH = 1000;
+constexpr size_t NOF_DENSITY_SEQUENCE_COUNT = 100'000;
+
+inline std::string makeNOfDensityReference() {
+   return std::string(NOF_DENSITY_BANDS.size() * NOF_DENSITY_BAND_LENGTH, 'A');
+}
+
+inline void writeNOfDensityNdjson(std::ostream& out) {
+   const std::string reference = makeNOfDensityReference();
+   std::mt19937 rng{1903};
+   std::string sequence;
+   for (size_t row = 0; row < NOF_DENSITY_SEQUENCE_COUNT; ++row) {
+      sequence.assign(reference);
+      for (size_t band = 0; band < NOF_DENSITY_BANDS.size(); ++band) {
+         // The gaps between mutated positions of a band are geometrically distributed
+         std::geometric_distribution<size_t> gap(NOF_DENSITY_BANDS.at(band));
+         const size_t band_end = (band + 1) * NOF_DENSITY_BAND_LENGTH;
+         for (size_t position = band * NOF_DENSITY_BAND_LENGTH + gap(rng); position < band_end;
+              position += 1 + gap(rng)) {
+            sequence[position] = 'T';
+         }
+      }
+      out << fmt::format(
+                R"({{"key":"{}","main":{{"sequence":"{}","insertions":[]}}}})", row, sequence
              )
           << '\n';
    }

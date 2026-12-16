@@ -78,6 +78,19 @@ needed to switch between them.
 `many_chunks_range_filter_benchmark` times `between` filters on a sorted date column of a table with
 10 000 chunks (8 rows each).
 
+## n-of filters by child density (`nof_density_benchmark`)
+
+`nof_density_benchmark` times exactly-n-of filters (`nOf(n, {...}, matchExactly:=true)`) through
+SaneQL queries, by how dense the rows are that the children match, by the number of children and by
+`n`. Its dataset holds 100 000 sequences over an all-`A` reference of four bands of 1000 positions.
+In each band, every position of every sequence is a `T` independently with the band's probability
+(0.5, 0.05, 0.01 and 0.001), so the children `nucleotideEquals(position, 'T')` of one query all
+match rows of that density, independently of each other.
+
+The cases cover few children, many children with `n` close to 0 and in the middle, and negated
+children. The cost of evaluating an n-of depends on all of these. Each line also prints the query
+result, so that runs of different implementations can be compared.
+
 ## Mutation-coverage query (`real_data_mutations_benchmark`)
 
 `real_data_mutations_benchmark` times a co-occurrence `group` over the ~141 real SARS-CoV-2 mutation
