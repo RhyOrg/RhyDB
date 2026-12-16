@@ -729,7 +729,7 @@ ScalarExpressionPtr handleIsoWeek(
 ScalarExpressionPtr handleHash(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    const auto& input_ast = args.at("input");
    auto input = convertToScalar(input_ast, schema, "hash() input", context);
