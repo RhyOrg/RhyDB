@@ -1,10 +1,9 @@
 #include "rhydb/query_engine/filter/operators/threshold.h"
 
 #include <algorithm>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
-#include <span>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -16,6 +15,7 @@
 #include "rhydb/query_engine/filter/operators/operator.h"
 #include "rhydb/query_engine/query_compilation_exception.h"
 #include "rhydb/roaring_util/roaring_container.h"
+#include "rhydb/roaring_util/value_counts.h"
 
 namespace rhydb::query_engine::filter::operators {
 
@@ -180,82 +180,38 @@ class MatchCounts {
    [[nodiscard]] CopyOnWriteContainer& atLeast(uint32_t count) { return entries[count - 1]; }
 };
 
-/// The number of children that match each row of one chunk, in binary: bit `b` of the counts of
-/// the 64 rows of word `w` is `counts[w * bit_count + b]`. A child is added word by word, with a
-/// ripple-carry addition that stops once the word's carry is zero, i.e. after about two bits on
-/// average. Unlike `MatchCounts`, its cost does not grow with the number of matchers.
-class BitSlicedCounts {
-   uint32_t chunk_size;
-   size_t word_count;
-   size_t bit_count;
-   std::vector<uint64_t> counts;
-   std::vector<uint64_t> child_words;
-
-  public:
-   BitSlicedCounts(uint32_t chunk_size, size_t child_count)
-       : chunk_size(chunk_size),
-         word_count((chunk_size + 63) / 64),
-         // Every count is at most `child_count`
-         bit_count(std::bit_width(child_count)),
-         counts(word_count * bit_count, 0),
-         child_words(roaring_util::BITSET_CONTAINER_WORDS, 0) {}
-
-   /// Adds a child that matches `rows` or, if `negated`, the rows that are not in `rows`
-   void add(RoaringContainerView rows, bool negated) {
-      std::fill_n(child_words.begin(), word_count, 0);
-      roaring_util::orIntoBitset(
-         rows,
-         std::span<uint64_t, roaring_util::BITSET_CONTAINER_WORDS>{
-            child_words.data(), roaring_util::BITSET_CONTAINER_WORDS
-         }
-      );
-      const uint64_t flip = negated ? ~uint64_t{0} : 0;
-      for (size_t word = 0; word < word_count; ++word) {
-         uint64_t carry = child_words[word] ^ flip;
-         uint64_t* word_counts = &counts[word * bit_count];
-         // The bits past the chunk may be counted too, but they never exceed `child_count` either
-         for (size_t bit = 0; carry != 0; ++bit) {
-            const uint64_t next_carry = word_counts[bit] & carry;
-            word_counts[bit] ^= carry;
-            carry = next_carry;
-         }
-      }
-   }
-
-   /// The rows whose count is at least (or, if `match_exactly`, exactly) `count`
-   [[nodiscard]] CopyOnWriteContainer select(uint32_t count, bool match_exactly) const {
-      if (std::cmp_greater(std::bit_width(count), bit_count)) {
-         // Every count is below 2^bit_count <= count
-         return CopyOnWriteContainer{RoaringContainer::withCapacity(1)};
-      }
-      return CopyOnWriteContainer{RoaringContainer::bitsetFilledBy([&](auto words) {
-         for (size_t word = 0; word < word_count; ++word) {
-            // Compare the counts with `count` from the most significant bit on: `equal` holds the
-            // rows whose bits so far equal those of `count`, `greater` those whose bits are greater
-            uint64_t equal = ~uint64_t{0};
-            uint64_t greater = 0;
-            const uint64_t* word_counts = &counts[word * bit_count];
-            for (size_t bit = bit_count; bit-- > 0;) {
-               if (((count >> bit) & 1U) != 0) {
-                  equal &= word_counts[bit];
-               } else {
-                  greater |= equal & word_counts[bit];
-                  equal &= ~word_counts[bit];
-               }
-            }
-            words[word] = match_exactly ? equal : (equal | greater);
-         }
-         if (chunk_size % 64 != 0) {
-            words[word_count - 1] &= (uint64_t{1} << (chunk_size % 64)) - 1;
-         }
-      })};
-   }
-};
-
 /// The width up to which `MatchCounts` is used: it updates up to this many entries per child,
-/// while `BitSlicedCounts` adds every child to the counts word by word. Above this width, the
-/// latter is faster on dense as well as on sparse children.
+/// while `ValueCounts` adds every child once, at a cost that does not depend on the number of
+/// matchers. `MatchCounts` stays faster for small widths on dense children.
 constexpr size_t MAX_MATCH_COUNTS_WIDTH = 8;
+
+/// Counts the children that match each row of the chunk in a counter per row, and selects the rows
+/// whose count is (at least) `number_of_matchers`. The counters start at the number of negated
+/// children, from which each negated child subtracts its rows, so they never leave
+/// `[0, child_count]`.
+template <typename Count>
+CopyOnWriteContainer countMatches(
+   const OperatorVector& non_negated_children,
+   const OperatorVector& negated_children,
+   uint32_t number_of_matchers,
+   bool match_exactly,
+   uint16_t chunk_id,
+   uint32_t chunk_size
+) {
+   roaring_util::ValueCounts<Count> counts(static_cast<Count>(negated_children.size()));
+   for (const auto& child : non_negated_children) {
+      counts.add(child->evaluateChunk(chunk_id).view());
+   }
+   for (const auto& child : negated_children) {
+      counts.subtract(child->evaluateChunk(chunk_id).view());
+   }
+   return CopyOnWriteContainer{counts.select(
+      static_cast<Count>(number_of_matchers),
+      match_exactly ? roaring_util::CountComparison::EQUAL
+                    : roaring_util::CountComparison::AT_LEAST,
+      chunk_size
+   )};
+}
 
 }  // namespace
 
@@ -270,14 +226,25 @@ roaring_util::CopyOnWriteContainer Threshold::evaluateChunk(uint16_t chunk_id) c
    // `table_size` and `child_count - number_of_matchers + 1` many
    const size_t match_counts_width = std::min(table_size, child_count - number_of_matchers + 1);
    if (match_counts_width > MAX_MATCH_COUNTS_WIDTH) {
-      BitSlicedCounts counts(chunk_size, child_count);
-      for (const auto& child : non_negated_children) {
-         counts.add(child->evaluateChunk(chunk_id).view(), /*negated=*/false);
+      // Every count is at most `child_count`, which is also above `number_of_matchers` here
+      if (child_count <= std::numeric_limits<uint16_t>::max()) {
+         return countMatches<uint16_t>(
+            non_negated_children,
+            negated_children,
+            number_of_matchers,
+            match_exactly,
+            chunk_id,
+            chunk_size
+         );
       }
-      for (const auto& child : negated_children) {
-         counts.add(child->evaluateChunk(chunk_id).view(), /*negated=*/true);
-      }
-      return counts.select(number_of_matchers, match_exactly);
+      return countMatches<uint32_t>(
+         non_negated_children,
+         negated_children,
+         number_of_matchers,
+         match_exactly,
+         chunk_id,
+         chunk_size
+      );
    }
 
    CopyOnWriteContainer first_child_rows;
