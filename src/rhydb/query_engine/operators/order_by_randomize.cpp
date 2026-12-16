@@ -15,7 +15,6 @@
 #include <spdlog/spdlog.h>
 
 #include "rhydb/common/murmur_hash.h"
-#include "rhydb/common/panic.h"
 #include "rhydb/query_engine/exec_node/stop_forwarding_node.h"
 
 namespace rhydb::query_engine::operators {
@@ -79,9 +78,9 @@ arrow::Result<arrow::acero::ExecNode*> addRandomizeColumn(
             }
 
             const auto& input_batch = maybe_input_batch.value();
-            RHYDB_ASSERT(!input_batch.values.empty());
-            auto rows_in_batch = input_batch.values.at(0).length();
-            RHYDB_ASSERT_NE(rows_in_batch, arrow::Datum::kUnknownLength);
+            // Not the length of the first column: projection pushdown leaves no columns at all
+            // when nothing above the randomize needs one, e.g. for a count
+            const int64_t rows_in_batch = input_batch.length;
 
             arrow::UInt64Builder randomize_column_builder;
             for (int64_t i = 0; i < rows_in_batch; ++i) {
