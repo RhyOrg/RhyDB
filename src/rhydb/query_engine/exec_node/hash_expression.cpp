@@ -33,14 +33,14 @@ arrow::Status hashKernel(
       return arrow::Status::Invalid("Expected 1 input, got ", input.num_values());
    }
    // The output is preallocated and its validity is the input's validity. Only values are written.
-   int64_t* output = out->array_span_mutable()->GetValues<int64_t>(1);
+   auto* output = out->array_span_mutable()->GetValues<int64_t>(1);
    const arrow::compute::ExecValue& value = input.values[0];
    if (value.is_scalar()) {
       const auto& scalar = static_cast<const arrow::Int64Scalar&>(*value.scalar);
       std::fill_n(output, input.length, hashValue(scalar.value));
       return arrow::Status::OK();
    }
-   const int64_t* values = value.array.GetValues<int64_t>(1);
+   const auto* values = value.array.GetValues<int64_t>(1);
    for (int64_t index = 0; index < input.length; ++index) {
       output[index] = hashValue(values[index]);
    }
