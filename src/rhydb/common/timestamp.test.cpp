@@ -19,6 +19,17 @@ TEST(Timestamp, formatsTimesBeforeTheEpoch) {
    EXPECT_EQ(timestampToString(-86'400'000'000), "1969-12-31T00:00:00.000000Z");
 }
 
+TEST(Timestamp, padsYearsBelow1000) {
+   // 0001-01-01T00:00:00Z and 0999-12-31T23:59:59.999999Z
+   EXPECT_EQ(timestampToString(-62'135'596'800'000'000), "0001-01-01T00:00:00.000000Z");
+   EXPECT_EQ(timestampToString(-30'610'224'000'000'001), "0999-12-31T23:59:59.999999Z");
+}
+
+TEST(Timestamp, formatsTheLastInstantWithAFourDigitYear) {
+   // 9999-12-31T23:59:59.999999Z
+   EXPECT_EQ(timestampToString(253'402'300'799'999'999), "9999-12-31T23:59:59.999999Z");
+}
+
 TEST(Timestamp, formatsLeapDays) {
    // 2024-02-29T12:00:00Z
    EXPECT_EQ(timestampToString(1'709'208'000'000'000), "2024-02-29T12:00:00.000000Z");
