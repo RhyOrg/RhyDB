@@ -22,7 +22,7 @@ namespace rhydb::query_engine::command {
 using saneql::BoundArguments;
 using saneql::FunctionSignature;
 using saneql::ParameterDefinition;
-using saneql::Tables;
+using saneql::QueryContext;
 
 arrow::Result<std::shared_ptr<arrow::Table>> makeWriteSummary(
    const std::string& name,
@@ -51,7 +51,7 @@ arrow::Status writeToSink(
 std::unique_ptr<scalar_expressions::ScalarExpression> buildWherePredicate(
    const BoundArguments& args,
    const std::shared_ptr<storage::Table>& table,
-   const Tables& tables
+   const QueryContext& context
 ) {
    const auto* where = args.get("where");
    if (where == nullptr) {
@@ -60,20 +60,20 @@ std::unique_ptr<scalar_expressions::ScalarExpression> buildWherePredicate(
    const auto columns =
       saneql::makeTableScan(table, std::make_unique<scalar_expressions::BoolLiteral>(true))
          ->getOutputSchema();
-   return saneql::convertToFilter(*where, columns, tables);
+   return saneql::convertToFilter(*where, columns, context);
 }
 
 namespace {
 
-WriteCommandPtr buildInsertInto(const BoundArguments& args, const Tables& tables) {
+WriteCommandPtr buildInsertInto(const BoundArguments& args, const QueryContext& context) {
    const std::string target_name = saneql::ast::extractIdentifierName(args.at("target"));
    auto target_table = schema::TableName(target_name);
    CHECK_RHYDB_QUERY(
-      tables.contains(target_table),
+      context.tables.contains(target_table),
       "insertInto() target table '{}' not found in database",
       target_name
    );
-   auto source_query = saneql::convertExpression(args.at("input"), tables);
+   auto source_query = saneql::convertExpression(args.at("input"), context);
    return std::make_unique<InsertCommand>(std::move(source_query), std::move(target_table));
 }
 
@@ -145,7 +145,7 @@ WriteStatementRegistry& WriteStatementRegistry::instance() {
    return registry;
 }
 
-Request parseRequest(std::string_view query_string, const Tables& tables) {
+Request parseRequest(std::string_view query_string, const QueryContext& context) {
    auto ast = saneql::parseQuery(query_string);
 
    // A write statement is a root function call whose name is registered as a write statement;
@@ -158,11 +158,11 @@ Request parseRequest(std::string_view query_string, const Tables& tables) {
          auto bound = saneql::bindArguments(
             call.function_name, entry->signature, call.positional_arguments, call.named_arguments
          );
-         return entry->handler(bound, tables);
+         return entry->handler(bound, context);
       }
    }
 
-   return saneql::convertToQueryTree(*ast, tables);
+   return saneql::convertToQueryTree(*ast, context);
 }
 
 }  // namespace rhydb::query_engine::command

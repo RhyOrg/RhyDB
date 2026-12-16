@@ -22,19 +22,25 @@
 
 using rhydb::query_engine::IllegalQueryException;
 using rhydb::query_engine::saneql::convertToFilter;
-using rhydb::query_engine::saneql::parseAndConvertToQueryTree;
 using rhydb::query_engine::saneql::Parser;
+using rhydb::query_engine::saneql::QueryContext;
 namespace ast = rhydb::query_engine::saneql::ast;
 
 namespace {
 
 using Tables = std::map<rhydb::schema::TableName, std::shared_ptr<rhydb::storage::Table>>;
 
+auto parseAndConvertToQueryTree(std::string_view query, const Tables& tables) {
+   return rhydb::query_engine::saneql::parseAndConvertToQueryTree(
+      query, QueryContext{.tables = tables}
+   );
+}
+
 auto parseFilter(
    std::string_view query,
    const std::vector<rhydb::schema::ColumnIdentifier>& schema = {}
 ) {
-   return convertToFilter(*Parser(query).parse(), schema, Tables{});
+   return convertToFilter(*Parser(query).parse(), schema, QueryContext{.tables = Tables{}});
 }
 
 // Schema exposing a nucleotide sequence column, so that the sequence leaf expressions can
@@ -491,7 +497,7 @@ TEST(AstToQueryBinaryExpr, unhandledBinaryOpThrows) {
       {}
    );
    EXPECT_THAT(
-      [&]() { (void)convertToFilter(*expr, {}, Tables{}); },
+      [&]() { (void)convertToFilter(*expr, {}, QueryContext{.tables = Tables{}}); },
       ThrowsMessage<IllegalQueryException>(::testing::HasSubstr("unhandled binary operator"))
    );
 }

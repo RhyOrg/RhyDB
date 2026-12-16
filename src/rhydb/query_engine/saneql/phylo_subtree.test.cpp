@@ -12,6 +12,7 @@
 #include "rhydb/storage/table.h"
 
 using rhydb::query_engine::saneql::parseAndConvertToQueryTree;
+using rhydb::query_engine::saneql::QueryContext;
 namespace operators = rhydb::query_engine::operators;
 
 namespace {
@@ -37,7 +38,8 @@ Tables makeTablesWithDefault() {
 
 TEST(PhyloSubtree, contractUnaryNodesDefaultsToTrue) {
    auto tables = makeTablesWithDefault();
-   auto node = parseAndConvertToQueryTree("data.phyloSubtree(column:='id')", tables);
+   auto node =
+      parseAndConvertToQueryTree("data.phyloSubtree(column:='id')", QueryContext{.tables = tables});
    const auto* phylo = dynamic_cast<const operators::UnresolvedPhyloSubtreeNode*>(node.get());
    ASSERT_NE(phylo, nullptr);
    EXPECT_TRUE(phylo->contract_unary_nodes);
@@ -46,7 +48,7 @@ TEST(PhyloSubtree, contractUnaryNodesDefaultsToTrue) {
 TEST(PhyloSubtree, contractUnaryNodesCanBeSetToFalse) {
    auto tables = makeTablesWithDefault();
    auto node = parseAndConvertToQueryTree(
-      "data.phyloSubtree(column:='id', contractUnaryNodes:=false)", tables
+      "data.phyloSubtree(column:='id', contractUnaryNodes:=false)", QueryContext{.tables = tables}
    );
    const auto* phylo = dynamic_cast<const operators::UnresolvedPhyloSubtreeNode*>(node.get());
    ASSERT_NE(phylo, nullptr);

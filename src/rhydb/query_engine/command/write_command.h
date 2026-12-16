@@ -58,7 +58,7 @@ using WriteCommandPtr = std::unique_ptr<WriteCommand>;
 [[nodiscard]] std::unique_ptr<scalar_expressions::ScalarExpression> buildWherePredicate(
    const saneql::BoundArguments& args,
    const std::shared_ptr<storage::Table>& table,
-   const saneql::Tables& tables
+   const saneql::QueryContext& context
 );
 
 /// Writes the result of a write command to `output_sink`, batch by batch, and finishes the sink.
@@ -69,8 +69,8 @@ using WriteCommandPtr = std::unique_ptr<WriteCommand>;
 
 using Request = std::variant<operators::QueryNodePtr, WriteCommandPtr>;
 
-using WriteStatementHandler =
-   std::function<WriteCommandPtr(const saneql::BoundArguments& args, const saneql::Tables& tables)>;
+using WriteStatementHandler = std::function<
+   WriteCommandPtr(const saneql::BoundArguments& args, const saneql::QueryContext& context)>;
 
 class WriteStatementRegistry {
   public:
@@ -98,6 +98,6 @@ class WriteStatementRegistry {
 /// Parses `query_string` and classifies it: if its root names a registered write statement, returns
 /// the built WriteCommand; otherwise converts it to a read QueryNode tree. Throws
 /// IllegalQueryException / ParseException for malformed input
-Request parseRequest(std::string_view query_string, const saneql::Tables& tables);
+Request parseRequest(std::string_view query_string, const saneql::QueryContext& context);
 
 }  // namespace rhydb::query_engine::command
