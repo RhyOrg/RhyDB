@@ -209,17 +209,29 @@ TEST(NOfRewrite, deeplyNestedExactlyNIsRejected) {
    );
 }
 
-TEST(NOfCompile, wideExactlyNBelowTheLimitCompiles) {
-   const auto table = tableOfAllBoolCombinations();
+namespace {
+
+/// `[exactly-1-of: a, a, ..., a]` with 5000 children, wide but below the expansion limit
+NOf wideExactlyOneOf() {
    ScalarExpressionVector children;
    for (int i = 0; i < 5'000; ++i) {
       children.emplace_back(
          std::make_unique<FieldRef>(ColumnIdentifier{.name = "a", .type = DataType::BOOL})
       );
    }
-   const NOf nof(std::move(children), 1, true);
-   EXPECT_NO_THROW(std::ignore = nof.compile(table, false));
-   EXPECT_NO_THROW(std::ignore = nof.rewrite(table, ScalarExpression::UPPER_BOUND));
+   return NOf(std::move(children), 1, true);
+}
+
+}  // namespace
+
+TEST(NOfCompile, wideExactlyNBelowTheLimitCompiles) {
+   const auto table = tableOfAllBoolCombinations();
+   EXPECT_NO_THROW(std::ignore = wideExactlyOneOf().compile(table, false));
+}
+
+TEST(NOfRewrite, wideExactlyNBelowTheLimitRewrites) {
+   const auto table = tableOfAllBoolCombinations();
+   EXPECT_NO_THROW(std::ignore = wideExactlyOneOf().rewrite(table, ScalarExpression::UPPER_BOUND));
 }
 
 }  // namespace rhydb::query_engine::scalar_expressions
