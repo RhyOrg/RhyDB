@@ -6,6 +6,14 @@ on:
       - main
   pull_request:
 
+# Read-only by default. Jobs that publish (release-please, ghcr pushes, GitHub
+# release uploads, npm) grant themselves the write scopes they need via a
+# job-level `permissions:` block. Keep those jobs on GitHub-hosted runners;
+# only jobs without write scopes may run on self-hosted runners.
+permissions:
+  contents: read
+  packages: read
+
 env:
   DOCKER_DEPENDENCY_IMAGE_NAME: ghcr.io/rhyorg/rhydb-dependencies
   DOCKER_IMAGE_NAME: ghcr.io/rhyorg/rhydb
