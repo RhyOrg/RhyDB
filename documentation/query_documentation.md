@@ -1005,6 +1005,20 @@ data.map({full_name := concat(concat(first_name, ' '), last_name)})
 data.map({greeting := 'Hi '.concat(first_name)})
 ```
 
+### `hash(input)`
+
+Hashes the integer `input` to a pseudo-random 64-bit integer, e.g. to order rows deterministically but
+without a visible pattern. `input` must be an `int32` or `int64`; a number gives the same hash in both
+types. The result is an `int64` and can be negative. A `null` value yields `null`.
+
+The hash is deterministic, but its values may change between RhyDB versions: do not store them or rely
+on specific values.
+
+```
+data.map({h := age.hash()})
+data.withOrdinality(as:=row).map({h := row.hash()}).order(by:={h})
+```
+
 ### `between(column, from, to)`
 
 True if `column` is between `from` and `to` (both bounds inclusive). Use `null` for an open bound. Works for dates, integers, and floats.

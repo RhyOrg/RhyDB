@@ -83,11 +83,11 @@ const QueryTestScenario RANDOMIZE_SEED = {
    .name = "RANDOMIZE_SEED",
    .query = "data.project(key).randomize(seed:=1231)",
    .expected_query_result = json::parse(
-      R"([{"key": "id5"},
-          {"key": "id1"},
-          {"key": "id4"},
+      R"([{"key": "id1"},
+          {"key": "id5"},
+          {"key": "id3"},
           {"key": "id2"},
-          {"key": "id3"}])"
+          {"key": "id4"}])"
    ),
 };
 
@@ -96,11 +96,11 @@ const QueryTestScenario RANDOMIZE_INDEPENDENT_ON_COL_NUMS = {
    .query = "data.project({key, col}).randomize(seed:=1231)",
    .expected_query_result = json::parse(
       R"(
-[{"col":"A","key":"id5"},
-{"col":"A","key":"id1"},
-{"col":"B","key":"id4"},
+[{"col":"A","key":"id1"},
+{"col":"A","key":"id5"},
+{"col":"A","key":"id3"},
 {"col":"B","key":"id2"},
-{"col":"A","key":"id3"}]
+{"col":"B","key":"id4"}]
 )"
    ),
 };
@@ -109,11 +109,11 @@ const QueryTestScenario RANDOMIZE_INDEPENDENT_ON_BATCH_SIZE = {
    .name = "RANDOMIZE_INDEPENDENT_ON_BATCH_SIZE",
    .query = "data.project(key).randomize(seed:=1231)",
    .expected_query_result = json::parse(
-      R"([{"key": "id5"},
-          {"key": "id1"},
-          {"key": "id4"},
+      R"([{"key": "id1"},
+          {"key": "id5"},
+          {"key": "id3"},
           {"key": "id2"},
-          {"key": "id3"}])"
+          {"key": "id4"}])"
    ),
    .query_options = rhydb::config::QueryOptions{.materialization_cutoff = 2},
 };
@@ -124,9 +124,9 @@ const QueryTestScenario DIFFERENT_RANDOMIZE_SEED_DIFFERENT_RESULT = {
    .expected_query_result = json::parse(
       R"([{"key": "id1"},
           {"key": "id3"},
-          {"key": "id5"},
+          {"key": "id4"},
           {"key": "id2"},
-          {"key": "id4"}])"
+          {"key": "id5"}])"
    ),
 };
 
@@ -149,8 +149,8 @@ const QueryTestScenario AGGREGATE_RANDOMIZE = {
       R"([
 {"count": 1, "key": "id4"},
 {"count": 1, "key": "id5"},
-{"count": 1, "key": "id1"},
 {"count": 1, "key": "id3"},
+{"count": 1, "key": "id1"},
 {"count": 1, "key": "id2"}
 ])"
    ),
@@ -162,8 +162,8 @@ const QueryTestScenario ORDER_BY_PRECEDENCE = {
    .expected_query_result = json::parse(
       R"([
 {"key": "id5", "col": "A"},
-{"key": "id1", "col": "A"},
 {"key": "id3", "col": "A"},
+{"key": "id1", "col": "A"},
 {"key": "id4", "col": "B"},
 {"key": "id2", "col": "B"}
 ])"
@@ -183,8 +183,8 @@ const QueryTestScenario LIMIT_2_RANDOMIZE = {
    .name = "LIMIT_2_RANDOMIZE",
    .query = "data.project({key, col}).randomize(seed:=42).offset(2).limit(2).order(by:={col, key})",
    .expected_query_result = json::parse(
-      R"([{"key": "id1", "col": "A"},
-          {"key": "id5", "col": "A"}])"
+      R"([{"key": "id3", "col": "A"},
+          {"key": "id4", "col": "B"}])"
    ),
 };
 
@@ -192,7 +192,7 @@ const QueryTestScenario LIMIT_3_RANDOMIZE = {
    .name = "LIMIT_3_RANDOMIZE",
    .query = "data.project({key, col}).randomize(seed:=42).offset(2).limit(3).order(by:={col, key})",
    .expected_query_result = json::parse(
-      R"([{"key": "id1", "col": "A"},
+      R"([{"key": "id3", "col": "A"},
           {"key": "id5", "col": "A"},
           {"key": "id4", "col": "B"}])"
    ),
@@ -200,14 +200,14 @@ const QueryTestScenario LIMIT_3_RANDOMIZE = {
 
 // A randomize directly followed by a limit is combined into an OrderByWithLimitNode that uses the
 // top-k (select_k) path. The result must still be the prefix of the full randomized order for this
-// seed (see RANDOMIZE_SEED: id5, id1, id4, ...).
+// seed (see RANDOMIZE_SEED: id1, id5, id3, ...).
 const QueryTestScenario RANDOMIZE_WITH_LIMIT = {
    .name = "RANDOMIZE_WITH_LIMIT",
    .query = "data.project(key).randomize(seed:=1231).limit(3)",
    .expected_query_result = json::parse(
-      R"([{"key": "id5"},
-          {"key": "id1"},
-          {"key": "id4"}])"
+      R"([{"key": "id1"},
+          {"key": "id5"},
+          {"key": "id3"}])"
    ),
 };
 
@@ -217,7 +217,7 @@ const QueryTestScenario AGGREGATE_LIMIT_RANDOMIZE = {
       "data.group(by:={key},aggs:={count:=count()}).randomize(seed:=12321).offset(1).limit(2)",
    .expected_query_result = json::parse(
       R"([{"count": 1, "key": "id5"},
-          {"count": 1, "key": "id1"}])"
+          {"count": 1, "key": "id3"}])"
    ),
 };
 

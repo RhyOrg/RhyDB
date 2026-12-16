@@ -56,6 +56,7 @@
 #include "rhydb/query_engine/scalar_expressions/field_ref.h"
 #include "rhydb/query_engine/scalar_expressions/float_between.h"
 #include "rhydb/query_engine/scalar_expressions/has_mutation.h"
+#include "rhydb/query_engine/scalar_expressions/hash.h"
 #include "rhydb/query_engine/scalar_expressions/insertion_contains.h"
 #include "rhydb/query_engine/scalar_expressions/int_between.h"
 #include "rhydb/query_engine/scalar_expressions/is.h"
@@ -734,6 +735,24 @@ ScalarExpressionPtr handleIsoWeek(
       dataTypeToString(input->type())
    );
    return std::make_unique<scalar_expressions::IsoWeek>(std::move(input));
+}
+
+// NOLINTNEXTLINE(misc-no-recursion)
+ScalarExpressionPtr handleHash(
+   const BoundArguments& args,
+   const std::vector<schema::ColumnIdentifier>& schema,
+   const ScalarConversionContext& context
+) {
+   const auto& input_ast = args.at("input");
+   auto input = convertToScalar(input_ast, schema, "hash() input", context);
+   const auto input_type = input->type()->getPlainType();
+   CHECK_RHYDB_QUERY(
+      input_type == DataType::INT32 || input_type == DataType::INT64,
+      "hash(): the input {} must be an integer, but is of type {}",
+      input_ast.toString(),
+      dataTypeToString(input->type())
+   );
+   return std::make_unique<scalar_expressions::Hash>(std::move(input));
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
@@ -2215,6 +2234,7 @@ ScalarFunctionRegistry::ScalarFunctionRegistry() {
    registerFunction("at", {{pos("input"), pos("position")}}, handleAt);
    registerFunction("isoWeek", {{pos("input")}}, handleIsoWeek);
    registerFunction("concat", {{pos("left"), pos("right")}}, handleConcat);
+   registerFunction("hash", {{pos("input")}}, handleHash);
 
    auto symbol_equals_sig =
       FunctionSignature{{named("position"), named("symbol"), named("sequenceName")}};

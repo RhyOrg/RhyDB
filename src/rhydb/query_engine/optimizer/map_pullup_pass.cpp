@@ -17,6 +17,7 @@
 #include "rhydb/query_engine/scalar_expressions/cast.h"
 #include "rhydb/query_engine/scalar_expressions/concat.h"
 #include "rhydb/query_engine/scalar_expressions/field_ref.h"
+#include "rhydb/query_engine/scalar_expressions/hash.h"
 #include "rhydb/query_engine/scalar_expressions/iso_week.h"
 #include "rhydb/query_engine/scalar_expressions/scalar_expression.h"
 #include "rhydb/query_engine/scalar_expressions/zstd_decompress_scalar.h"
@@ -29,6 +30,7 @@ using scalar_expressions::At;
 using scalar_expressions::Cast;
 using scalar_expressions::Concat;
 using scalar_expressions::FieldRef;
+using scalar_expressions::Hash;
 using scalar_expressions::IsoWeek;
 using scalar_expressions::ScalarExpression;
 using scalar_expressions::ZstdDecompressScalar;
@@ -65,6 +67,11 @@ std::unique_ptr<ScalarExpression> substituteColumns(
          const auto& iso_week = static_cast<const IsoWeek&>(expression);
          auto input = substituteColumns(*iso_week.input, produced);
          return input == nullptr ? nullptr : std::make_unique<IsoWeek>(std::move(input));
+      }
+      case Kind::HASH: {
+         const auto& hash = static_cast<const Hash&>(expression);
+         auto input = substituteColumns(*hash.input, produced);
+         return input == nullptr ? nullptr : std::make_unique<Hash>(std::move(input));
       }
       case Kind::CAST: {
          const auto& cast = static_cast<const Cast&>(expression);

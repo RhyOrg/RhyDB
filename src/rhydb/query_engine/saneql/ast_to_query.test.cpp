@@ -812,6 +812,59 @@ TEST(AstToQueryMap, isoWeekOnNonDateColumnThrows) {
    );
 }
 
+TEST(AstToQueryMap, hashResolvesToInt64) {
+   auto tables = makeTablesWithDefault();
+   const auto query_tree = parseAndConvertToQueryTree("data.map({h := hash(5)})", tables);
+   const auto output_schema = query_tree->getOutputSchema();
+   const auto found =
+      std::ranges::find_if(output_schema, [](const auto& col) { return col.name == "h"; });
+   ASSERT_NE(found, output_schema.end());
+   EXPECT_EQ(found->type, rhydb::schema::DataType::INT64);
+}
+
+TEST(AstToQueryMap, hashAcceptsInt32Input) {
+   auto tables = makeTablesWithDefault();
+   EXPECT_NO_THROW((void)parseAndConvertToQueryTree("data.map({h := 5::int32.hash()})", tables));
+}
+
+TEST(AstToQueryMap, hashOnUnknownColumnThrows) {
+   auto tables = makeTablesWithDefault();
+   EXPECT_THAT(
+      [&tables]() { (void)parseAndConvertToQueryTree("data.map({h := nope.hash()})", tables); },
+      ThrowsMessage<IllegalQueryException>(
+         ::testing::HasSubstr("hash() input references unknown column 'nope'")
+      )
+   );
+}
+
+TEST(AstToQueryMap, hashOnStringColumnThrows) {
+   auto tables = makeTablesWithDefault();
+   EXPECT_THAT(
+      [&tables]() { (void)parseAndConvertToQueryTree("data.map({h := id.hash()})", tables); },
+      ThrowsMessage<IllegalQueryException>(
+         ::testing::HasSubstr("hash(): the input id must be an integer, but is of type STRING")
+      )
+   );
+}
+
+TEST(AstToQueryMap, hashOnDateColumnThrows) {
+   auto tables = makeTablesWithDefault();
+   EXPECT_THAT(
+      [&tables]() { (void)parseAndConvertToQueryTree("data.map({h := date.hash()})", tables); },
+      ThrowsMessage<IllegalQueryException>(
+         ::testing::HasSubstr("hash(): the input date must be an integer, but is of type DATE32")
+      )
+   );
+}
+
+TEST(AstToQueryMap, hashWithoutArgumentThrows) {
+   auto tables = makeTablesWithDefault();
+   EXPECT_THAT(
+      [&tables]() { (void)parseAndConvertToQueryTree("data.map({h := hash()})", tables); },
+      ThrowsMessage<IllegalQueryException>(::testing::HasSubstr("hash() requires argument 'input'"))
+   );
+}
+
 TEST(AstToQueryMap, concatResolvesToStringOfTwoColumns) {
    const auto tables = makeTablesWithDefault();
    const auto query_tree = parseAndConvertToQueryTree("data.map({c := concat(id, id)})", tables);
