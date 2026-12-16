@@ -1036,7 +1036,7 @@ True if `column` is between `from` and `to` (both bounds inclusive). Use `null` 
 
 ```
 date.between('2021-01-01'::date, '2021-12-31'::date)
-t.between('2021-01-01T00:00:00Z'::timestamp, null)
+t.between('2021-01-01T00:00:00Z'::timestamp, '2021-01-02T00:00:00Z'::timestamp)
 age.between(18, 65)
 qc_value.between(0.9, null)
 ```

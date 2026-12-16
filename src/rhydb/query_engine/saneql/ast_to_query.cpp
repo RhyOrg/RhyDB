@@ -448,14 +448,55 @@ ScalarExpressionPtr convertLogicalExprToFilter(
 // Scalar function handlers (registered in ScalarFunctionRegistry)
 // ========================================================================
 
+/// `column >= from && column <= to`, leaving out the comparison of a `null` bound (to be changed
+/// to SQL semantics for all types, see #1868).
+/// The specialized between expressions (`DateBetween`, `IntBetween`, `FloatBetween`) exist to
+/// compile fast filters on stored columns, e.g. a binary search on sorted columns. Timestamps only
+/// exist in query results, never in stored columns, so they are always evaluated by Arrow and gain
+/// nothing from such a class. Comparisons give the same Arrow evaluation and already reject
+/// non-timestamp bounds (see `checkTimestampComparable`).
+ScalarExpressionPtr buildTimestampBetween(
+   const schema::ColumnIdentifier& column,
+   const ast::Expression& from_expr,
+   const ast::Expression& to_expr,
+   const std::vector<schema::ColumnIdentifier>& schema,
+   const ScalarConversionContext& context
+) {
+   scalar_expressions::ScalarExpressionVector comparisons;
+   const auto add_comparison = [&](const ast::Expression& bound, Comparator comparator) {
+      if (isNullLiteral(bound)) {
+         return;
+      }
+      comparisons.push_back(
+         std::make_unique<scalar_expressions::Comparison>(
+            std::make_unique<scalar_expressions::FieldRef>(column),
+            convertToScalar(bound, schema, "between() bound", context),
+            comparator
+         )
+      );
+   };
+   add_comparison(from_expr, Comparator::HIGHER_OR_EQUALS);
+   add_comparison(to_expr, Comparator::LESS_OR_EQUALS);
+   if (comparisons.size() == 1) {
+      return std::move(comparisons.front());
+   }
+   return std::make_unique<scalar_expressions::And>(std::move(comparisons));
+}
+
 ScalarExpressionPtr handleBetween(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& /*context*/
+   const ScalarConversionContext& context
 ) {
    auto column_name = extractIdentifierName(args.at("column"));
    const auto& from_expr = args.at("from");
    const auto& to_expr = args.at("to");
+
+   const auto column = resolveColumn(column_name, schema);
+   const bool has_typed_bound = !isNullLiteral(from_expr) || !isNullLiteral(to_expr);
+   if (column.type->getPlainType() == DataType::TIMESTAMP && has_typed_bound) {
+      return buildTimestampBetween(column, from_expr, to_expr, schema, context);
+   }
 
    if (isDateExpression(from_expr) || isDateExpression(to_expr)) {
       return std::make_unique<scalar_expressions::DateBetween>(
@@ -1162,8 +1203,7 @@ void validateMinMaxArguments(
    CHECK_RHYDB_QUERY(
       isOrderedColumnType(source_column->type),
       "aggregate '{}': {} requires a numeric, date, timestamp, string or boolean column, but '{}' "
-      "has type "
-      "{}",
+      "has type {}",
       field.name,
       func.function_name,
       source_column->name,
