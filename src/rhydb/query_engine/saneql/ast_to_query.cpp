@@ -87,6 +87,7 @@ using rhydb::query_engine::saneql::ast::TypeCast;
 using rhydb::query_engine::scalar_expressions::castConstant;
 using rhydb::query_engine::scalar_expressions::Coalesce;
 using rhydb::query_engine::scalar_expressions::isCastSupported;
+using rhydb::query_engine::scalar_expressions::NullLiteral;
 using rhydb::query_engine::scalar_expressions::ScalarExpression;
 using rhydb::schema::DataType;
 using rhydb::schema::DataTypePtr;
@@ -338,7 +339,7 @@ std::unique_ptr<ScalarExpression> convertTypeCast(
    const DataTypePtr target_type = resolveCastTargetType(cast, location);
 
    if (ast::isNullLiteral(*cast.operand)) {
-      return std::make_unique<scalar_expressions::NullLiteral>(target_type);
+      return std::make_unique<NullLiteral>(target_type);
    }
    if (
       target_type == DataType::DATE32 &&
@@ -577,10 +578,10 @@ ScalarExpressionPtr handleIs(
    ScalarExpressionPtr right =
       right_is_null ? nullptr : convertToScalar(right_ast, schema, "is() right argument", context);
    if (left_is_null) {
-      left = std::make_unique<scalar_expressions::NullLiteral>(right->type()->getPlainType());
+      left = std::make_unique<NullLiteral>(right->type()->getPlainType());
    }
    if (right_is_null) {
-      right = std::make_unique<scalar_expressions::NullLiteral>(left->type()->getPlainType());
+      right = std::make_unique<NullLiteral>(left->type()->getPlainType());
    }
    return std::make_unique<scalar_expressions::Is>(std::move(left), std::move(right));
 }
@@ -850,10 +851,10 @@ ScalarExpressionPtr handleCoalesce(
       check_supported(right, right_ast);
    }
    if (left_is_null) {
-      left = std::make_unique<scalar_expressions::NullLiteral>(right->type()->getPlainType());
+      left = std::make_unique<NullLiteral>(right->type()->getPlainType());
    }
    if (right_is_null) {
-      right = std::make_unique<scalar_expressions::NullLiteral>(left->type()->getPlainType());
+      right = std::make_unique<NullLiteral>(left->type()->getPlainType());
    }
 
    const auto left_type = left->type()->getPlainType();
