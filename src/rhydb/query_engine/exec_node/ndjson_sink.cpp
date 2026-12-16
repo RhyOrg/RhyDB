@@ -232,7 +232,6 @@ arrow::Status NdjsonSink::writeBatch(const arrow::compute::ExecBatch& batch) {
 }
 
 arrow::Status NdjsonSink::finish() {
-   // TODO(#480) mark that the download is complete
    return arrow::Status::OK();
 }
 
