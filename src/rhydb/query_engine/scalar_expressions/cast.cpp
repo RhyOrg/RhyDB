@@ -48,6 +48,11 @@ arrow::Result<std::unique_ptr<ScalarExpression>> scalarToLiteral(
    if (type == DataType::DATE32) {
       return std::make_unique<DateLiteral>(static_cast<const arrow::Date32Scalar&>(scalar).value);
    }
+   if (type == DataType::TIMESTAMP) {
+      return std::make_unique<TimestampLiteral>(
+         static_cast<const arrow::TimestampScalar&>(scalar).value
+      );
+   }
    if (type == DataType::BOOL) {
       return std::make_unique<BoolLiteral>(static_cast<const arrow::BooleanScalar&>(scalar).value);
    }
@@ -83,10 +88,14 @@ bool isCastSupported(const DataTypePtr& from, const DataTypePtr& to) {
    // string must be valid UTF-8
    if (from == DataType::STRING) {
       return isNumeric(to) || to == DataType::DATE32 || to == DataType::BOOL ||
-             to == DataType::BINARY;
+             to == DataType::BINARY || to == DataType::TIMESTAMP;
    }
    if (from == DataType::BINARY) {
       return to == DataType::STRING;
+   }
+   // The value is the number of microseconds since the Unix epoch
+   if (from == DataType::TIMESTAMP) {
+      return to == DataType::INT64;
    }
    return to == DataType::STRING &&
           (isNumeric(from) || from == DataType::DATE32 || from == DataType::BOOL);

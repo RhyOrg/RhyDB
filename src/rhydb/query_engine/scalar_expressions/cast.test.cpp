@@ -20,6 +20,7 @@ const std::vector<nlohmann::json> DATA = {
       {"float_str", "2.5"},
       {"date_col", "2020-01-31"},
       {"date_str", "2020-01-31"},
+      {"timestamp_str", "2020-01-31T12:30:45.5Z"},
       {"bool_col", true},
       {"bool_str", "true"},
       {"text", "abc"},
@@ -39,6 +40,7 @@ const std::vector<nlohmann::json> DATA = {
       {"float_str", "1e3"},
       {"date_col", "1999-12-31"},
       {"date_str", "1999-12-31"},
+      {"timestamp_str", "1999-12-31T23:59:59+01:00"},
       {"bool_col", false},
       {"bool_str", "false"},
       {"text", "ABC"},
@@ -71,6 +73,8 @@ schema:
     - name: "date_col"
       type: "date"
     - name: "date_str"
+      type: "string"
+    - name: "timestamp_str"
       type: "string"
     - name: "bool_col"
       type: "boolean"
@@ -145,6 +149,27 @@ const QueryTestScenario STRING_TO_DATE_AND_BOOLEAN_SCENARIO = {
    .expected_query_result = nlohmann::json({
       {{"primaryKey", "id_0"}, {"a", "2020-01-31"}, {"b", true}},
       {{"primaryKey", "id_1"}, {"a", "1999-12-31"}, {"b", false}},
+   }),
+};
+
+const QueryTestScenario STRING_TO_TIMESTAMP_SCENARIO = {
+   .name = "STRING_TO_TIMESTAMP",
+   .query = "data.map({a := timestamp_str::timestamp}).project({primaryKey, a})",
+   .expected_query_result = nlohmann::json({
+      {{"primaryKey", "id_0"}, {"a", "2020-01-31T12:30:45.500000Z"}},
+      // The offset is converted to UTC
+      {{"primaryKey", "id_1"}, {"a", "1999-12-31T22:59:59.000000Z"}},
+   }),
+};
+
+const QueryTestScenario TIMESTAMP_TO_INT64_SCENARIO = {
+   .name = "TIMESTAMP_TO_INT64",
+   .query =
+      "data.map({t := timestamp_str::timestamp}).map({micros := t::int64})"
+      ".project({primaryKey, micros})",
+   .expected_query_result = nlohmann::json({
+      {{"primaryKey", "id_0"}, {"micros", 1580473845500000}},
+      {{"primaryKey", "id_1"}, {"micros", 946681199000000}},
    }),
 };
 
@@ -243,9 +268,43 @@ const QueryTestScenario LITERAL_CASTS_SCENARIO = {
 const QueryTestScenario TYPED_NULL_LITERAL_SCENARIO = {
    .name = "TYPED_NULL_LITERAL",
    .query =
-      "data.filter(primaryKey = 'id_0').map({a := null::int32, b := null::string, c := null::date})"
-      ".project({a, b, c})",
-   .expected_query_result = nlohmann::json({{{"a", nullptr}, {"b", nullptr}, {"c", nullptr}}}),
+      "data.filter(primaryKey = 'id_0').map({a := null::int32, b := null::string, c := null::date, "
+      "d := null::timestamp}).project({a, b, c, d})",
+   .expected_query_result =
+      nlohmann::json({{{"a", nullptr}, {"b", nullptr}, {"c", nullptr}, {"d", nullptr}}}),
+};
+
+const QueryTestScenario TIMESTAMP_LITERAL_NOTATIONS_SCENARIO = {
+   .name = "TIMESTAMP_LITERAL_NOTATIONS",
+   .query =
+      "data.filter(primaryKey = 'id_0').map({"
+      "a := '2026-12-16T10:03:15+01:00'::timestamp, b := '2026-12-16 09:03:15Z'::timestamp, "
+      "c := '2026-12-16T09:03Z'::timestamp, d := '2026-12-16T09:03:15.5Z'::timestamp"
+      "}).project({a, b, c, d})",
+   .expected_query_result = nlohmann::json({
+      {
+         {"a", "2026-12-16T09:03:15.000000Z"},
+         {"b", "2026-12-16T09:03:15.000000Z"},
+         {"c", "2026-12-16T09:03:00.000000Z"},
+         {"d", "2026-12-16T09:03:15.500000Z"},
+      },
+   }),
+};
+
+const QueryTestScenario TIMESTAMP_LITERAL_TO_INT64_SCENARIO = {
+   .name = "TIMESTAMP_LITERAL_TO_INT64",
+   .query =
+      "data.filter(primaryKey = 'id_0').map({"
+      "a := '1970-01-01T00:00:01Z'::timestamp::int64, "
+      "b := '2026-12-16T09:03:15.123456Z'::timestamp::int64, "
+      "c := '1969-12-31T23:59:59Z'::timestamp::int64}).project({a, b, c})",
+   .expected_query_result = nlohmann::json({
+      {
+         {"a", 1000000},
+         {"b", 1797411795123456},
+         {"c", -1000000},
+      },
+   }),
 };
 
 const QueryTestScenario LITERAL_CAST_USABLE_IN_COMPARISON_SCENARIO = {
@@ -294,6 +353,26 @@ const QueryTestScenario LITERAL_CAST_INVALID_DATE_THROWS_SCENARIO = {
       "invalid date '2020-02-30' at 1:28: Invalid calendar date '2020-02-30'",
 };
 
+const QueryTestScenario LITERAL_CAST_TIMESTAMP_WITHOUT_ZONE_THROWS_SCENARIO = {
+   .name = "LITERAL_CAST_TIMESTAMP_WITHOUT_ZONE_THROWS",
+   .query = "data.map({a := '2026-12-16T09:03:15'::timestamp}).project({primaryKey, a})",
+   .expected_error_message =
+      "map() field 'a': cannot cast '2026-12-16T09:03:15' from STRING to TIMESTAMP at 1:37: Failed "
+      "to parse string: '2026-12-16T09:03:15' as a scalar of type timestamp[us, tz=UTC]: expected "
+      "a zone offset. If these timestamps are in local time, cast to timestamp without timezone, "
+      "then call assume_timezone.",
+};
+
+const QueryTestScenario LITERAL_CAST_TIMESTAMP_FROM_DATE_ONLY_THROWS_SCENARIO = {
+   .name = "LITERAL_CAST_TIMESTAMP_FROM_DATE_ONLY_THROWS",
+   .query = "data.map({a := '2026-12-16'::timestamp}).project({primaryKey, a})",
+   .expected_error_message =
+      "map() field 'a': cannot cast '2026-12-16' from STRING to TIMESTAMP at 1:28: Failed to "
+      "parse string: '2026-12-16' as a scalar of type timestamp[us, tz=UTC]: expected a zone "
+      "offset. If these timestamps are in local time, cast to timestamp without timezone, then "
+      "call assume_timezone.",
+};
+
 // ---- rejected casts ----
 
 const QueryTestScenario UNSUPPORTED_PAIR_THROWS_SCENARIO = {
@@ -308,12 +387,31 @@ const QueryTestScenario BOOLEAN_TO_INT_THROWS_SCENARIO = {
    .expected_error_message = "map() field 'a': cannot cast from BOOL to INT32 at 1:24",
 };
 
+const QueryTestScenario TIMESTAMP_TO_STRING_THROWS_SCENARIO = {
+   .name = "TIMESTAMP_TO_STRING_THROWS",
+   .query =
+      "data.map({t := timestamp_str::timestamp}).map({a := t::string}).project({primaryKey, a})",
+   .expected_error_message = "map() field 'a': cannot cast from TIMESTAMP to STRING at 1:54",
+};
+
+const QueryTestScenario INT64_TO_TIMESTAMP_THROWS_SCENARIO = {
+   .name = "INT64_TO_TIMESTAMP_THROWS",
+   .query = "data.map({a := long_col::timestamp}).project({primaryKey, a})",
+   .expected_error_message = "map() field 'a': cannot cast from INT64 to TIMESTAMP at 1:24",
+};
+
+const QueryTestScenario DATE_TO_TIMESTAMP_THROWS_SCENARIO = {
+   .name = "DATE_TO_TIMESTAMP_THROWS",
+   .query = "data.map({a := date_col::timestamp}).project({primaryKey, a})",
+   .expected_error_message = "map() field 'a': cannot cast from DATE32 to TIMESTAMP at 1:24",
+};
+
 const QueryTestScenario UNKNOWN_TARGET_TYPE_THROWS_SCENARIO = {
    .name = "UNKNOWN_TARGET_TYPE_THROWS",
    .query = "data.map({a := int_col::banana}).project({primaryKey, a})",
    .expected_error_message =
-      "cannot cast to unknown type 'banana' at 1:23; supported types are string, date, boolean, "
-      "int32, int64, float, binary",
+      "cannot cast to unknown type 'banana' at 1:23; supported types are string, date, timestamp, "
+      "boolean, int32, int64, float, binary",
 };
 
 const QueryTestScenario SEQUENCE_TARGET_TYPE_THROWS_SCENARIO = {
@@ -321,7 +419,7 @@ const QueryTestScenario SEQUENCE_TARGET_TYPE_THROWS_SCENARIO = {
    .query = "data.map({a := text::nucleotideSequence}).project({primaryKey, a})",
    .expected_error_message =
       "cannot cast to unknown type 'nucleotideSequence' at 1:20; supported types are string, "
-      "date, boolean, int32, int64, float, binary",
+      "date, timestamp, boolean, int32, int64, float, binary",
 };
 
 const QueryTestScenario UNKNOWN_COLUMN_THROWS_SCENARIO = {
@@ -462,6 +560,16 @@ const QueryTestScenario COLUMN_CAST_INVALID_DATE_THROWS_SCENARIO = {
       "Failed to parse string: 'ABC' as a scalar of type date32[day]",
 };
 
+const QueryTestScenario COLUMN_CAST_INVALID_TIMESTAMP_THROWS_SCENARIO = {
+   .name = "COLUMN_CAST_INVALID_TIMESTAMP_THROWS",
+   .query = "data.map({a := text::timestamp}).project({primaryKey, a})",
+   .expected_error_message =
+      "Request Id [some_id] - Query execution error: "
+      "Failed to parse string: 'ABC' as a scalar of type timestamp[us, tz=UTC]: expected a zone "
+      "offset. If these timestamps are in local time, cast to timestamp without timezone, then "
+      "call assume_timezone.",
+};
+
 const QueryTestScenario COLUMN_CAST_INVALID_BOOLEAN_THROWS_SCENARIO = {
    .name = "COLUMN_CAST_INVALID_BOOLEAN_THROWS",
    .query = "data.map({a := text::boolean}).project({primaryKey, a})",
@@ -511,6 +619,8 @@ QUERY_TEST(
       FLOAT_TO_INTEGER_SCENARIO,
       STRING_TO_NUMBERS_SCENARIO,
       STRING_TO_DATE_AND_BOOLEAN_SCENARIO,
+      STRING_TO_TIMESTAMP_SCENARIO,
+      TIMESTAMP_TO_INT64_SCENARIO,
       TO_STRING_SCENARIO,
       NULL_INPUT_STAYS_NULL_SCENARIO,
       DICTIONARY_ENCODED_SOURCE_SCENARIO,
@@ -519,14 +629,21 @@ QUERY_TEST(
       INT_IS_INT32_ALIAS_SCENARIO,
       LITERAL_CASTS_SCENARIO,
       TYPED_NULL_LITERAL_SCENARIO,
+      TIMESTAMP_LITERAL_NOTATIONS_SCENARIO,
+      TIMESTAMP_LITERAL_TO_INT64_SCENARIO,
       LITERAL_CAST_USABLE_IN_COMPARISON_SCENARIO,
       LITERAL_CAST_FRACTION_THROWS_SCENARIO,
       LITERAL_CAST_OVERFLOW_THROWS_SCENARIO,
       LITERAL_CAST_NOT_A_NUMBER_THROWS_SCENARIO,
       LITERAL_CAST_BOOLEAN_SPELLING_THROWS_SCENARIO,
       LITERAL_CAST_INVALID_DATE_THROWS_SCENARIO,
+      LITERAL_CAST_TIMESTAMP_WITHOUT_ZONE_THROWS_SCENARIO,
+      LITERAL_CAST_TIMESTAMP_FROM_DATE_ONLY_THROWS_SCENARIO,
       UNSUPPORTED_PAIR_THROWS_SCENARIO,
       BOOLEAN_TO_INT_THROWS_SCENARIO,
+      TIMESTAMP_TO_STRING_THROWS_SCENARIO,
+      INT64_TO_TIMESTAMP_THROWS_SCENARIO,
+      DATE_TO_TIMESTAMP_THROWS_SCENARIO,
       UNKNOWN_TARGET_TYPE_THROWS_SCENARIO,
       SEQUENCE_TARGET_TYPE_THROWS_SCENARIO,
       UNKNOWN_COLUMN_THROWS_SCENARIO,
@@ -547,6 +664,7 @@ QUERY_TEST(
       COLUMN_CAST_FRACTION_THROWS_SCENARIO,
       COLUMN_CAST_NOT_A_NUMBER_THROWS_SCENARIO,
       COLUMN_CAST_INVALID_DATE_THROWS_SCENARIO,
+      COLUMN_CAST_INVALID_TIMESTAMP_THROWS_SCENARIO,
       COLUMN_CAST_INVALID_BOOLEAN_THROWS_SCENARIO,
       GROUP_BY_CAST_SCENARIO,
       CAST_OF_COLUMN_FROM_PREVIOUS_MAP_SCENARIO,
