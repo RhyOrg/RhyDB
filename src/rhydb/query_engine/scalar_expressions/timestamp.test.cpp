@@ -230,11 +230,13 @@ const QueryTestScenario MIN_AND_MAX_SCENARIO = {
    .query = TIMESTAMP_TABLE +
             ".group(by:={}, aggs:={first := min(t), last := max(t), n := "
             "count(t)})",
-   .expected_query_result = nlohmann::json({{
-      {"first", "2025-01-01T00:00:00.000000Z"},
-      {"last", "2026-12-17T00:00:00.000000Z"},
-      {"n", 3},
-   }}),
+   .expected_query_result = nlohmann::json({
+      {
+         {"first", "2025-01-01T00:00:00.000000Z"},
+         {"last", "2026-12-17T00:00:00.000000Z"},
+         {"n", 3},
+      },
+   }),
 };
 
 const QueryTestScenario GROUP_BY_TIMESTAMP_SCENARIO = {

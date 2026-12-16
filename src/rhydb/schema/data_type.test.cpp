@@ -97,7 +97,7 @@ TEST(DataType, hasDisplayNames) {
    EXPECT_EQ(dataTypeToString(DataType::TIMESTAMP), "TIMESTAMP");
 }
 
-TEST(DataType, hasSchemaTypeNames) {
+TEST(DataType, schemaTypeNamesRoundTrip) {
    using rhydb::schema::fromSchemaTypeName;
    using rhydb::schema::toSchemaTypeName;
    for (const Kind kind : {
@@ -115,6 +115,11 @@ TEST(DataType, hasSchemaTypeNames) {
         }) {
       EXPECT_EQ(fromSchemaTypeName(toSchemaTypeName(kind)), kind);
    }
+}
+
+TEST(DataType, hasSchemaTypeNames) {
+   using rhydb::schema::fromSchemaTypeName;
+   using rhydb::schema::toSchemaTypeName;
    EXPECT_EQ(toSchemaTypeName(Kind::BINARY), "binary");
    EXPECT_EQ(toSchemaTypeName(Kind::TIMESTAMP), "timestamp");
    EXPECT_EQ(toSchemaTypeName(Kind::INT32), "int32");
