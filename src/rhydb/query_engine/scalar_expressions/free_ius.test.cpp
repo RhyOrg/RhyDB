@@ -5,15 +5,23 @@
 #include <vector>
 
 #include <gtest/gtest.h>
+#include <re2/re2.h>
 
+#include "rhydb/common/nucleotide_symbols.h"
+#include "rhydb/query_engine/filter/operators/selection.h"
 #include "rhydb/query_engine/scalar_expressions/and.h"
+#include "rhydb/query_engine/scalar_expressions/comparison.h"
+#include "rhydb/query_engine/scalar_expressions/field_ref.h"
+#include "rhydb/query_engine/scalar_expressions/has_mutation.h"
 #include "rhydb/query_engine/scalar_expressions/int_between.h"
 #include "rhydb/query_engine/scalar_expressions/is_null.h"
+#include "rhydb/query_engine/scalar_expressions/literal.h"
 #include "rhydb/query_engine/scalar_expressions/negation.h"
 #include "rhydb/query_engine/scalar_expressions/nof.h"
 #include "rhydb/query_engine/scalar_expressions/or.h"
 #include "rhydb/query_engine/scalar_expressions/scalar_expression.h"
 #include "rhydb/query_engine/scalar_expressions/string_in_set.h"
+#include "rhydb/query_engine/scalar_expressions/string_search.h"
 #include "rhydb/schema/database_schema.h"
 
 namespace rhydb::query_engine::scalar_expressions {
@@ -30,6 +38,7 @@ const ColumnIdentifier COLUMN_A{
 };
 const ColumnIdentifier COLUMN_B{.name = "age", .type = DataType::INT32};
 const ColumnIdentifier COLUMN_C{.name = "date", .type = DataType::DATE32};
+const ColumnIdentifier COLUMN_D{.name = "main", .type = DataType::nucleotideSequence(10)};
 
 std::set<ColumnIdentifier> asSet(const std::vector<ColumnIdentifier>& columns) {
    return {columns.begin(), columns.end()};
@@ -48,6 +57,36 @@ std::unique_ptr<ScalarExpression> isNull(const ColumnIdentifier& column) {
 }
 
 }  // namespace
+
+TEST(FreeIUs, fieldRefReferencesItsColumn) {
+   const FieldRef field_ref(COLUMN_B);
+   EXPECT_EQ(field_ref.freeIUs(), std::vector{COLUMN_B});
+}
+
+TEST(FreeIUs, literalReferencesNoColumn) {
+   const Int64Literal literal(3);
+   EXPECT_TRUE(literal.freeIUs().empty());
+}
+
+TEST(FreeIUs, comparisonReferencesTheColumnSideOnly) {
+   const Comparison comparison(
+      std::make_unique<FieldRef>(COLUMN_B),
+      std::make_unique<Int64Literal>(3),
+      filter::operators::Comparator::LESS
+   );
+   EXPECT_EQ(comparison.freeIUs(), std::vector{COLUMN_B});
+}
+
+TEST(FreeIUs, leafPredicatesReferenceTheColumnTheyRead) {
+   const StringSearch string_search(COLUMN_A, std::make_unique<re2::RE2>("^C"));
+   EXPECT_EQ(string_search.freeIUs(), std::vector{COLUMN_A});
+
+   EXPECT_EQ(intBetween(COLUMN_B)->freeIUs(), std::vector{COLUMN_B});
+   EXPECT_EQ(isNull(COLUMN_C)->freeIUs(), std::vector{COLUMN_C});
+
+   const HasMutation<Nucleotide> has_mutation(COLUMN_D, /*position_idx=*/5);
+   EXPECT_EQ(has_mutation.freeIUs(), std::vector{COLUMN_D});
+}
 
 TEST(FreeIUs, negationForwardsChild) {
    const Negation negation(isNull(COLUMN_A));
@@ -78,7 +117,7 @@ TEST(FreeIUs, nofUnionsChildren) {
    EXPECT_EQ(asSet(nof_expression.freeIUs()), (std::set{COLUMN_B, COLUMN_C}));
 }
 
-TEST(FreeIUs, nestedBooleanCompositionUnionsAllReferencedColumns) {
+TEST(FreeIUs, nestedBooleanCompositionListsEveryOccurrenceInOrder) {
    // And([ Or([ A, B ]), NOf([ C ], 1), Negation(A) ])
    ScalarExpressionVector or_children;
    or_children.push_back(stringInSet(COLUMN_A));
@@ -100,9 +139,9 @@ TEST(FreeIUs, nestedBooleanCompositionUnionsAllReferencedColumns) {
 
    const And and_expression(std::move(and_children));
 
-   // And/Or/NOf union their children and Negation forwards its child, so every
-   // referenced column (A via Or and via Negation, B via Or, C via NOf) appears.
-   EXPECT_EQ(asSet(and_expression.freeIUs()), (std::set{COLUMN_A, COLUMN_B, COLUMN_C}));
+   // And/Or/NOf concatenate the columns of their children and Negation forwards its child's, so
+   // every occurrence appears, in order: A and B via Or, C via NOf, and A again via Negation.
+   EXPECT_EQ(and_expression.freeIUs(), (std::vector{COLUMN_A, COLUMN_B, COLUMN_C, COLUMN_A}));
 }
 
 }  // namespace rhydb::query_engine::scalar_expressions
