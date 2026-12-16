@@ -78,6 +78,26 @@ needed to switch between them.
 `many_chunks_range_filter_benchmark` times `between` filters on a sorted date column of a table with
 10 000 chunks (8 rows each).
 
+## n-of filters by child density (`nof_density_benchmark`)
+
+`nof_density_benchmark` times `nOf` filters through SaneQL queries, by how dense the rows are that
+the children match, by the number of children and by `n`. Its datasets hold sequences over an
+all-`A` reference made of bands of positions. In each band, every position of every sequence is a
+`T` independently with the band's probability, so the children `nucleotideEquals(position, 'T')` of
+one query all match rows of that density, independently of each other.
+
+- `NOfDensity.exactlyNOfByChildDensity` runs exactly-n-of over `nof_density_sequences.ndjson`
+  (100 000 sequences, bands of 1000 positions of density 0.5, 0.05, 0.01 and 0.001, ~400 MB). Its
+  cases cover few children, up to 1000 children with `n` close to 0 and in the middle, and negated
+  children.
+- `NOfDensity.atLeastNOfWithManyChildren` runs at-least-n-of with 3000 to 30 000 children, like a
+  mutation profile over a whole genome, over `nof_density_wide_sequences.ndjson` (20 000 sequences,
+  bands of 30 000 positions of density 0.5, 0.01 and 0.001, ~1.8 GB). It uses at-least, as
+  exactly-n-of is limited to 10 000 filter nodes. Cases with `n` in the middle are skipped for the
+  dense band, where the dynamic program on `main` takes hours.
+
+Each line also prints the query result, so that runs of different implementations can be compared.
+
 ## Mutation-coverage query (`real_data_mutations_benchmark`)
 
 `real_data_mutations_benchmark` times a co-occurrence `group` over the ~141 real SARS-CoV-2 mutation

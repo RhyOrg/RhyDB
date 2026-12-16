@@ -90,6 +90,13 @@ const QueryTestScenario QUERY_DEFINITION_SHADOWS_LIBRARY = {
    .expected_query_result = nlohmann::json::parse(R"([{"primaryKey": "id_1"}])"),
 };
 
+const QueryTestScenario GROUP_BY = {
+   .name = "GROUP_BY",
+   .query = "data.groupBy(by := {name}, aggs := {count := count()}).order(by := {name})",
+   .expected_query_result =
+      nlohmann::json::parse(R"([{"name": "segment", "count": 1}, {"name": "x", "count": 1}])"),
+};
+
 // An error in the body of a definition names the definition, as the body is not in the query.
 const QueryTestScenario ERROR_NAMES_THE_DEFINITION = {
    .name = "ERROR_NAMES_THE_DEFINITION",
@@ -111,6 +118,7 @@ QUERY_TEST(
       UNKNOWN_REFERENCE_IS_EMPTY,
       REFERENCE_AS_SUBQUERY,
       QUERY_DEFINITION_SHADOWS_LIBRARY,
-      ERROR_NAMES_THE_DEFINITION
+      ERROR_NAMES_THE_DEFINITION,
+      GROUP_BY
    )
 )

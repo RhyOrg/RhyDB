@@ -11,6 +11,7 @@
 #include "rhydb/query_engine/operators/order_by_node.h"
 #include "rhydb/query_engine/operators/order_by_with_limit_node.h"
 #include "rhydb/query_engine/operators/table_scan_node.h"
+#include "rhydb/query_engine/operators/with_ordinality_node.h"
 #include "rhydb/query_engine/order_by_field.h"
 #include "rhydb/query_engine/scalar_expressions/literal.h"
 #include "rhydb/query_engine/scalar_expressions/scalar_expression.h"
@@ -127,4 +128,37 @@ TEST(SelectKRewritePass, doesNotCombineFetchAboveNonOrderBy) {
    auto result = SelectKRewritePass::run(std::move(fetch));
 
    EXPECT_EQ(result->kind(), operators::NodeKind::FETCH);
+}
+
+// Fetch(count, offset=0)(WithOrdinality(OrderBy)) is pushed to WithOrdinality(OrderByWithLimit):
+// the prefix limit keeps the same rows whether it numbers before or after, so numbering can move
+// below the limit, letting the fetch combine with the order-by into a top-k.
+TEST(SelectKRewritePass, pushesPrefixFetchBelowWithOrdinalityAndCombines) {
+   auto with_ordinality =
+      std::make_unique<operators::WithOrdinalityNode>(makeOrderBy(idAscending()), "ordinality");
+   auto fetch = std::make_unique<operators::FetchNode>(std::move(with_ordinality), 5, std::nullopt);
+
+   auto result = SelectKRewritePass::run(std::move(fetch));
+
+   ASSERT_EQ(result->kind(), operators::NodeKind::WITH_ORDINALITY);
+   auto* ordinality = dynamic_cast<operators::WithOrdinalityNode*>(result.get());
+   ASSERT_NE(ordinality, nullptr);
+   ASSERT_EQ(ordinality->child->kind(), operators::NodeKind::ORDER_BY_WITH_LIMIT);
+   auto* combined = dynamic_cast<operators::OrderByWithLimitNode*>(ordinality->child.get());
+   EXPECT_EQ(combined->limit, 5);
+   EXPECT_EQ(combined->offset, std::nullopt);
+}
+
+// An offset changes which rows survive the limit, so numbering must stay above the fetch: the node
+// is left as Fetch(WithOrdinality(...)) and no top-k rewrite happens.
+TEST(SelectKRewritePass, doesNotPushFetchWithOffsetBelowWithOrdinality) {
+   auto with_ordinality =
+      std::make_unique<operators::WithOrdinalityNode>(makeOrderBy(idAscending()), "ordinality");
+   auto fetch = std::make_unique<operators::FetchNode>(std::move(with_ordinality), 5, 2);
+
+   auto result = SelectKRewritePass::run(std::move(fetch));
+
+   ASSERT_EQ(result->kind(), operators::NodeKind::FETCH);
+   auto* outer_fetch = dynamic_cast<operators::FetchNode*>(result.get());
+   EXPECT_EQ(outer_fetch->child->kind(), operators::NodeKind::WITH_ORDINALITY);
 }

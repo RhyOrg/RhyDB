@@ -33,14 +33,14 @@ ci: format all-tests
 conanprofile:
 	buildScripts/create-conanprofile
 
-${DEPENDENCIES_FLAG}: conanfile.py conanprofile buildScripts/install-dependencies
+${DEPENDENCIES_FLAG}: conanfile.py conan.lock conanprofile buildScripts/install-dependencies
 	buildScripts/install-dependencies
 	touch ${DEPENDENCIES_FLAG}
 
 build/wasm/conanprofile-emscripten: buildScripts/create-wasm-conanprofile
 	buildScripts/create-wasm-conanprofile
 
-${WASM_DEPENDENCIES_FLAG}: conanfile.py conanprofile build/wasm/conanprofile-emscripten
+${WASM_DEPENDENCIES_FLAG}: conanfile.py conan.lock conanprofile build/wasm/conanprofile-emscripten
 	buildScripts/install-wasm-dependencies
 	touch ${WASM_DEPENDENCIES_FLAG}
 
@@ -52,7 +52,7 @@ build/wasm64/conanprofile-emscripten: buildScripts/create-wasm-conanprofile
 # can corrupt the shared recipe/source store, so the wasm64 install is ordered
 # after the wasm one via an order-only prerequisite (|). Order-only keeps the
 # sequencing without forcing a wasm64 reinstall whenever the wasm flag is newer.
-${WASM64_DEPENDENCIES_FLAG}: conanfile.py conanprofile build/wasm64/conanprofile-emscripten | ${WASM_DEPENDENCIES_FLAG}
+${WASM64_DEPENDENCIES_FLAG}: conanfile.py conan.lock conanprofile build/wasm64/conanprofile-emscripten | ${WASM_DEPENDENCIES_FLAG}
 	WASM_ARCH=wasm64 buildScripts/install-wasm-dependencies
 	touch ${WASM64_DEPENDENCIES_FLAG}
 

@@ -84,6 +84,7 @@ Notes:
 - One side must be a column identifier; the other a literal value. The column may
   be on either side (`age > 30` equals `30 < age`).
 - The literal operand must **not** be `null`; use `isNull()` or `isNotNull()` instead.
+- To compare so that nulls are equal to each other, use [`is()`](#isleft-right) instead of `=`.
 - Ordering operators are **not** supported for boolean columns.
 - Comparisons **exclude** null values: a null cell never matches any comparison,
   including `<>`. So `country <> 'Germany'` does not return rows where `country`
@@ -224,6 +225,7 @@ precedence.
 | `reference(reference_name, reference_type := 'nucleotide')`   | The sequence of `reference_genomes` with this name and type, as a one-column table `sequence` |
 | `lineageEdges(lineages, aliases)`, `lineageEdgesWithRecombinants(lineages, aliases)`, `lineageEdgesWithContainedRecombinants(lineages, aliases)` | The graph of a lineage system as an edge table, see [`cladeOf`](#cladeofedges-lineagename-and-lineage-edges) |
 | `cladeOf(edges, lineageName)` | The lineages reachable from `lineageName` in such a graph, see [`cladeOf`](#cladeofedges-lineagename-and-lineage-edges) |
+| `groupBy(input, by, aggs)` | Another name for `group(input, by, aggs)` |
 
 ```
 data.filter(sequence_text.in(reference('main')))
@@ -344,6 +346,23 @@ Skips the first `count` rows. Passes all input columns through unchanged.
 
 ```
 data.order(by:={primary_key}).offset(10).limit(10)
+```
+
+### `withOrdinality([as:=name])`
+
+Appends a column holding the 1-based position of each row in its input, so later operators can
+reference the row number. The optional `as` argument names the output column (defaults
+to `ordinality`). Passes all input columns through unchanged. Fails if the input already has a column
+with the chosen name. The rows are numbered densely (1, 2, 3, …, no gaps) in input order.
+
+The numbering is deterministic when the input order is: after a scan, `filter`, `map`, `project`, or
+an `order` on a unique key. On an unordered input (for example the result of `group`), the rows are
+still numbered densely, but which row receives which number is arbitrary — put an `order` before
+`withOrdinality` if a specific numbering is required.
+
+```
+data.withOrdinality()
+data.order(by:={date}).withOrdinality(as:=row_number)
 ```
 
 ### `randomize([seed:=n])`
@@ -986,6 +1005,20 @@ data.map({full_name := concat(concat(first_name, ' '), last_name)})
 data.map({greeting := 'Hi '.concat(first_name)})
 ```
 
+### `hash(input)`
+
+Hashes the integer `input` to a pseudo-random 64-bit integer, e.g. to order rows deterministically but
+without a visible pattern. `input` must be an `int32` or `int64`; a number gives the same hash in both
+types. The result is an `int64` and can be negative. A `null` value yields `null`.
+
+The hash is deterministic, but its values may change between RhyDB versions: do not store them or rely
+on specific values.
+
+```
+data.map({h := age.hash()})
+data.withOrdinality(as:=row).map({h := row.hash()}).order(by:={h})
+```
+
 ### `between(column, from, to)`
 
 True if `column` is between `from` and `to` (both bounds inclusive). Use `null` for an open bound. Works for dates, integers, and floats.
@@ -1016,6 +1049,31 @@ Instead of a set literal, the values may be given by a subquery: any table expre
 
 ```
 data.filter(country.in(data.filter(region = 'Asia').project({country})))
+```
+
+### `is(left, right)`
+
+Null-safe equality (SQL `IS NOT DISTINCT FROM`): like `left = right`, but it is never null. Two
+nulls are equal, and a null is not equal to any other value.
+
+| `left` | `right` | `left = right` | `left.is(right)` |
+|--------|---------|----------------|------------------|
+| `'a'`  | `'a'`   | true           | true             |
+| `'a'`  | `'b'`   | false          | false            |
+| `'a'`  | null    | null           | false            |
+| null   | null    | null           | true             |
+
+So `!(country.is('Germany'))` also returns the rows where `country` is null, and
+`country.is(null)` is the same as `country.isNull()`. A bare `null` operand takes the type of the
+other side.
+
+In a `filter` directly on a table, one side must be a column and the other a literal value, as for
+`=`. In `map` and in filters on computed columns, both sides can be any expression.
+
+```
+country.is('Germany')
+!(country.is('Germany'))
+data.map({sameCountry := country.is(origin_country)})
 ```
 
 ### `isNull(column)`

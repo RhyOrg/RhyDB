@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+
+# Writes conan.lock: the exact version and recipe revision of every Conan dependency, direct and
+# transitive (including tool requirements such as cmake or b2), for every platform RhyDB is built
+# for. The install scripts use it strictly, so a dependency that is not in the lockfile fails the
+# install instead of being resolved to whatever ConanCenter serves that day.
+#
+#   buildScripts/update-conan-lock            keep the locked entries, resolve only what is missing
+#                                             (run this after editing conanfile.py)
+#   buildScripts/update-conan-lock --upgrade  resolve everything afresh: newest recipe revisions and
+#                                             newest versions of transitive dependencies
+
+set -euo pipefail
+
+./buildScripts/ensure-uv
+
+upgrade=false
+case "${1:-}" in
+  "") ;;
+  --upgrade) upgrade=true ;;
+  *)
+    echo "usage: $0 [--upgrade]" >&2
+    exit 1
+    ;;
+esac
+
+work_dir="$(mktemp -d)"
+trap 'rm -rf "${work_dir}"' EXIT
+
+# Host profiles of the platforms CI builds on. Only the settings that can change which dependencies a
+# recipe requires matter here; nothing is compiled. Recipes rarely branch on compiler versions, so
+# these need not track the exact compilers in use.
+write_profile() {
+  local name="$1"
+  shift
+  printf '%s\n' "[settings]" "$@" > "${work_dir}/${name}"
+}
+write_profile linux-x86_64 os=Linux arch=x86_64 compiler=gcc compiler.version=12 \
+  compiler.libcxx=libstdc++11 compiler.cppstd=gnu17 build_type=Release
+write_profile linux-armv8 os=Linux arch=armv8 compiler=gcc compiler.version=12 \
+  compiler.libcxx=libstdc++11 compiler.cppstd=gnu17 build_type=Release
+write_profile macos-armv8 os=Macos arch=armv8 compiler=apple-clang compiler.version=17 \
+  compiler.libcxx=libc++ compiler.cppstd=gnu17 build_type=Release
+write_profile macos-x86_64 os=Macos arch=x86_64 compiler=apple-clang compiler.version=17 \
+  compiler.libcxx=libc++ compiler.cppstd=gnu17 build_type=Release
+write_profile emscripten-wasm os=Emscripten arch=wasm compiler=emcc compiler.version=4.0.0 \
+  compiler.libcxx=libc++ compiler.cppstd=23 build_type=Release
+write_profile emscripten-wasm64 os=Emscripten arch=wasm64 compiler=emcc compiler.version=4.0.0 \
+  compiler.libcxx=libc++ compiler.cppstd=23 build_type=Release
+
+# Each configuration: host profile, build profile, extra arguments.
+configurations=(
+  "linux-x86_64 linux-x86_64"
+  "linux-x86_64 linux-x86_64 --settings &:build_type=Debug"
+  "linux-armv8 linux-armv8"
+  "linux-armv8 linux-armv8 --settings &:build_type=Debug"
+  "macos-armv8 macos-armv8"
+  "macos-x86_64 macos-x86_64"
+  "emscripten-wasm linux-x86_64 --options &:wasm=True"
+  "emscripten-wasm64 linux-x86_64 --options &:wasm=True"
+)
+
+base_lock_args=()
+if [ "${upgrade}" = true ]; then
+  base_lock_args=(--update)
+elif [ -f conan.lock ]; then
+  base_lock_args=(--lockfile conan.lock --lockfile-partial)
+fi
+
+partial_locks=()
+i=0
+for configuration in "${configurations[@]}"; do
+  read -r -a parts <<< "${configuration}"
+  host="${parts[0]}"
+  build="${parts[1]}"
+  extra=("${parts[@]:2}")
+  out="${work_dir}/conan-${i}.lock"
+  echo "Locking ${configuration}" >&2
+  # --lockfile-clean drops entries that this configuration does not use. The merge below joins the
+  # configurations again, so entries left over from earlier versions of conanfile.py disappear.
+  # TODO(#986) remove setting 'arrow/*:compiler.cppstd=20' when arrow compilation for C++23 is fixed
+  uv run --project buildScripts conan lock create . \
+    ${base_lock_args[@]+"${base_lock_args[@]}"} \
+    --lockfile-clean \
+    --profile:host "${work_dir}/${host}" --profile:build "${work_dir}/${build}" \
+    --settings 'arrow/*:compiler.cppstd=20' \
+    ${extra[@]+"${extra[@]}"} \
+    --lockfile-out "${out}"
+  partial_locks+=(--lockfile "${out}")
+  i=$((i + 1))
+done
+
+uv run --project buildScripts conan lock merge "${partial_locks[@]}" --lockfile-out conan.lock

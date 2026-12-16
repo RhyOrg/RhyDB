@@ -16,19 +16,6 @@
       "usherTree": "key_49"
     },
     {
-      "age": 50,
-      "country": "Switzerland",
-      "date": "2021-02-23",
-      "division": "Solothurn",
-      "primary_key": "key_21",
-      "pango_lineage": "B.1.1.7",
-      "qc_value": 0.95,
-      "region": "Europe",
-      "test_boolean_column": null,
-      "unsorted_date": "2021-07-04",
-      "usherTree": "key_21"
-    },
-    {
       "age": 54,
       "country": "Switzerland",
       "date": "2021-03-19",
@@ -53,6 +40,19 @@
       "test_boolean_column": null,
       "unsorted_date": "2020-12-17",
       "usherTree": "key_13"
+    },
+    {
+      "age": 50,
+      "country": "Switzerland",
+      "date": "2021-02-23",
+      "division": "Solothurn",
+      "primary_key": "key_21",
+      "pango_lineage": "B.1.1.7",
+      "qc_value": 0.95,
+      "region": "Europe",
+      "test_boolean_column": null,
+      "unsorted_date": "2021-07-04",
+      "usherTree": "key_21"
     }
   ]
 }

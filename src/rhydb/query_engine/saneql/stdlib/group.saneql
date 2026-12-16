@@ -1,0 +1,2 @@
+-- Another name for the builtin `group`.
+let groupBy(input table, by expression, aggs expression) := input.group(by, aggs),

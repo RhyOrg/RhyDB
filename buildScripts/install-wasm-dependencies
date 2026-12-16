@@ -12,7 +12,7 @@ case "${WASM_ARCH}" in
 esac
 
 # TODO(#986) remove setting 'arrow/*:compiler.cppstd=20' when arrow compilation for C++23 is fixed
-uv run --project buildScripts conan install . --update \
+uv run --project buildScripts conan install . --lockfile conan.lock \
   -o '&:wasm=True' \
   --build=missing \
   '--build=abseil/*' \
