@@ -14,26 +14,13 @@
 #include <arrow/util/async_generator_fwd.h>
 #include <spdlog/spdlog.h>
 
+#include "rhydb/common/murmur_hash.h"
 #include "rhydb/common/panic.h"
 #include "rhydb/query_engine/exec_node/stop_forwarding_node.h"
 
 namespace rhydb::query_engine::operators {
 
 const std::string RANDOMIZE_HASH_FIELD_NAME{"__RHYDB_RANDOMIZE_HASH"};
-
-namespace {
-
-uint64_t hash64(uint64_t value, uint64_t seed) {
-   value ^= seed;
-   value ^= value >> 33;
-   value *= 0xff51afd7ed558ccdULL;
-   value ^= value >> 33;
-   value *= 0xc4ceb9fe1a85ec53ULL;
-   value ^= value >> 33;
-   return value;
-}
-
-}  // namespace
 
 arrow::Result<arrow::acero::ExecNode*> removeRandomizeColumn(
    arrow::acero::ExecPlan& plan,
@@ -98,7 +85,7 @@ arrow::Result<arrow::acero::ExecNode*> addRandomizeColumn(
 
             arrow::UInt64Builder randomize_column_builder;
             for (int64_t i = 0; i < rows_in_batch; ++i) {
-               const uint64_t hash_val = hash64(start_of_batch + i, randomize_seed);
+               const uint64_t hash_val = common::murmur64((start_of_batch + i) ^ randomize_seed);
                ARROW_RETURN_NOT_OK(randomize_column_builder.Append(hash_val));
             }
 

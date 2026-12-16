@@ -19,6 +19,7 @@
 #include "rhydb/query_engine/scalar_expressions/at.h"
 #include "rhydb/query_engine/scalar_expressions/comparison.h"
 #include "rhydb/query_engine/scalar_expressions/field_ref.h"
+#include "rhydb/query_engine/scalar_expressions/hash.h"
 #include "rhydb/query_engine/scalar_expressions/literal.h"
 #include "rhydb/query_engine/scalar_expressions/zstd_decompress_scalar.h"
 #include "rhydb/schema/database_schema.h"
@@ -254,6 +255,40 @@ TEST(MapPullupPass, mergesAtOverDecompressIntoOneMap) {
    );
    ASSERT_NE(decompress, nullptr);
    EXPECT_TRUE(scalar_expressions::isA<scalar_expressions::FieldRef>(decompress->input.get()));
+}
+
+// --- Two stacked maps are contracted into one: the upper `hash` over the lower column `x := 3`
+// becomes a single map whose `h` assignment holds hash(3). ---
+
+TEST(MapPullupPass, mergesHashOverMappedColumnIntoOneMap) {
+   std::vector<operators::MapNode::Assignment> upper_assignments;
+   upper_assignments.push_back({
+      .output_column = {.name = "h", .type = DataType::INT64},
+      .expression =
+         std::make_unique<scalar_expressions::Hash>(std::make_unique<scalar_expressions::FieldRef>(
+            ColumnIdentifier{.name = "x", .type = DataType::INT64}
+         )),
+   });
+   auto upper_map =
+      std::make_unique<operators::MapNode>(makeMap(makeScan()), std::move(upper_assignments));
+
+   auto result = MapPullupPass::run(std::move(upper_map));
+
+   ASSERT_EQ(result->kind(), operators::NodeKind::MAP);
+   auto* merged = dynamic_cast<operators::MapNode*>(result.get());
+   EXPECT_EQ(merged->child->kind(), operators::NodeKind::TABLE_SCAN);
+
+   const auto hash_assignment =
+      std::ranges::find_if(merged->assignments, [](const auto& assignment) {
+         return assignment.output_column.name == "h";
+      });
+   ASSERT_NE(hash_assignment, merged->assignments.end());
+   const auto* hash_expression =
+      scalar_expressions::dynCast<scalar_expressions::Hash>(hash_assignment->expression.get());
+   ASSERT_NE(hash_expression, nullptr);
+   EXPECT_TRUE(
+      scalar_expressions::isA<scalar_expressions::Int64Literal>(hash_expression->input.get())
+   );
 }
 
 // --- The merge safely declines when an upper expression references a lower-produced column through

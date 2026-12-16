@@ -13,8 +13,9 @@ namespace rhydb::query_engine::operators {
 /// never visible in a query result.
 extern const std::string RANDOMIZE_HASH_FIELD_NAME;
 
-/// Appends a `RANDOMIZE_HASH_FIELD_NAME` column holding `hash64(row_index, randomize_seed)` to the
-/// stream, so a subsequent sort/select on that column yields a deterministic pseudo-random order.
+/// Appends a `RANDOMIZE_HASH_FIELD_NAME` column holding `murmur64(row_index ^ randomize_seed)` to
+/// the stream, so a subsequent sort/select on that column yields a deterministic pseudo-random
+/// order.
 arrow::Result<arrow::acero::ExecNode*> addRandomizeColumn(
    arrow::acero::ExecPlan& plan,
    arrow::acero::ExecNode* top_node,

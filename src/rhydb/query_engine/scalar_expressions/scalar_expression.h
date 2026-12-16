@@ -33,6 +33,7 @@ class ScalarExpression {
       AT,
       CONCAT,
       ISO_WEEK,
+      HASH,
       CAST,
       N_OF,
       NEGATION,
