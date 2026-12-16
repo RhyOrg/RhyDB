@@ -54,10 +54,11 @@ const QueryTestData TEST_DATA{
    .without_unaligned_sequences = true,
 };
 
-constexpr int64_t HASH_OF_1 = -5451962507482445012LL;
-constexpr int64_t HASH_OF_2 = 4233148493373801447LL;
-constexpr int64_t HASH_OF_5 = -2996345967259921035LL;
-constexpr int64_t HASH_OF_42 = -9148929187392628276LL;
+constexpr int64_t HASH_OF_0 = -7160610219483255062LL;
+constexpr int64_t HASH_OF_1 = 2717770620714153248LL;
+constexpr int64_t HASH_OF_2 = -506827221854816315LL;
+constexpr int64_t HASH_OF_5 = -457672154219356963LL;
+constexpr int64_t HASH_OF_42 = 3250621881602310087LL;
 
 const QueryTestScenario HASH_INT64_COLUMN_SCENARIO = {
    .name = "HASH_INT64_COLUMN",
@@ -103,6 +104,13 @@ const QueryTestScenario HASH_LITERAL_SCENARIO = {
    }),
 };
 
+// 0 does not hash to 0
+const QueryTestScenario HASH_ZERO_SCENARIO = {
+   .name = "HASH_ZERO",
+   .query = "data.map({h := hash(0)}).limit(1).project({h})",
+   .expected_query_result = nlohmann::json({{{"h", HASH_OF_0}}}),
+};
+
 const QueryTestScenario HASH_NULL_LITERAL_SCENARIO = {
    .name = "HASH_NULL_LITERAL",
    .query = "data.map({h := hash(null::int64)}).project({primaryKey, h})",
@@ -114,23 +122,23 @@ const QueryTestScenario HASH_NULL_LITERAL_SCENARIO = {
    }),
 };
 
-// The signed order of the hashes: id_3 (negative), id_0 (negative), id_1 (positive).
+// The signed order of the hashes: id_1 (negative), id_0 (positive), id_3 (larger positive).
 const QueryTestScenario HASH_ORDER_SCENARIO = {
    .name = "HASH_ORDER",
    .query =
       "data.map({h := int64_value.hash()}).filter(h.isNotNull()).order(by:={h})"
       ".project({primaryKey})",
    .expected_query_result = nlohmann::json({
-      {{"primaryKey", "id_3"}},
-      {{"primaryKey", "id_0"}},
       {{"primaryKey", "id_1"}},
+      {{"primaryKey", "id_0"}},
+      {{"primaryKey", "id_3"}},
    }),
 };
 
 const QueryTestScenario HASH_FILTER_ABOVE_MAP_SCENARIO = {
    .name = "HASH_FILTER_ABOVE_MAP",
    .query = "data.map({h := int64_value.hash()}).filter(h > 0).project({primaryKey})",
-   .expected_query_result = nlohmann::json({{{"primaryKey", "id_1"}}}),
+   .expected_query_result = nlohmann::json({{{"primaryKey", "id_0"}}, {{"primaryKey", "id_3"}}}),
 };
 
 // A filter directly on a table can only compare a column with a literal, so the hash must be
@@ -166,6 +174,7 @@ QUERY_TEST(
       HASH_INT32_COLUMN_SCENARIO,
       HASH_FUNCTION_CALL_SYNTAX_SCENARIO,
       HASH_LITERAL_SCENARIO,
+      HASH_ZERO_SCENARIO,
       HASH_NULL_LITERAL_SCENARIO,
       HASH_ORDER_SCENARIO,
       HASH_FILTER_ABOVE_MAP_SCENARIO,

@@ -67,11 +67,11 @@ TEST(HashExpression, hashesValuesAndKeepsNull) {
    const auto column = table->column(0)->chunk(0);
    const auto& hashes = static_cast<const arrow::Int64Array&>(*column);
    ASSERT_EQ(hashes.length(), 5);
-   EXPECT_EQ(hashes.Value(0), 0);
-   EXPECT_EQ(hashes.Value(1), -5451962507482445012);
+   EXPECT_EQ(hashes.Value(0), -7160610219483255062);
+   EXPECT_EQ(hashes.Value(1), 2717770620714153248);
    EXPECT_TRUE(hashes.IsNull(2));
-   EXPECT_EQ(hashes.Value(3), -9148929187392628276);
-   EXPECT_EQ(hashes.Value(4), 7256831767414464289);
+   EXPECT_EQ(hashes.Value(3), 3250621881602310087);
+   EXPECT_EQ(hashes.Value(4), 4383717382385014336);
 }
 
 TEST(HashExpression, hashesScalarInput) {
@@ -84,8 +84,8 @@ TEST(HashExpression, hashesScalarInput) {
    const auto column = table->column(0)->chunk(0);
    const auto& hashes = static_cast<const arrow::Int64Array&>(*column);
    ASSERT_EQ(hashes.length(), 2);
-   EXPECT_EQ(hashes.Value(0), -2996345967259921035);
-   EXPECT_EQ(hashes.Value(1), -2996345967259921035);
+   EXPECT_EQ(hashes.Value(0), -457672154219356963);
+   EXPECT_EQ(hashes.Value(1), -457672154219356963);
 }
 
 TEST(HashExpression, hashesNullScalarToNull) {
