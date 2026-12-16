@@ -49,12 +49,6 @@ class Operator {
 
    [[nodiscard]] virtual std::string toString() const = 0;
 
-   /// The number of operators in the tree rooted at this operator, including itself
-   [[nodiscard]] virtual size_t nodeCount() const { return 1; }
-
-   /// The summed `nodeCount` of `operators`
-   [[nodiscard]] static size_t nodeCountOf(const std::vector<std::unique_ptr<Operator>>& operators);
-
    static std::unique_ptr<Operator> negate(std::unique_ptr<Operator>&& some_operator);
 };
 

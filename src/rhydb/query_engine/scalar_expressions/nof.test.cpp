@@ -209,6 +209,21 @@ TEST(NOfRewrite, deeplyNestedExactlyNIsRejected) {
    );
 }
 
+TEST(NOfCompile, deeplyNestedExactlyNThatFoldsToAConstantIsRejected) {
+   const auto table = tableOfAllBoolCombinations();
+   // `[exactly-0-of: X, true]` is false for every X, so the compiled filter folds to Empty. The
+   // query must still be rejected quickly instead of compiling X twice per nesting level.
+   std::unique_ptr<ScalarExpression> expression =
+      std::make_unique<FieldRef>(ColumnIdentifier{.name = "a", .type = DataType::BOOL});
+   for (int level = 0; level < 40; ++level) {
+      ScalarExpressionVector children;
+      children.push_back(std::move(expression));
+      children.push_back(std::make_unique<BoolLiteral>(true));
+      expression = std::make_unique<NOf>(std::move(children), 0, true);
+   }
+   EXPECT_THROW(std::ignore = expression->compile(table, false), IllegalQueryException);
+}
+
 namespace {
 
 /// `[exactly-1-of: a, a, ..., a]` with 5000 children, wide but below the expansion limit

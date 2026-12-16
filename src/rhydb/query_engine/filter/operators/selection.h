@@ -227,10 +227,6 @@ class Selection : public Operator {
 
    [[nodiscard]] std::string toString() const override;
 
-   [[nodiscard]] size_t nodeCount() const override {
-      return 1 + (child_operator.has_value() ? child_operator.value()->nodeCount() : 0);
-   }
-
    static std::unique_ptr<Operator> negate(std::unique_ptr<Selection>&& selection);
 };
 

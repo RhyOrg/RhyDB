@@ -40,10 +40,6 @@ class Intersection : public Operator {
 
    [[nodiscard]] std::string toString() const override;
 
-   [[nodiscard]] size_t nodeCount() const override {
-      return 1 + nodeCountOf(children) + nodeCountOf(negated_children);
-   }
-
    [[nodiscard]] Type type() const override;
 
    [[nodiscard]] roaring_util::CopyOnWriteContainer evaluateChunk(uint16_t chunk_id) const override;
