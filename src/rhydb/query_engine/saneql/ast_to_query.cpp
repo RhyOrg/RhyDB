@@ -500,9 +500,7 @@ ScalarExpressionPtr handleBetween(
 
    if (isDateExpression(from_expr) || isDateExpression(to_expr)) {
       return std::make_unique<scalar_expressions::DateBetween>(
-         resolveColumn(column_name, schema),
-         extractOptionalDateValue(from_expr),
-         extractOptionalDateValue(to_expr)
+         column, extractOptionalDateValue(from_expr), extractOptionalDateValue(to_expr)
       );
    }
    if (isFloatLiteral(from_expr) || isFloatLiteral(to_expr)) {
@@ -514,9 +512,7 @@ ScalarExpressionPtr handleBetween(
       if (!isNullLiteral(to_expr)) {
          to_val = extractNumericAsFloatLiteral(to_expr);
       }
-      return std::make_unique<scalar_expressions::FloatBetween>(
-         resolveColumn(column_name, schema), from_val, to_val
-      );
+      return std::make_unique<scalar_expressions::FloatBetween>(column, from_val, to_val);
    }
    if (isIntLiteral(from_expr) || isIntLiteral(to_expr)) {
       std::optional<int64_t> from_val;
@@ -527,9 +523,7 @@ ScalarExpressionPtr handleBetween(
       if (!isNullLiteral(to_expr)) {
          to_val = extractInt64Literal(to_expr);
       }
-      return std::make_unique<scalar_expressions::IntBetween>(
-         resolveColumn(column_name, schema), from_val, to_val
-      );
+      return std::make_unique<scalar_expressions::IntBetween>(column, from_val, to_val);
    }
    throw IllegalQueryException(
       "Could not infer type of between expression. From-value or to-value needs to be a typed "
