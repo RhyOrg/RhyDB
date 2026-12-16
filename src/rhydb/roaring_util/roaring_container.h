@@ -568,10 +568,6 @@ static_assert(sizeof(RoaringContainerView) == (sizeof(void*) == 8 ? 16 : 12));
 [[nodiscard]] RoaringContainer operator-(RoaringContainerView lhs, RoaringContainerView rhs);
 [[nodiscard]] RoaringContainer operator|(RoaringContainerView lhs, RoaringContainerView rhs);
 
-/// Sets the bits of the values `view` holds in the bitset `words`, where bit `i % 64` of word
-/// `i / 64` stands for value `i`. The other bits are left as they are.
-void orIntoBitset(RoaringContainerView view, std::span<uint64_t, BITSET_CONTAINER_WORDS> words);
-
 /// The values in `[0, universe_size)` that `view` does not hold, with `universe_size <= 2^16`.
 /// `view` must not hold values outside of that range.
 [[nodiscard]] RoaringContainer complement(RoaringContainerView view, uint32_t universe_size);

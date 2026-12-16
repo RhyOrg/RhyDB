@@ -26,10 +26,8 @@
 #include "rhydb/roaring_util/subset_ranks.h"
 
 using rhydb::roaring_util::BitmapBuilderByContainer;
-using rhydb::roaring_util::BITSET_CONTAINER_WORDS;
 using rhydb::roaring_util::ContainerType;
 using rhydb::roaring_util::CopyOnWriteContainer;
-using rhydb::roaring_util::orIntoBitset;
 using rhydb::roaring_util::RoaringContainer;
 using rhydb::roaring_util::RoaringContainerView;
 using rhydb::roaring_util::detail::ContainerAccess;
@@ -552,33 +550,6 @@ TEST(RoaringContainerSetAlgebra, unionWithEmptyOperandsReturnsTheOther) {
    const RoaringContainer both_empty = RoaringContainerView{empty} | RoaringContainerView{empty};
    EXPECT_TRUE(both_empty.empty());
    EXPECT_NE(ContainerAccess::raw(both_empty), nullptr);
-}
-
-TEST(RoaringContainerSetAlgebra, orIntoBitsetSetsTheValuesOfEveryContainerType) {
-   auto array = makeContainer({1, 64, 65, 1000});
-   auto run = RoaringContainer::ofRange(60, 200);
-   run.runOptimizeAndShrink();
-   auto bitset = makeContainer({});
-   for (uint32_t value = 0; value < 65536; value += 3) {
-      bitset.add(static_cast<uint16_t>(value));
-   }
-   for (const auto* container : {&array, &run, &bitset}) {
-      std::vector<uint64_t> words(BITSET_CONTAINER_WORDS, 0);
-      words[0] = 1U << 7U;  // left as it is
-      orIntoBitset(
-         RoaringContainerView{*container},
-         std::span<uint64_t, BITSET_CONTAINER_WORDS>{words.data(), BITSET_CONTAINER_WORDS}
-      );
-      roaring::Roaring expected = toRoaring(*container);
-      expected.add(7);
-      roaring::Roaring actual;
-      for (uint32_t value = 0; value < 65536; ++value) {
-         if (((words[value / 64] >> (value % 64)) & 1U) != 0) {
-            actual.add(value);
-         }
-      }
-      EXPECT_EQ(actual, expected);
-   }
 }
 
 TEST(RoaringContainerSetAlgebra, fastUnionOfNoneOneOrTwoContainers) {
