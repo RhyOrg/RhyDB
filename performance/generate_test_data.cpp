@@ -90,6 +90,15 @@ constexpr auto DATASETS = std::to_array<Dataset>({
       .name = CO_OCCURRENCE_NDJSON,
       .write = [](std::ostream& out) { writeCoOccurrenceNdjson(out, makeCoOccurrenceReference()); },
    },
+   // Mutations in bands of fixed density for nof_density_benchmark (uses its own all-A reference).
+   {
+      .name = NOF_DENSITY_NDJSON,
+      .write = [](std::ostream& out) { writeNOfDensityNdjson(out, nofDensityLayout()); },
+   },
+   {
+      .name = NOF_DENSITY_WIDE_NDJSON,
+      .write = [](std::ostream& out) { writeNOfDensityNdjson(out, nofDensityWideLayout()); },
+   },
 });
 
 void writeDataset(std::string_view name) {

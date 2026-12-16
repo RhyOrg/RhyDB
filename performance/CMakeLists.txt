@@ -29,6 +29,8 @@ benchmark_dataset(sequence_column_sequences.ndjson GENERATE)
 benchmark_dataset(mutation_reads.ndjson GENERATE)
 benchmark_dataset(string_equals_records.ndjson GENERATE)
 benchmark_dataset(co_occurrence_sequences.ndjson GENERATE)
+benchmark_dataset(nof_density_sequences.ndjson GENERATE)
+benchmark_dataset(nof_density_wide_sequences.ndjson GENERATE)
 
 # Real-data slice for real_data_mutations_benchmark.
 benchmark_dataset(wasap_mutation_coverage.ndjson.zst
