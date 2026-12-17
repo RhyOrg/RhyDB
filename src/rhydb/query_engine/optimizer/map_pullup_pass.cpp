@@ -15,6 +15,7 @@
 #include "rhydb/query_engine/operators/project_node.h"
 #include "rhydb/query_engine/scalar_expressions/at.h"
 #include "rhydb/query_engine/scalar_expressions/cast.h"
+#include "rhydb/query_engine/scalar_expressions/coalesce.h"
 #include "rhydb/query_engine/scalar_expressions/concat.h"
 #include "rhydb/query_engine/scalar_expressions/field_ref.h"
 #include "rhydb/query_engine/scalar_expressions/hash.h"
@@ -28,6 +29,7 @@ namespace {
 
 using scalar_expressions::At;
 using scalar_expressions::Cast;
+using scalar_expressions::Coalesce;
 using scalar_expressions::Concat;
 using scalar_expressions::FieldRef;
 using scalar_expressions::Hash;
@@ -86,6 +88,14 @@ std::unique_ptr<ScalarExpression> substituteColumns(
          return (left == nullptr || right == nullptr)
                    ? nullptr
                    : std::make_unique<Concat>(std::move(left), std::move(right));
+      }
+      case Kind::COALESCE: {
+         const auto& coalesce = static_cast<const Coalesce&>(expression);
+         auto left = substituteColumns(*coalesce.left, produced);
+         auto right = substituteColumns(*coalesce.right, produced);
+         return (left == nullptr || right == nullptr)
+                   ? nullptr
+                   : std::make_unique<Coalesce>(std::move(left), std::move(right));
       }
       case Kind::ZSTD_DECOMPRESS_SCALAR: {
          const auto& zstd = static_cast<const ZstdDecompressScalar&>(expression);

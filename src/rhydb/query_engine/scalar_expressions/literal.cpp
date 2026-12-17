@@ -233,8 +233,14 @@ std::string NullLiteral::toString() const {
 }
 
 arrow::Result<arrow::compute::Expression> NullLiteral::toArrowExpression() const {
-   return arrow::compute::literal(
-      arrow::Datum(arrow::MakeNullScalar(exec_node::columnTypeToArrowType(value_type)))
+   // A cast of an untyped null rather than a typed null literal: when a call has no exact kernel,
+   // Arrow narrows its literal arguments while binding, which crashes on null large string/binary
+   // literals (`int_column = null::string`). A cast is bound by its declared type and is folded
+   // to the typed null only after its parent call is bound.
+   return arrow::compute::call(
+      "cast",
+      {arrow::compute::literal(arrow::Datum(std::make_shared<arrow::NullScalar>()))},
+      arrow::compute::CastOptions::Safe(exec_node::columnTypeToArrowType(value_type))
    );
 }
 
