@@ -56,6 +56,19 @@ arrow::Result<std::shared_ptr<arrow::Table>> InsertCommand::execute(
       Planner::planQuery(std::move(source_query_), database.tables, query_options, request_id);
 
    auto target_table = database.tables.at(target_table_);
+   // TODO(#1957): allow timestamp inserts
+   // The rows are inserted from their NDJSON form, in which a timestamp is an ISO 8601 string. That
+   // would be accepted by a string column, which would not store a timestamp but its text.
+   for (const auto& field : query_plan.results_schema->fields()) {
+      CHECK_RHYDB_QUERY(
+         field->type()->id() != arrow::Type::TIMESTAMP ||
+            !target_table->schema->getColumn(field->name()).has_value(),
+         "insertInto() cannot insert the timestamp column '{}' into the table '{}', as timestamps "
+         "cannot be stored",
+         field->name(),
+         target_table_.getName()
+      );
+   }
    const size_t rows_before = target_table->row_layout.numRows();
 
    TableInsertSink output_sink{target_table, query_plan.results_schema};

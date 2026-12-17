@@ -456,17 +456,6 @@ std::unique_ptr<Operator> compileIntComparison(
 
 }  // namespace
 
-void checkTimestampComparable(const ScalarExpression& left, const ScalarExpression& right) {
-   // Arrow would silently cast e.g. a date to a timestamp, so a mix is rejected explicitly
-   CHECK_RHYDB_QUERY(
-      (left.type() == schema::DataType::TIMESTAMP) == (right.type() == schema::DataType::TIMESTAMP),
-      "a timestamp can only be compared with a timestamp, but got {} and {}; cast the other "
-      "side with e.g. '2026-12-16T09:03:15Z'::timestamp",
-      schema::dataTypeToString(left.type()),
-      schema::dataTypeToString(right.type())
-   );
-}
-
 Comparison::Comparison(
    std::unique_ptr<ScalarExpression> left,
    std::unique_ptr<ScalarExpression> right,
@@ -474,9 +463,7 @@ Comparison::Comparison(
 )
     : left(std::move(left)),
       right(std::move(right)),
-      comparator(comparator) {
-   checkTimestampComparable(*this->left, *this->right);
-}
+      comparator(comparator) {}
 
 std::string Comparison::toString() const {
    return fmt::format(

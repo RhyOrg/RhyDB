@@ -11,11 +11,6 @@
 
 namespace rhydb::query_engine::scalar_expressions {
 
-/// Throws an IllegalQueryException if exactly one of the two expressions is a timestamp. Other
-/// type combinations are not checked here: whether a column's storage supports the comparison is
-/// checked when compiling against a table.
-void checkTimestampComparable(const ScalarExpression& left, const ScalarExpression& right);
-
 /// Comparison predicate: `left <op> right`, for every comparison operator the
 /// query language offers (`=`, `<>`, `<`, `<=`, `>`, `>=`). One side is a column
 /// reference (FieldRef) and the other a literal value; compile() recognises this

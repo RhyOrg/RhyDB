@@ -49,6 +49,7 @@
 #include "rhydb/query_engine/scalar_expressions/and.h"
 #include "rhydb/query_engine/scalar_expressions/at.h"
 #include "rhydb/query_engine/scalar_expressions/cast.h"
+#include "rhydb/query_engine/scalar_expressions/coalesce.h"
 #include "rhydb/query_engine/scalar_expressions/comparison.h"
 #include "rhydb/query_engine/scalar_expressions/concat.h"
 #include "rhydb/query_engine/scalar_expressions/date_between.h"
@@ -84,7 +85,9 @@ using rhydb::query_engine::filter::operators::Comparator;
 using rhydb::query_engine::saneql::ast::BinaryOp;
 using rhydb::query_engine::saneql::ast::TypeCast;
 using rhydb::query_engine::scalar_expressions::castConstant;
+using rhydb::query_engine::scalar_expressions::Coalesce;
 using rhydb::query_engine::scalar_expressions::isCastSupported;
+using rhydb::query_engine::scalar_expressions::NullLiteral;
 using rhydb::query_engine::scalar_expressions::ScalarExpression;
 using rhydb::schema::DataType;
 using rhydb::schema::DataTypePtr;
@@ -324,7 +327,7 @@ std::unique_ptr<ScalarExpression> convertTypeCast(
    const DataTypePtr target_type = resolveCastTargetType(cast, location);
 
    if (ast::isNullLiteral(*cast.operand)) {
-      return std::make_unique<scalar_expressions::NullLiteral>(target_type);
+      return std::make_unique<NullLiteral>(target_type);
    }
    if (
       target_type == DataType::DATE32 &&
@@ -435,61 +438,30 @@ ScalarExpressionPtr convertLogicalExprToFilter(
 // Scalar function handlers (registered in ScalarFunctionRegistry)
 // ========================================================================
 
-/// `column >= from && column <= to`, leaving out the comparison of a `null` bound (to be changed
-/// to SQL semantics for all types, see #1868).
-/// The specialized between expressions (`DateBetween`, `IntBetween`, `FloatBetween`) exist to
-/// compile fast filters on stored columns, e.g. a binary search on sorted columns. Timestamps only
-/// exist in query results, never in stored columns, so they are always evaluated by Arrow and gain
-/// nothing from such a class. Comparisons give the same Arrow evaluation and already reject
-/// non-timestamp bounds (see `checkTimestampComparable`).
-ScalarExpressionPtr buildTimestampBetween(
-   const schema::ColumnIdentifier& column,
-   const ast::Expression& from_expr,
-   const ast::Expression& to_expr,
-   const std::vector<schema::ColumnIdentifier>& schema,
-   const QueryContext& context
-) {
-   scalar_expressions::ScalarExpressionVector comparisons;
-   const auto add_comparison = [&](const ast::Expression& bound, Comparator comparator) {
-      if (isNullLiteral(bound)) {
-         return;
-      }
-      comparisons.push_back(
-         std::make_unique<scalar_expressions::Comparison>(
-            std::make_unique<scalar_expressions::FieldRef>(column),
-            convertToScalar(bound, schema, "between() bound", context),
-            comparator
-         )
-      );
-   };
-   add_comparison(from_expr, Comparator::HIGHER_OR_EQUALS);
-   add_comparison(to_expr, Comparator::LESS_OR_EQUALS);
-   if (comparisons.size() == 1) {
-      return std::move(comparisons.front());
-   }
-   return std::make_unique<scalar_expressions::And>(std::move(comparisons));
-}
-
 ScalarExpressionPtr handleBetween(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const QueryContext& context
+   const QueryContext& /*context*/
 ) {
    auto column_name = extractIdentifierName(args.at("column"));
    const auto& from_expr = args.at("from");
    const auto& to_expr = args.at("to");
 
    const auto column = resolveColumn(column_name, schema);
-   const bool has_typed_bound = !isNullLiteral(from_expr) || !isNullLiteral(to_expr);
-   if (column.type->getPlainType() == DataType::TIMESTAMP && has_typed_bound) {
-      return buildTimestampBetween(column, from_expr, to_expr, schema, context);
-   }
+   // TODO(#1868): support timestamp columns in between() by rewriting to >= and <=
+   // The between expressions below compare with dates and numbers directly, which Arrow would
+   // silently accept for a timestamp column
+   CHECK_RHYDB_QUERY(
+      column.type->getPlainType() != DataType::TIMESTAMP,
+      "between() does not support the timestamp column '{}'; use '{} >= from && {} <= to'",
+      column.name,
+      column.name,
+      column.name
+   );
 
    if (isDateExpression(from_expr) || isDateExpression(to_expr)) {
       return std::make_unique<scalar_expressions::DateBetween>(
-         resolveColumn(column_name, schema),
-         extractOptionalDateValue(from_expr),
-         extractOptionalDateValue(to_expr)
+         column, extractOptionalDateValue(from_expr), extractOptionalDateValue(to_expr)
       );
    }
    if (isFloatLiteral(from_expr) || isFloatLiteral(to_expr)) {
@@ -501,9 +473,7 @@ ScalarExpressionPtr handleBetween(
       if (!isNullLiteral(to_expr)) {
          to_val = extractNumericAsFloatLiteral(to_expr);
       }
-      return std::make_unique<scalar_expressions::FloatBetween>(
-         resolveColumn(column_name, schema), from_val, to_val
-      );
+      return std::make_unique<scalar_expressions::FloatBetween>(column, from_val, to_val);
    }
    if (isIntLiteral(from_expr) || isIntLiteral(to_expr)) {
       std::optional<int64_t> from_val;
@@ -514,9 +484,7 @@ ScalarExpressionPtr handleBetween(
       if (!isNullLiteral(to_expr)) {
          to_val = extractInt64Literal(to_expr);
       }
-      return std::make_unique<scalar_expressions::IntBetween>(
-         resolveColumn(column_name, schema), from_val, to_val
-      );
+      return std::make_unique<scalar_expressions::IntBetween>(column, from_val, to_val);
    }
    throw IllegalQueryException(
       "Could not infer type of between expression. From-value or to-value needs to be a typed "
@@ -604,10 +572,10 @@ ScalarExpressionPtr handleIs(
    ScalarExpressionPtr right =
       right_is_null ? nullptr : convertToScalar(right_ast, schema, "is() right argument", context);
    if (left_is_null) {
-      left = std::make_unique<scalar_expressions::NullLiteral>(right->type()->getPlainType());
+      left = std::make_unique<NullLiteral>(right->type()->getPlainType());
    }
    if (right_is_null) {
-      right = std::make_unique<scalar_expressions::NullLiteral>(left->type()->getPlainType());
+      right = std::make_unique<NullLiteral>(left->type()->getPlainType());
    }
    return std::make_unique<scalar_expressions::Is>(std::move(left), std::move(right));
 }
@@ -807,6 +775,73 @@ ScalarExpressionPtr handleConcat(
       dataTypeToString(right->type())
    );
    return std::make_unique<scalar_expressions::Concat>(std::move(left), std::move(right));
+}
+
+/// Integer literals are width-agnostic (int64). When the other side of a coalesce is an int32 or a
+/// float, the literal takes that type, so e.g. `age.coalesce(0)` stays an int32.
+ScalarExpressionPtr adaptIntegerLiteral(ScalarExpressionPtr literal, const DataTypePtr& target) {
+   const bool is_target_numeric = target == DataType::INT32 || target == DataType::FLOAT;
+   if (
+      !scalar_expressions::isA<scalar_expressions::Int64Literal>(literal.get()) ||
+      !is_target_numeric
+   ) {
+      return literal;
+   }
+   auto adapted = castConstant(*literal, target);
+   CHECK_RHYDB_QUERY(
+      adapted.ok(),
+      "coalesce(): cannot cast {} from {} to {}: {}",
+      literal->toString(),
+      dataTypeToString(literal->type()),
+      dataTypeToString(target),
+      adapted.status().message()
+   );
+   return std::move(adapted).ValueOrDie();
+}
+
+// NOLINTNEXTLINE(misc-no-recursion)
+ScalarExpressionPtr handleCoalesce(
+   const BoundArguments& args,
+   const std::vector<schema::ColumnIdentifier>& schema,
+   const ScalarConversionContext& context
+) {
+   const auto& left_ast = args.at("left");
+   const auto& right_ast = args.at("right");
+   const bool left_is_null = isNullLiteral(left_ast);
+   const bool right_is_null = isNullLiteral(right_ast);
+   CHECK_RHYDB_QUERY(
+      !(left_is_null && right_is_null),
+      "coalesce(): at least one argument must have a type, e.g. null::int32"
+   );
+
+   // Unlike in a comparison, a bare `null` is allowed. It takes the type of the other side.
+   ScalarExpressionPtr left =
+      left_is_null ? nullptr
+                   : convertToScalar(left_ast, schema, "coalesce() left argument", context);
+   ScalarExpressionPtr right =
+      right_is_null ? nullptr
+                    : convertToScalar(right_ast, schema, "coalesce() right argument", context);
+   if (left_is_null) {
+      left = std::make_unique<NullLiteral>(right->type()->getPlainType());
+   }
+   if (right_is_null) {
+      right = std::make_unique<NullLiteral>(left->type()->getPlainType());
+   }
+
+   const auto left_type = left->type()->getPlainType();
+   const auto right_type = right->type()->getPlainType();
+   left = adaptIntegerLiteral(std::move(left), right_type);
+   right = adaptIntegerLiteral(std::move(right), left_type);
+   CHECK_RHYDB_QUERY(
+      left->type()->getPlainType() == right->type()->getPlainType(),
+      "coalesce(): the arguments must have the same type, but {} is of type {} and {} is of type "
+      "{}",
+      left_ast.toString(),
+      dataTypeToString(left_type),
+      right_ast.toString(),
+      dataTypeToString(right_type)
+   );
+   return std::make_unique<Coalesce>(std::move(left), std::move(right));
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
@@ -2264,6 +2299,7 @@ ScalarFunctionRegistry::ScalarFunctionRegistry() {
    registerFunction("isoWeek", {{pos("input")}}, handleIsoWeek);
    registerFunction("concat", {{pos("left"), pos("right")}}, handleConcat);
    registerFunction("hash", {{pos("input")}}, handleHash);
+   registerFunction("coalesce", {{pos("left"), pos("right")}}, handleCoalesce);
 
    auto symbol_equals_sig =
       FunctionSignature{{named("position"), named("symbol"), named("sequenceName")}};

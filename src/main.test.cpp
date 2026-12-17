@@ -3,6 +3,7 @@
 
 #include <filesystem>
 
+#include <spdlog/cfg/env.h>
 #include <spdlog/spdlog.h>
 
 #include "rhydb/query_engine/arrow_compute.h"
@@ -34,9 +35,9 @@ int main(int argc, char* argv[]) {
    if (auto exit = changeCwdToTestFolder()) {
       return exit;
    }
-   if (spdlog::get_level() > spdlog::level::debug) {
-      spdlog::set_level(spdlog::level::trace);
-   }
+   // Keep the test output short (e.g. for CI logs). Set SPDLOG_LEVEL=trace for more details.
+   spdlog::set_level(spdlog::level::info);
+   spdlog::cfg::load_env_levels();
    rhydb::query_engine::initializeArrowCompute();
    ::testing::InitGoogleMock(&argc, argv);
    return RUN_ALL_TESTS();

@@ -98,8 +98,8 @@ Notes:
   dictionary-encoded string columns.
 - A `binary` column is compared to a binary literal, written as a cast of a string, e.g.
   `payload = 'ACGT'::binary`. Comparing it to a string literal is an error.
-- A `timestamp` can only be compared with a `timestamp`. Comparing it with a `date` or a string is an
-  error; write the other side as a timestamp, e.g. `t > '2021-03-15T00:00:00Z'::timestamp`.
+- A `timestamp` is compared with a `timestamp`, e.g. `t > '2021-03-15T00:00:00Z'::timestamp`.
+  Comparing it with a string is an error.
 
 Examples:
 ```
@@ -1030,13 +1030,36 @@ data.map({h := age.hash()})
 data.withOrdinality(as:=row).map({h := row.hash()}).order(by:={h})
 ```
 
+### `coalesce(left, right)`
+
+Returns the first non-`null` value.
+
+| `left` | `right` | `left.coalesce(right)` |
+|--------|---------|------------------------|
+| `'a'`  | `'b'`   | `'a'`                  |
+| `'a'`  | null    | `'a'`                  |
+| null   | `'b'`   | `'b'`                  |
+| null   | null    | null                   |
+
+Rules:
+- Both arguments must have the same type.
+- An integer literal takes the type of the other argument if that is an `int32` or a `float`, so
+  `age.coalesce(0)` is an `int32` for an `int32` column.
+- A bare `null` takes the type of the other argument.
+- To take the first non-null value of more than two arguments, nest the calls:
+  `coalesce(a, coalesce(b, c))`.
+
+```
+data.map({country := country.coalesce('unknown')})
+data.map({age := age.coalesce(0)}).filter(age > 3)
+```
+
 ### `between(column, from, to)`
 
-True if `column` is between `from` and `to` (both bounds inclusive). Use `null` for an open bound. Works for dates, timestamps, integers, and floats.
+True if `column` is between `from` and `to` (both bounds inclusive). Use `null` for an open bound. Works for dates, integers, and floats. It does not work for timestamps; use comparison operators instead.
 
 ```
 date.between('2021-01-01'::date, '2021-12-31'::date)
-t.between('2021-01-01T00:00:00Z'::timestamp, '2021-01-02T00:00:00Z'::timestamp)
 age.between(18, 65)
 qc_value.between(0.9, null)
 ```

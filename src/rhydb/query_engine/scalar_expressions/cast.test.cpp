@@ -496,6 +496,48 @@ const QueryTestScenario FILTER_BY_NEGATED_NULL_BOOLEAN_CAST_IN_TABLE_SCAN_SCENAR
    .expected_query_result = nlohmann::json::array(),
 };
 
+// ---- typed null literals in comparisons on the Arrow path ----
+
+// Comparing with a null string/binary literal whose type does not match the column made Arrow
+// read the (unset) value of the null scalar while binding the comparison, crashing the server.
+
+const QueryTestScenario NULL_STRING_LITERAL_EQUALS_INT_AFTER_LIMIT_THROWS_SCENARIO = {
+   .name = "NULL_STRING_LITERAL_EQUALS_INT_AFTER_LIMIT_THROWS",
+   .query = "data.limit(10).filter(int_col = null::string).project({primaryKey})",
+   .expected_error_message =
+      "Error when planning query execution: NotImplemented: Function 'equal' has no kernel "
+      "matching input types (int32, large_string)",
+};
+
+const QueryTestScenario NULL_BINARY_LITERAL_LESS_BOOL_AFTER_MAP_THROWS_SCENARIO = {
+   .name = "NULL_BINARY_LITERAL_LESS_BOOL_AFTER_MAP_THROWS",
+   .query = "data.map({b := bool_col}).filter(null::binary < b).project({primaryKey})",
+   .expected_error_message =
+      "Error when planning query execution: NotImplemented: Function 'less' has no kernel "
+      "matching input types (large_binary, bool)",
+};
+
+const QueryTestScenario NULL_STRING_LITERAL_IN_SET_OF_DATE_AFTER_LIMIT_THROWS_SCENARIO = {
+   .name = "NULL_STRING_LITERAL_IN_SET_OF_DATE_AFTER_LIMIT_THROWS",
+   .query = "data.limit(10).filter(date_col.in({null::string})).project({primaryKey})",
+   .expected_error_message =
+      "Error when planning query execution: NotImplemented: Function 'equal' has no kernel "
+      "matching input types (date32[day], large_string)",
+};
+
+const QueryTestScenario NULL_STRING_LITERAL_EQUALS_STRING_AFTER_LIMIT_SCENARIO = {
+   .name = "NULL_STRING_LITERAL_EQUALS_STRING_AFTER_LIMIT",
+   .query =
+      "data.limit(10).filter(text = null::string || text <> null::string).project({primaryKey})",
+   .expected_query_result = nlohmann::json::array(),
+};
+
+const QueryTestScenario NULL_BINARY_LITERAL_NOT_EQUALS_STRING_AFTER_LIMIT_SCENARIO = {
+   .name = "NULL_BINARY_LITERAL_NOT_EQUALS_STRING_AFTER_LIMIT",
+   .query = "data.limit(10).filter(text <> null::binary).project({primaryKey})",
+   .expected_query_result = nlohmann::json::array(),
+};
+
 // ---- casts of boolean expressions ----
 
 const QueryTestScenario COMPARISON_TO_STRING_SCENARIO = {
@@ -657,6 +699,11 @@ QUERY_TEST(
       FILTER_BY_NULL_BOOLEAN_CAST_AFTER_LIMIT_SCENARIO,
       FILTER_BY_NULL_BOOLEAN_CAST_IN_TABLE_SCAN_SCENARIO,
       FILTER_BY_NEGATED_NULL_BOOLEAN_CAST_IN_TABLE_SCAN_SCENARIO,
+      NULL_STRING_LITERAL_EQUALS_INT_AFTER_LIMIT_THROWS_SCENARIO,
+      NULL_BINARY_LITERAL_LESS_BOOL_AFTER_MAP_THROWS_SCENARIO,
+      NULL_STRING_LITERAL_IN_SET_OF_DATE_AFTER_LIMIT_THROWS_SCENARIO,
+      NULL_STRING_LITERAL_EQUALS_STRING_AFTER_LIMIT_SCENARIO,
+      NULL_BINARY_LITERAL_NOT_EQUALS_STRING_AFTER_LIMIT_SCENARIO,
       COMPARISON_TO_STRING_SCENARIO,
       LOGICAL_EXPRESSION_TO_STRING_SCENARIO,
       COMPARISON_TO_INT_THROWS_SCENARIO,

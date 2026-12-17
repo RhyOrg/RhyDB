@@ -374,6 +374,34 @@ TEST(AdminQueryHandler, rejectsPlainReadQueryWithBadRequest) {
    );
 }
 
+// A timestamp is serialized as an ISO 8601 string, which a string column would accept. Rather than
+// storing the text of a timestamp, the insert is rejected.
+TEST(AdminQueryHandler, rejectsInsertingATimestampColumn) {
+   const TemporaryDataDirectory data_directory;
+   auto handle = makeActiveDatabaseWithSourceData(data_directory.path());
+
+   rhydb_app::test::MockResponse response;
+   postAdminQuery(
+      handle,
+      data_directory.path(),
+      "table({{key := 'a', country := '2026-12-16T09:03:15Z'::timestamp, age := 1}})"
+      ".insertInto(archive)",
+      response
+   );
+
+   EXPECT_EQ(response.getStatus(), Poco::Net::HTTPResponse::HTTP_BAD_REQUEST);
+   EXPECT_THAT(
+      response.out_stream.str(),
+      testing::HasSubstr(
+         "insertInto() cannot insert the timestamp column 'country' into the table 'archive', as "
+         "timestamps cannot be stored"
+      )
+   );
+   EXPECT_EQ(
+      handle->getActiveDatabase()->tables.at(TableName{"archive"})->row_layout.numRows(), 0U
+   );
+}
+
 TEST(AdminQueryHandler, rejectsUnknownTargetTableWithBadRequest) {
    const TemporaryDataDirectory data_directory;
    auto handle = makeActiveDatabaseWithSourceData(data_directory.path());
