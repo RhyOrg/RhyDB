@@ -1,0 +1,181 @@
+#include "rhydb/query_engine/exec_node/n_of_expression.h"
+
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <random>
+#include <string>
+#include <vector>
+
+#include <arrow/api.h>
+#include <arrow/compute/exec.h>
+#include <arrow/compute/expression.h>
+
+namespace {
+
+using rhydb::query_engine::exec_node::NOfExpression;
+
+using Values = std::vector<std::optional<bool>>;
+
+/// More rows than `ValueCounts` counts at once, so that the kernel evaluates them in two parts
+constexpr int64_t ROW_COUNT = 70'000;
+/// The arrays are sliced by this many rows, so that their bits do not start at a word boundary
+constexpr int64_t SLICE_OFFSET = 3;
+
+Values randomValues(std::mt19937& rng, double true_density, double null_density) {
+   std::uniform_real_distribution<double> distribution(0.0, 1.0);
+   Values values(ROW_COUNT);
+   for (auto& value : values) {
+      const double draw = distribution(rng);
+      if (draw < null_density) {
+         value = std::nullopt;
+      } else {
+         value = draw < null_density + true_density;
+      }
+   }
+   return values;
+}
+
+std::shared_ptr<arrow::Array> toSlicedArray(const Values& values) {
+   arrow::BooleanBuilder builder;
+   for (int64_t row = 0; row < SLICE_OFFSET; ++row) {
+      EXPECT_TRUE(builder.AppendNull().ok());
+   }
+   for (const auto& value : values) {
+      EXPECT_TRUE((value.has_value() ? builder.Append(*value) : builder.AppendNull()).ok());
+   }
+   auto array = builder.Finish().ValueOrDie();
+   return array->Slice(SLICE_OFFSET);
+}
+
+/// At least (or exactly) `n` of `true_count` true and `null_count` null children, like
+/// `atLeast(n) && !atLeast(n + 1)` for exactly, in three-valued logic
+std::optional<bool> expectedNOf(int64_t true_count, int64_t null_count, int64_t n, bool exactly) {
+   const auto at_least = [&](int64_t required) -> std::optional<bool> {
+      if (true_count >= required) {
+         return true;
+      }
+      if (true_count + null_count >= required) {
+         return std::nullopt;
+      }
+      return false;
+   };
+   if (!exactly) {
+      return at_least(n);
+   }
+   const auto at_least_n = at_least(n);
+   const auto more_than_n = at_least(n + 1);
+   if (at_least_n == false || more_than_n == true) {
+      return false;
+   }
+   if (at_least_n == true && more_than_n == false) {
+      return true;
+   }
+   return std::nullopt;
+}
+
+std::shared_ptr<arrow::Array> evaluate(
+   const arrow::compute::Expression& expression,
+   const std::shared_ptr<arrow::RecordBatch>& batch,
+   int64_t exec_chunk_size
+) {
+   arrow::compute::ExecContext context;
+   context.set_exec_chunksize(exec_chunk_size);
+   auto bound = expression.Bind(*batch->schema(), &context).ValueOrDie();
+   auto result =
+      arrow::compute::ExecuteScalarExpression(bound, arrow::compute::ExecBatch(*batch), &context)
+         .ValueOrDie();
+   return result.make_array();
+}
+
+class NOfExpressionTest : public ::testing::TestWithParam<int64_t> {};
+
+TEST_P(NOfExpressionTest, matchesCountingEveryRow) {
+   const int64_t exec_chunk_size = GetParam();
+   std::mt19937 rng{1931};
+   const std::vector<std::pair<double, double>> densities = {
+      {0.5, 0.0}, {0.5, 0.2}, {0.01, 0.0}, {0.9, 0.05}, {0.3, 0.3}, {0.0, 0.0}, {0.5, 0.0}
+   };
+   std::vector<Values> columns;
+   arrow::FieldVector fields;
+   arrow::ArrayVector arrays;
+   std::vector<arrow::compute::Expression> children;
+   for (size_t index = 0; index < densities.size(); ++index) {
+      columns.push_back(randomValues(rng, densities[index].first, densities[index].second));
+      const std::string name = "c" + std::to_string(index);
+      fields.push_back(arrow::field(name, arrow::boolean()));
+      arrays.push_back(toSlicedArray(columns.back()));
+      children.push_back(arrow::compute::field_ref(name));
+   }
+   // Scalar children count towards every row
+   children.push_back(arrow::compute::literal(true));
+   children.push_back(arrow::compute::literal(false));
+   children.push_back(arrow::compute::literal(arrow::MakeNullScalar(arrow::boolean())));
+   const int64_t scalar_true_count = 1;
+   const int64_t scalar_null_count = 1;
+   const auto batch = arrow::RecordBatch::Make(arrow::schema(fields), ROW_COUNT, arrays);
+
+   const auto child_count = static_cast<int64_t>(children.size());
+   for (const bool exactly : {false, true}) {
+      for (int64_t n = -1; n <= child_count + 1; ++n) {
+         SCOPED_TRACE(::testing::Message() << "n = " << n << ", exactly = " << exactly);
+         const auto result = std::static_pointer_cast<arrow::BooleanArray>(
+            evaluate(NOfExpression::make(children, n, exactly), batch, exec_chunk_size)
+         );
+         ASSERT_EQ(result->length(), ROW_COUNT);
+         int64_t mismatches = 0;
+         for (int64_t row = 0; row < ROW_COUNT; ++row) {
+            int64_t true_count = scalar_true_count;
+            int64_t null_count = scalar_null_count;
+            for (const auto& column : columns) {
+               if (!column[row].has_value()) {
+                  ++null_count;
+               } else if (*column[row]) {
+                  ++true_count;
+               }
+            }
+            const auto expected = expectedNOf(true_count, null_count, n, exactly);
+            const auto actual =
+               result->IsNull(row) ? std::nullopt : std::optional<bool>{result->Value(row)};
+            if (actual != expected) {
+               ++mismatches;
+            }
+         }
+         EXPECT_EQ(mismatches, 0);
+      }
+   }
+}
+
+// An unlimited chunk size passes all rows to one kernel call, which then counts them in two parts.
+// A small one writes the result into slices of the output that do not start at a word boundary.
+INSTANTIATE_TEST_SUITE_P(
+   ExecChunkSizes,
+   NOfExpressionTest,
+   ::testing::Values(std::numeric_limits<int64_t>::max(), 1'000)
+);
+
+TEST(NOfExpression, nestingIsLinear) {
+   // Expanding exactly-n into two thresholds would evaluate the innermost child 4^40 times
+   const auto batch = arrow::RecordBatch::Make(
+      arrow::schema({arrow::field("a", arrow::boolean()), arrow::field("b", arrow::boolean())}),
+      3,
+      {toSlicedArray({true, false, std::nullopt}), toSlicedArray({true, true, true})}
+   );
+   // Exactly one of `x` and `b` is `x` xor `b`, so with `b` true it alternates between `!a` and `a`
+   auto expression = arrow::compute::field_ref("a");
+   for (int depth = 0; depth < 40; ++depth) {
+      expression = NOfExpression::make({expression, arrow::compute::field_ref("b")}, 1, true);
+   }
+   const auto result = std::static_pointer_cast<arrow::BooleanArray>(
+      evaluate(expression, batch, arrow::compute::kDefaultExecChunksize)
+   );
+   ASSERT_EQ(result->length(), 3);
+   EXPECT_TRUE(result->IsValid(0) && result->Value(0));
+   EXPECT_TRUE(result->IsValid(1) && !result->Value(1));
+   EXPECT_TRUE(result->IsNull(2));
+}
+
+}  // namespace
