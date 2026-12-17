@@ -1032,11 +1032,10 @@ data.withOrdinality(as:=row).map({h := row.hash()}).order(by:={h})
 
 ### `between(column, from, to)`
 
-True if `column` is between `from` and `to` (both bounds inclusive). Use `null` for an open bound. Works for dates, timestamps, integers, and floats.
+True if `column` is between `from` and `to` (both bounds inclusive). Use `null` for an open bound. Works for dates, integers, and floats. It does not work for timestamps; use comparison operators instead.
 
 ```
 date.between('2021-01-01'::date, '2021-12-31'::date)
-t.between('2021-01-01T00:00:00Z'::timestamp, '2021-01-02T00:00:00Z'::timestamp)
 age.between(18, 65)
 qc_value.between(0.9, null)
 ```

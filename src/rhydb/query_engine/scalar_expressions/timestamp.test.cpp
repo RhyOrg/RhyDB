@@ -226,58 +226,36 @@ const QueryTestScenario IN_SUBQUERY_SCENARIO = {
    .expected_query_result = nlohmann::json({{{"id", 2}}, {{"id", 3}}}),
 };
 
-const QueryTestScenario BETWEEN_SCENARIO = {
-   .name = "BETWEEN",
+const QueryTestScenario RANGE_WITH_COMPARISONS_SCENARIO = {
+   .name = "RANGE_WITH_COMPARISONS",
    .query = TIMESTAMP_TABLE +
-            ".filter(t.between('2026-12-16T09:03:15.123456Z'::timestamp, "
-            "'2026-12-17T00:00:00Z'::timestamp)).project({id}).order(by:={id})",
+            ".filter(t >= '2026-12-16T09:03:15.123456Z'::timestamp && "
+            "t <= '2026-12-17T00:00:00Z'::timestamp).project({id}).order(by:={id})",
    // Both bounds are inclusive
    .expected_query_result = nlohmann::json({{{"id", 1}}, {{"id", 2}}}),
 };
 
-const QueryTestScenario BETWEEN_WITH_OPEN_LOWER_BOUND_SCENARIO = {
-   .name = "BETWEEN_WITH_OPEN_LOWER_BOUND",
-   .query = TIMESTAMP_TABLE +
-            ".filter(t.between(null, '2026-12-16T09:03:15.123456Z'::timestamp))"
-            ".project({id}).order(by:={id})",
-   .expected_query_result = nlohmann::json({{{"id", 1}}, {{"id", 3}}}),
-};
-
-const QueryTestScenario BETWEEN_WITH_OPEN_UPPER_BOUND_SCENARIO = {
-   .name = "BETWEEN_WITH_OPEN_UPPER_BOUND",
-   .query = TIMESTAMP_TABLE +
-            ".filter(t.between('2026-12-16T09:03:15.123457Z'::timestamp, null))"
-            ".project({id})",
-   .expected_query_result = nlohmann::json({{{"id", 2}}}),
-};
-
-const QueryTestScenario BETWEEN_IN_MAP_SCENARIO = {
-   .name = "BETWEEN_IN_MAP",
-   .query = TIMESTAMP_TABLE +
-            ".map({b := t.between('2026-01-01T00:00:00Z'::timestamp, null)})"
-            ".project({id, b}).order(by:={id})",
-   .expected_query_result = nlohmann::json({
-      {{"id", 1}, {"b", true}},
-      {{"id", 2}, {"b", true}},
-      {{"id", 3}, {"b", false}},
-      {{"id", 4}, {"b", nullptr}},
-   }),
+const QueryTestScenario BETWEEN_WITH_TIMESTAMPS_THROWS_SCENARIO = {
+   .name = "BETWEEN_WITH_TIMESTAMPS_THROWS",
+   .query =
+      TIMESTAMP_TABLE +
+      ".filter(t.between('2026-12-16T09:03:15Z'::timestamp, '2026-12-17T00:00:00Z'::timestamp))",
+   .expected_error_message =
+      "between() does not support the timestamp column 't'; use 't >= from && t <= to'",
 };
 
 const QueryTestScenario BETWEEN_WITH_DATES_THROWS_SCENARIO = {
    .name = "BETWEEN_WITH_DATES_THROWS",
    .query = TIMESTAMP_TABLE + ".filter(t.between('2026-12-16'::date, '2026-12-17'::date))",
    .expected_error_message =
-      "a timestamp can only be compared with a timestamp, but got TIMESTAMP and DATE32; cast the "
-      "other side with e.g. '2026-12-16T09:03:15Z'::timestamp",
+      "between() does not support the timestamp column 't'; use 't >= from && t <= to'",
 };
 
 const QueryTestScenario BETWEEN_WITH_INTEGERS_THROWS_SCENARIO = {
    .name = "BETWEEN_WITH_INTEGERS_THROWS",
    .query = TIMESTAMP_TABLE + ".filter(t.between(1, null))",
    .expected_error_message =
-      "a timestamp can only be compared with a timestamp, but got TIMESTAMP and INT64; cast the "
-      "other side with e.g. '2026-12-16T09:03:15Z'::timestamp",
+      "between() does not support the timestamp column 't'; use 't >= from && t <= to'",
 };
 
 const QueryTestScenario SCHEMA_SCENARIO = {
@@ -396,10 +374,8 @@ QUERY_TEST(
       IN_WITH_STRING_THROWS_SCENARIO,
       IN_WITH_TIMESTAMPS_SCENARIO,
       IN_SUBQUERY_SCENARIO,
-      BETWEEN_SCENARIO,
-      BETWEEN_WITH_OPEN_LOWER_BOUND_SCENARIO,
-      BETWEEN_WITH_OPEN_UPPER_BOUND_SCENARIO,
-      BETWEEN_IN_MAP_SCENARIO,
+      RANGE_WITH_COMPARISONS_SCENARIO,
+      BETWEEN_WITH_TIMESTAMPS_THROWS_SCENARIO,
       BETWEEN_WITH_DATES_THROWS_SCENARIO,
       BETWEEN_WITH_INTEGERS_THROWS_SCENARIO,
       SCHEMA_SCENARIO,
