@@ -5,19 +5,21 @@
 
 #include <gtest/gtest.h>
 
+#include "rhydb/query_engine/catalog.h"
 #include "rhydb/query_engine/operators/unresolved_phylo_subtree_node.h"
 #include "rhydb/query_engine/saneql/parser.h"
 #include "rhydb/schema/database_schema.h"
 #include "rhydb/storage/column/string_column.h"
 #include "rhydb/storage/table.h"
 
+using rhydb::query_engine::Catalog;
 using rhydb::query_engine::saneql::parseAndConvertToQueryTree;
 using rhydb::query_engine::saneql::QueryContext;
 namespace operators = rhydb::query_engine::operators;
 
 namespace {
 
-using Tables = std::map<rhydb::schema::TableName, std::shared_ptr<rhydb::storage::Table>>;
+using rhydb::storage::Tables;
 
 Tables makeTablesWithDefault() {
    using rhydb::schema::ColumnIdentifier;
@@ -38,8 +40,9 @@ Tables makeTablesWithDefault() {
 
 TEST(PhyloSubtree, contractUnaryNodesDefaultsToTrue) {
    auto tables = makeTablesWithDefault();
-   auto node =
-      parseAndConvertToQueryTree("data.phyloSubtree(column:='id')", QueryContext{.tables = tables});
+   auto node = parseAndConvertToQueryTree(
+      "data.phyloSubtree(column:='id')", QueryContext{.catalog = Catalog::fromTables(tables)}
+   );
    const auto* phylo = dynamic_cast<const operators::UnresolvedPhyloSubtreeNode*>(node.get());
    ASSERT_NE(phylo, nullptr);
    EXPECT_TRUE(phylo->contract_unary_nodes);
@@ -48,7 +51,8 @@ TEST(PhyloSubtree, contractUnaryNodesDefaultsToTrue) {
 TEST(PhyloSubtree, contractUnaryNodesCanBeSetToFalse) {
    auto tables = makeTablesWithDefault();
    auto node = parseAndConvertToQueryTree(
-      "data.phyloSubtree(column:='id', contractUnaryNodes:=false)", QueryContext{.tables = tables}
+      "data.phyloSubtree(column:='id', contractUnaryNodes:=false)",
+      QueryContext{.catalog = Catalog::fromTables(tables)}
    );
    const auto* phylo = dynamic_cast<const operators::UnresolvedPhyloSubtreeNode*>(node.get());
    ASSERT_NE(phylo, nullptr);

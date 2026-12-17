@@ -29,6 +29,7 @@
 #include "rhydb/database_info.h"
 #include "rhydb/persistence/exception.h"
 #include "rhydb/query_engine/arrow_compute.h"
+#include "rhydb/query_engine/catalog.h"
 #include "rhydb/query_engine/command/write_command.h"
 #include "rhydb/query_engine/exec_node/arrow_ipc_sink.h"
 #include "rhydb/query_engine/exec_node/ndjson_sink.h"
@@ -240,10 +241,11 @@ roaring::Roaring Database::getFilteredBitmap(
    auto table = maybe_table->second;
 
    auto ast = query_engine::saneql::parseQuery(filter);
+   const auto catalog = query_engine::Catalog::fromTables(tables);
    auto filter_expression = query_engine::saneql::convertToFilter(
       *ast,
       table->schema->getColumnIdentifiers(),
-      query_engine::saneql::QueryContext{.tables = tables}
+      query_engine::saneql::QueryContext{.catalog = catalog}
    );
 
    auto rewritten_filter_expression =
@@ -421,8 +423,9 @@ std::shared_ptr<arrow::Table> valueOrThrow(
 
 std::string Database::executeQueryAsArrowIpc(const std::string& query_string) {
    constexpr std::string_view REQUEST_ID = "executeQueryAsArrowIpc";
+   const auto catalog = query_engine::Catalog::fromTables(tables);
    auto request = query_engine::command::parseRequest(
-      query_string, query_engine::saneql::QueryContext{.tables = tables}
+      query_string, query_engine::saneql::QueryContext{.catalog = catalog}
    );
 
    std::ostringstream output_stream;
@@ -467,8 +470,9 @@ std::shared_ptr<arrow::Table> Database::executeWrite(
    const config::QueryOptions& query_options,
    std::string_view request_id
 ) {
+   const auto catalog = query_engine::Catalog::fromTables(tables);
    const auto request = query_engine::command::parseRequest(
-      query_string, query_engine::saneql::QueryContext{.tables = tables}
+      query_string, query_engine::saneql::QueryContext{.catalog = catalog}
    );
    const auto* command = std::get_if<query_engine::command::WriteCommandPtr>(&request);
    if (command == nullptr) {

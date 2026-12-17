@@ -14,6 +14,7 @@
 #include "rhydb/config/database_config.h"
 #include "rhydb/database.h"
 #include "rhydb/initialize/initializer.h"
+#include "rhydb/query_engine/catalog.h"
 #include "rhydb/query_engine/exec_node/ndjson_sink.h"
 #include "rhydb/query_engine/planner.h"
 #include "rhydb/query_engine/query_plan.h"
@@ -121,7 +122,8 @@ class QueryTestFixture : public ::testing::TestWithParam<QueryTestScenario> {
       const auto query_options =
          scenario.query_options.value_or(config::RuntimeConfig::withDefaults().query_options);
       auto plan_query = [&] {
-         query_engine::saneql::QueryContext context{.tables = shared_database->tables};
+         const auto catalog = query_engine::Catalog::fromTables(shared_database->tables);
+         query_engine::saneql::QueryContext context{.catalog = catalog};
          if (scenario.start_time.has_value()) {
             context.start_time = *scenario.start_time;
          }

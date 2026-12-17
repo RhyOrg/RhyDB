@@ -411,7 +411,8 @@ TEST(AdminQueryHandler, rejectsUnknownTargetTableWithBadRequest) {
 
    EXPECT_EQ(response.getStatus(), Poco::Net::HTTPResponse::HTTP_BAD_REQUEST);
    EXPECT_THAT(
-      response.out_stream.str(), testing::HasSubstr("target table 'does_not_exist' not found")
+      response.out_stream.str(),
+      testing::HasSubstr("insertInto(): table 'does_not_exist' not found in database")
    );
 }
 

@@ -9,6 +9,7 @@
 #include <Poco/Net/HTTPServerResponse.h>
 #include <spdlog/spdlog.h>
 
+#include <rhydb/query_engine/catalog.h>
 #include <rhydb/query_engine/command/write_command.h>
 #include <rhydb/query_engine/planner.h>
 #include <evobench/evobench.hpp>
@@ -46,8 +47,9 @@ void QueryHandler::post(
    const std::string query_string = readQueryString(request, request_id);
 
    rethrowInvalidQueryAsBadRequest([&] {
+      const auto catalog = rhydb::query_engine::Catalog::fromTables(database->tables);
       auto parsed_request = rhydb::query_engine::command::parseRequest(
-         query_string, rhydb::query_engine::saneql::QueryContext{.tables = database->tables}
+         query_string, rhydb::query_engine::saneql::QueryContext{.catalog = catalog}
       );
 
       // The read query endpoint must not mutate the database. A write statement (e.g. `insertInto`)
