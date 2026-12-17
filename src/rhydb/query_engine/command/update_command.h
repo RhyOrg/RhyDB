@@ -20,7 +20,8 @@ namespace rhydb::query_engine::command {
 /// Builds the command of an `update` statement from its bound `table`, `set` and `where` arguments.
 [[nodiscard]] WriteCommandPtr buildUpdate(
    const saneql::BoundArguments& args,
-   const saneql::QueryContext& context
+   const saneql::QueryContext& context,
+   std::string_view statement
 );
 
 /// `update(<table>, set := {<column> := <value>, ...}, where := <predicate>)`, modelled after SQL's

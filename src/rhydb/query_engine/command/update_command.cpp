@@ -19,7 +19,8 @@ namespace ast = saneql::ast;
 
 WriteCommandPtr buildUpdate(
    const saneql::BoundArguments& args,
-   const saneql::QueryContext& context
+   const saneql::QueryContext& context,
+   std::string_view /*statement*/
 ) {
    auto table_name = schema::TableName(ast::extractIdentifierName(args.at("table")));
    auto found_table = context.catalog.findWritableTable(table_name.getName());
