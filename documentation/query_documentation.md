@@ -1021,8 +1021,7 @@ data.withOrdinality(as:=row).map({h := row.hash()}).order(by:={h})
 
 ### `coalesce(left, right)`
 
-Returns `left` if it is not `null`, and `right` otherwise. The result is `null` only if both are
-`null`.
+Returns the first non-`null` value.
 
 | `left` | `right` | `left.coalesce(right)` |
 |--------|---------|------------------------|
@@ -1032,18 +1031,15 @@ Returns `left` if it is not `null`, and `right` otherwise. The result is `null` 
 | null   | null    | null                   |
 
 Rules:
-- Both arguments must have the same type. Supported types are string, date, boolean, int32, int64,
-  float and binary. Use a [cast](#type-casts) to convert if necessary.
+- Both arguments must have the same type.
 - An integer literal takes the type of the other argument if that is an `int32` or a `float`, so
-  `age.coalesce(0)` is an `int32` for an `int32` column. A literal that does not fit is an error.
-- A bare `null` takes the type of the other argument. At least one argument must have a type, so
-  `coalesce(null, null)` is an error; write e.g. `null::int32`.
+  `age.coalesce(0)` is an `int32` for an `int32` column.
+- A bare `null` takes the type of the other argument.
 - To take the first non-null value of more than two arguments, nest the calls:
   `coalesce(a, coalesce(b, c))`.
 
 ```
 data.map({country := country.coalesce('unknown')})
-data.map({seed := user_seed.coalesce(default_seed)})
 data.map({age := age.coalesce(0)}).filter(age > 3)
 ```
 
