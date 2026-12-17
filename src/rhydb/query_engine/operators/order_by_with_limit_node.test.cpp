@@ -136,7 +136,7 @@ const QueryTestScenario MULTI_BATCH_SCENARIO = {
 const QueryTestScenario PROJECT_BETWEEN_ORDER_AND_LIMIT_SCENARIO = {
    .name = "PROJECT_BETWEEN_ORDER_AND_LIMIT",
    .query =
-      "data.order(by:={int_value.desc(), date.desc()}).project({primaryKey}).offset(1).limit(2)",
+      "data.order(by:={int_value.desc(), date.desc()}).project({primaryKey}).limit(3).offset(1)",
    .expected_query_result = nlohmann::json({
       {{"primaryKey", "id_4"}},
       {{"primaryKey", "id_3"}},
