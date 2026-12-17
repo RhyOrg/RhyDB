@@ -48,6 +48,7 @@
 #include "rhydb/query_engine/saneql/table_literal_builder.h"
 #include "rhydb/query_engine/scalar_expressions/and.h"
 #include "rhydb/query_engine/scalar_expressions/at.h"
+#include "rhydb/query_engine/scalar_expressions/bitwise_xor.h"
 #include "rhydb/query_engine/scalar_expressions/cast.h"
 #include "rhydb/query_engine/scalar_expressions/coalesce.h"
 #include "rhydb/query_engine/scalar_expressions/comparison.h"
@@ -750,6 +751,32 @@ ScalarExpressionPtr handleHash(
       dataTypeToString(input->type())
    );
    return std::make_unique<scalar_expressions::Hash>(std::move(input));
+}
+
+// NOLINTNEXTLINE(misc-no-recursion)
+ScalarExpressionPtr handleBitwiseXor(
+   const BoundArguments& args,
+   const std::vector<schema::ColumnIdentifier>& schema,
+   const QueryContext& context
+) {
+   const auto convert_integer = [&](std::string_view side) {
+      const auto& argument_ast = args.at(std::string{side});
+      auto argument = convertToScalar(
+         argument_ast, schema, fmt::format("bitwiseXor() {} argument", side), context
+      );
+      const auto type = argument->type()->getPlainType();
+      CHECK_RHYDB_QUERY(
+         type == DataType::INT32 || type == DataType::INT64,
+         "bitwiseXor(): the {} argument {} must be an integer, but is of type {}",
+         side,
+         argument_ast.toString(),
+         dataTypeToString(argument->type())
+      );
+      return argument;
+   };
+   auto left = convert_integer("left");
+   auto right = convert_integer("right");
+   return std::make_unique<scalar_expressions::BitwiseXor>(std::move(left), std::move(right));
 }
 
 ScalarExpressionPtr handleCurrentTime(
@@ -2307,6 +2334,7 @@ ScalarFunctionRegistry::ScalarFunctionRegistry() {
    registerFunction("isoWeek", {{pos("input")}}, handleIsoWeek);
    registerFunction("concat", {{pos("left"), pos("right")}}, handleConcat);
    registerFunction("hash", {{pos("input")}}, handleHash);
+   registerFunction("bitwiseXor", {{pos("left"), pos("right")}}, handleBitwiseXor);
    registerFunction("coalesce", {{pos("left"), pos("right")}}, handleCoalesce);
    registerFunction("currentTime", {{}}, handleCurrentTime);
 
