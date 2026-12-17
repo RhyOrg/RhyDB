@@ -61,6 +61,7 @@ class SymbolInSet : public ScalarExpression {
                                    ? Kind::SYMBOL_IN_SET_NUCLEOTIDE
                                    : Kind::SYMBOL_IN_SET_AMINO_ACID;
    [[nodiscard]] Kind kind() const override { return KIND; }
+   [[nodiscard]] size_t nodeCount() const override { return 1; }
 
    [[nodiscard]] std::vector<schema::ColumnIdentifier> freeIUs() const override;
 

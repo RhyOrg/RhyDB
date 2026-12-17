@@ -24,6 +24,9 @@ class Coalesce : public ScalarExpression {
 
    static constexpr Kind KIND = Kind::COALESCE;
    [[nodiscard]] Kind kind() const override { return KIND; }
+   [[nodiscard]] size_t nodeCount() const override {
+      return 1 + left->nodeCount() + right->nodeCount();
+   }
 
    [[nodiscard]] std::string toString() const override;
 
