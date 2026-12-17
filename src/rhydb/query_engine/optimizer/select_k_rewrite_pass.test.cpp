@@ -171,9 +171,8 @@ TEST(SelectKRewritePass, doesNotPushFetchWithOffsetBelowWithOrdinality) {
 // A projection keeps every row in place, so Fetch(Project(OrderBy)) becomes
 // Project(OrderByWithLimit), also with an offset.
 TEST(SelectKRewritePass, pushesFetchBelowProjectAndCombines) {
-   auto project = std::make_unique<operators::ProjectNode>(
-      makeOrderBy(idAscending()), std::vector{idColumn()}
-   );
+   auto project =
+      std::make_unique<operators::ProjectNode>(makeOrderBy(idAscending()), std::vector{idColumn()});
    auto fetch = std::make_unique<operators::FetchNode>(std::move(project), 5, 2);
 
    auto result = SelectKRewritePass::run(std::move(fetch));
@@ -189,12 +188,10 @@ TEST(SelectKRewritePass, pushesFetchBelowProjectAndCombines) {
 }
 
 TEST(SelectKRewritePass, pushesFetchBelowNestedProjects) {
-   auto inner_project = std::make_unique<operators::ProjectNode>(
-      makeOrderBy(idAscending()), std::vector{idColumn()}
-   );
-   auto outer_project = std::make_unique<operators::ProjectNode>(
-      std::move(inner_project), std::vector{idColumn()}
-   );
+   auto inner_project =
+      std::make_unique<operators::ProjectNode>(makeOrderBy(idAscending()), std::vector{idColumn()});
+   auto outer_project =
+      std::make_unique<operators::ProjectNode>(std::move(inner_project), std::vector{idColumn()});
    auto fetch = std::make_unique<operators::FetchNode>(std::move(outer_project), 5, std::nullopt);
 
    auto result = SelectKRewritePass::run(std::move(fetch));
@@ -208,9 +205,7 @@ TEST(SelectKRewritePass, pushesFetchBelowNestedProjects) {
 
 // Without an order-by below, the fetch still moves below the projection, but stays a fetch.
 TEST(SelectKRewritePass, pushesFetchBelowProjectWithoutOrderBy) {
-   auto project = std::make_unique<operators::ProjectNode>(
-      makeScan(), std::vector{idColumn()}
-   );
+   auto project = std::make_unique<operators::ProjectNode>(makeScan(), std::vector{idColumn()});
    auto fetch = std::make_unique<operators::FetchNode>(std::move(project), std::nullopt, 3);
 
    auto result = SelectKRewritePass::run(std::move(fetch));
