@@ -78,7 +78,7 @@ using saneql::ast::PositionalArgument;
 ColumnDefinition parseColumnDefinition(
    const std::string& column_name,
    const Expression& type_expression,
-   const saneql::Tables& tables
+   const saneql::QueryContext& context
 ) {
    static const std::vector<PositionalArgument> no_positional;
    static const std::vector<NamedArgument> no_named;
@@ -158,7 +158,7 @@ ColumnDefinition parseColumnDefinition(
          .kind = DataType::Kind::ZSTD_COMPRESSED_STRING,
          .type = DataType::ZSTD_COMPRESSED_STRING,
          .reference_name = std::nullopt,
-         .dictionary_query = saneql::convertExpression(options.at(DICTIONARY_OPTION), tables),
+         .dictionary_query = saneql::convertExpression(options.at(DICTIONARY_OPTION), context),
       };
    }
 
@@ -378,7 +378,7 @@ using saneql::ast::RecordLiteral;
 
 std::vector<ColumnDefinition> parseColumnDefinitions(
    const Expression& columns,
-   const saneql::Tables& tables
+   const saneql::QueryContext& context
 ) {
    const auto* record = std::get_if<RecordLiteral>(&columns.value);
    CHECK_RHYDB_QUERY(
@@ -396,7 +396,7 @@ std::vector<ColumnDefinition> parseColumnDefinitions(
          "createTable(): the column '{}' is defined more than once",
          field.name
       );
-      result.push_back(parseColumnDefinition(field.name, *field.value, tables));
+      result.push_back(parseColumnDefinition(field.name, *field.value, context));
    }
    return result;
 }
@@ -427,9 +427,12 @@ void checkPrimaryKey(
 
 }  // namespace
 
-WriteCommandPtr buildCreateTable(const saneql::BoundArguments& args, const saneql::Tables& tables) {
+WriteCommandPtr buildCreateTable(
+   const saneql::BoundArguments& args,
+   const saneql::QueryContext& context
+) {
    auto table_name = extractIdentifierName(args.at("table"));
-   auto columns = parseColumnDefinitions(args.at("columns"), tables);
+   auto columns = parseColumnDefinitions(args.at("columns"), context);
    std::optional<std::string> primary_key;
    if (const auto* primary_key_expr = args.get("primaryKey")) {
       primary_key = extractIdentifierName(*primary_key_expr);

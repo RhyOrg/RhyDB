@@ -148,7 +148,7 @@ std::unique_ptr<ScalarExpression> convertScalarFunctionCall(
    const SourceLocation& location,
    const std::vector<schema::ColumnIdentifier>& schema,
    std::string_view error_context,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    const auto* entry = ScalarFunctionRegistry::instance().findFunction(call.function_name);
    CHECK_RHYDB_QUERY(
@@ -184,7 +184,7 @@ std::unique_ptr<ScalarExpression> convertTypeCast(
    const ast::Expression& ast,
    const std::vector<schema::ColumnIdentifier>& schema,
    std::string_view error_context,
-   const ScalarConversionContext& context
+   const QueryContext& context
 );
 
 /// Converts a saneql expression into a RhyDB scalar Expression: a value-producing
@@ -199,7 +199,7 @@ std::unique_ptr<ScalarExpression> convertToScalarWithoutDefinition(
    const ast::Expression& ast,
    const std::vector<schema::ColumnIdentifier>& schema,
    std::string_view error_context,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    const auto& value = ast.value;
    const auto& location = ast.location;
@@ -258,19 +258,6 @@ std::unique_ptr<ScalarExpression> convertToScalarWithoutDefinition(
    );
 }
 
-// NOLINTNEXTLINE(misc-no-recursion)
-std::unique_ptr<ScalarExpression> convertToScalar(
-   const ast::Expression& ast,
-   const std::vector<schema::ColumnIdentifier>& schema,
-   std::string_view error_context,
-   const ScalarConversionContext& context
-) {
-   // NOLINTNEXTLINE(misc-no-recursion)
-   return withDefinitionInErrors(ast, [&] {
-      return convertToScalarWithoutDefinition(ast, schema, error_context, context);
-   });
-}
-
 /// The type a cast `expr::<name>` converts to: any type of a schema definition that holds plain
 /// values.
 DataTypePtr resolveCastTargetType(const TypeCast& cast, const SourceLocation& location) {
@@ -314,7 +301,7 @@ std::unique_ptr<ScalarExpression> convertCastOperand(
    const ast::Expression& operand,
    const std::vector<schema::ColumnIdentifier>& schema,
    std::string_view error_context,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    const bool is_boolean_expression = std::holds_alternative<ast::BinaryExpr>(operand.value) ||
                                       std::holds_alternative<ast::LogicalExpr>(operand.value) ||
@@ -333,7 +320,7 @@ std::unique_ptr<ScalarExpression> convertTypeCast(
    const ast::Expression& ast,
    const std::vector<schema::ColumnIdentifier>& schema,
    std::string_view error_context,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    const auto& cast = std::get<TypeCast>(ast.value);
    const auto& location = ast.location;
@@ -405,7 +392,7 @@ Comparator toComparator(BinaryOp binary_op) {
 ScalarExpressionPtr convertBinaryExprToFilter(
    const ast::BinaryExpr& bin_expr,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    switch (bin_expr.op) {
       case BinaryOp::EQUALS:
@@ -431,7 +418,7 @@ ScalarExpressionPtr convertBinaryExprToFilter(
 ScalarExpressionPtr convertLogicalExprToFilter(
    const ast::LogicalExpr& logical_expr,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    scalar_expressions::ScalarExpressionVector children;
    children.reserve(logical_expr.operands.size());
@@ -454,7 +441,7 @@ ScalarExpressionPtr convertLogicalExprToFilter(
 ScalarExpressionPtr handleBetween(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& /*context*/
+   const QueryContext& /*context*/
 ) {
    auto column_name = extractIdentifierName(args.at("column"));
    const auto& from_expr = args.at("from");
@@ -536,7 +523,7 @@ ScalarExpressionPtr buildValueSetPredicate(
 ScalarExpressionPtr handleIn(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    const schema::ColumnIdentifier column =
       resolveColumn(extractIdentifierName(args.at("column")), schema);
@@ -560,7 +547,7 @@ ScalarExpressionPtr handleIn(
          values_expr.toString(),
          values_expr.location.toString()
       );
-      auto subquery = convertExpression(values_expr, context.tables);
+      auto subquery = convertExpression(values_expr, context);
       value_literals =
          materializeSubqueryColumnLiterals(std::move(subquery), context.tables, "in_subquery");
    }
@@ -570,7 +557,7 @@ ScalarExpressionPtr handleIn(
 ScalarExpressionPtr handleIs(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    const auto& left_ast = args.at("left");
    const auto& right_ast = args.at("right");
@@ -596,7 +583,7 @@ ScalarExpressionPtr handleIs(
 ScalarExpressionPtr handleIsNull(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& /*context*/
+   const QueryContext& /*context*/
 ) {
    return std::make_unique<scalar_expressions::IsNull>(
       resolveColumn(extractIdentifierName(args.at("column")), schema)
@@ -606,7 +593,7 @@ ScalarExpressionPtr handleIsNull(
 ScalarExpressionPtr handleIsNotNull(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& /*context*/
+   const QueryContext& /*context*/
 ) {
    return std::make_unique<scalar_expressions::Negation>(
       std::make_unique<scalar_expressions::IsNull>(
@@ -618,7 +605,7 @@ ScalarExpressionPtr handleIsNotNull(
 ScalarExpressionPtr handlePhyloDescendantOf(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& /*context*/
+   const QueryContext& /*context*/
 ) {
    return std::make_unique<scalar_expressions::PhyloChildFilter>(
       resolveColumn(extractIdentifierName(args.at("column")), schema),
@@ -629,7 +616,7 @@ ScalarExpressionPtr handlePhyloDescendantOf(
 ScalarExpressionPtr handleLike(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& /*context*/
+   const QueryContext& /*context*/
 ) {
    auto column_name = extractIdentifierName(args.at("column"));
    auto pattern = extractStringLiteral(args.at("pattern"));
@@ -649,7 +636,7 @@ template <typename SymbolType>
 ScalarExpressionPtr handleSymbolEquals(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& /*context*/
+   const QueryContext& /*context*/
 ) {
    const uint32_t position = extractUint32Literal(args.at("position"));
    CHECK_RHYDB_QUERY(position > 0, "The field 'position' is 1-indexed. Value of 0 not allowed.");
@@ -679,7 +666,7 @@ template <typename SymbolType>
 ScalarExpressionPtr handleHasMutation(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& /*context*/
+   const QueryContext& /*context*/
 ) {
    const uint32_t position = extractUint32Literal(args.at("position"));
    CHECK_RHYDB_QUERY(position > 0, "The field 'position' is 1-indexed. Value of 0 not allowed.");
@@ -694,7 +681,7 @@ template <typename SymbolType>
 ScalarExpressionPtr handleInsertionContains(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& /*context*/
+   const QueryContext& /*context*/
 ) {
    auto position = extractUint32Literal(args.at("position"));
    auto value = extractStringLiteral(args.at("value"));
@@ -713,7 +700,7 @@ ScalarExpressionPtr handleInsertionContains(
 ScalarExpressionPtr handleAt(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    const auto& input_ast = args.at("input");
    auto input = convertToScalar(input_ast, schema, "at() input", context);
@@ -734,7 +721,7 @@ ScalarExpressionPtr handleAt(
 ScalarExpressionPtr handleIsoWeek(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    const auto& input_ast = args.at("input");
    auto input = convertToScalar(input_ast, schema, "isoWeek() input", context);
@@ -751,7 +738,7 @@ ScalarExpressionPtr handleIsoWeek(
 ScalarExpressionPtr handleHash(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    const auto& input_ast = args.at("input");
    auto input = convertToScalar(input_ast, schema, "hash() input", context);
@@ -769,7 +756,7 @@ ScalarExpressionPtr handleHash(
 ScalarExpressionPtr handleConcat(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    const auto& left_ast = args.at("left");
    auto left = convertToScalar(left_ast, schema, "concat() left argument", context);
@@ -816,7 +803,7 @@ ScalarExpressionPtr adaptIntegerLiteral(ScalarExpressionPtr literal, const DataT
 ScalarExpressionPtr handleCoalesce(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    const auto& left_ast = args.at("left");
    const auto& right_ast = args.at("right");
@@ -861,7 +848,7 @@ ScalarExpressionPtr handleCoalesce(
 ScalarExpressionPtr handleExact(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    return std::make_unique<scalar_expressions::Exact>(
       convertToFilter(args.at("child"), schema, context)
@@ -872,7 +859,7 @@ ScalarExpressionPtr handleExact(
 ScalarExpressionPtr handleMaybe(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    return std::make_unique<scalar_expressions::Maybe>(
       convertToFilter(args.at("child"), schema, context)
@@ -883,7 +870,7 @@ ScalarExpressionPtr handleMaybe(
 ScalarExpressionPtr handleNOf(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    const int32_t number_of_matchers = extractInt32Literal(args.at("count"));
    bool match_exactly = false;
@@ -976,7 +963,7 @@ template <typename SymbolType>
 ScalarExpressionPtr handleMutationProfile(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& /*context*/
+   const QueryContext& /*context*/
 ) {
    const uint32_t distance = extractUint32Literal(args.at("distance"));
    auto sequence_name = extractStringLiteral(args.at("sequenceName"));
@@ -1043,7 +1030,7 @@ ScalarExpressionPtr convertIdentifierToFilter(
 ScalarExpressionPtr convertTypeCastToFilter(
    const ast::Expression& ast,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    auto expression = convertToScalar(ast, schema, "filter", context);
    CHECK_RHYDB_QUERY(
@@ -1060,7 +1047,7 @@ ScalarExpressionPtr convertFunctionCallToFilter(
    const ast::FunctionCall& node,
    const ast::Expression& ast,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    const auto* entry = ScalarFunctionRegistry::instance().findFunction(node.function_name);
    CHECK_RHYDB_QUERY(entry != nullptr, "unknown scalar function '{}'", node.function_name);
@@ -1083,21 +1070,17 @@ ScalarExpressionPtr convertFunctionCallToFilter(
 
 }  // namespace
 
-std::unique_ptr<ScalarExpression> convertToFilter(
-   const ast::Expression& ast,
-   const std::vector<schema::ColumnIdentifier>& schema,
-   const Tables& tables
-) {
-   return convertToFilter(ast, schema, ScalarConversionContext{.tables = tables});
-}
-
+// NOLINTNEXTLINE(misc-no-recursion)
 std::unique_ptr<ScalarExpression> convertToScalar(
    const ast::Expression& ast,
    const std::vector<schema::ColumnIdentifier>& schema,
    std::string_view error_context,
-   const Tables& tables
+   const QueryContext& context
 ) {
-   return convertToScalar(ast, schema, error_context, ScalarConversionContext{.tables = tables});
+   // NOLINTNEXTLINE(misc-no-recursion)
+   return withDefinitionInErrors(ast, [&] {
+      return convertToScalarWithoutDefinition(ast, schema, error_context, context);
+   });
 }
 
 namespace {
@@ -1106,7 +1089,7 @@ namespace {
 ScalarExpressionPtr convertToFilterWithoutDefinition(
    const ast::Expression& ast,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    return std::visit(
       [&](const auto& node) -> ScalarExpressionPtr {
@@ -1146,7 +1129,7 @@ ScalarExpressionPtr convertToFilterWithoutDefinition(
 std::unique_ptr<ScalarExpression> convertToFilter(
    const ast::Expression& ast,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    // NOLINTNEXTLINE(misc-no-recursion)
    return withDefinitionInErrors(ast, [&] {
@@ -1319,7 +1302,7 @@ std::string groupByColumnName(const ast::Expression& expression) {
 std::vector<operators::MapNode::Assignment> parseGroupByFields(
    const ast::SetLiteral& set,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    std::vector<operators::MapNode::Assignment> group_by_fields;
    for (const auto& elem : set.elements) {
@@ -1345,7 +1328,7 @@ std::vector<operators::MapNode::Assignment> parseGroupByFields(
 GroupByArgs parseGroupBySpecs(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& child_schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    GroupByArgs result;
 
@@ -1546,36 +1529,34 @@ operators::QueryNodePtr buildScanNode(
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
-operators::QueryNodePtr handleFilter(const BoundArguments& args, const Tables& tables) {
-   auto child = convertExpression(args.at("input"), tables);
-   const ScalarConversionContext context{.tables = tables};
+operators::QueryNodePtr handleFilter(const BoundArguments& args, const QueryContext& context) {
+   auto child = convertExpression(args.at("input"), context);
    auto filter_expr = convertToFilter(args.at("condition"), child->getOutputSchema(), context);
    return std::make_unique<operators::FilterNode>(std::move(child), std::move(filter_expr));
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
-operators::QueryNodePtr handleSchema(const BoundArguments& args, const Tables& tables) {
-   auto child = convertExpression(args.at("input"), tables);
+operators::QueryNodePtr handleSchema(const BoundArguments& args, const QueryContext& context) {
+   auto child = convertExpression(args.at("input"), context);
    return std::make_unique<operators::SchemaNode>(std::move(child));
 }
 
 operators::QueryNodePtr handleTables(
    const BoundArguments& /*args*/,
-   const Tables& /*tables*/
+   const QueryContext& /*context*/
 ) {
    return std::make_unique<operators::TablesNode>();
 }
 
-operators::QueryNodePtr handleTable(const BoundArguments& args, const Tables& tables) {
-   return buildTableLiteralNode(args, tables);
+operators::QueryNodePtr handleTable(const BoundArguments& args, const QueryContext& context) {
+   return buildTableLiteralNode(args, context);
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
-operators::QueryNodePtr handleGroupBy(const BoundArguments& args, const Tables& tables) {
-   auto child = convertExpression(args.at("input"), tables);
+operators::QueryNodePtr handleGroupBy(const BoundArguments& args, const QueryContext& context) {
+   auto child = convertExpression(args.at("input"), context);
    auto child_schema = child->getOutputSchema();
 
-   const ScalarConversionContext context{.tables = tables};
    auto [group_by_assignments, aggregates] = parseGroupBySpecs(args, child_schema, context);
 
    std::vector<schema::ColumnIdentifier> group_by_fields;
@@ -1593,13 +1574,13 @@ operators::QueryNodePtr handleGroupBy(const BoundArguments& args, const Tables& 
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
-operators::QueryNodePtr handleProject(const BoundArguments& args, const Tables& tables) {
+operators::QueryNodePtr handleProject(const BoundArguments& args, const QueryContext& context) {
    const auto& field_argument = args.at("expressions");
    const std::vector<std::string> field_names =
       holds_alternative<ast::Identifier>(field_argument.value)
          ? std::vector{extractIdentifierName(field_argument)}
          : extractSetOfIdentifiers(field_argument);
-   auto child = convertExpression(args.at("input"), tables);
+   auto child = convertExpression(args.at("input"), context);
    auto child_schema = child->getOutputSchema();
    std::vector<schema::ColumnIdentifier> fields;
    for (const auto& name : field_names) {
@@ -1616,13 +1597,13 @@ operators::QueryNodePtr handleProject(const BoundArguments& args, const Tables& 
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
-operators::QueryNodePtr handleProjectout(const BoundArguments& args, const Tables& tables) {
+operators::QueryNodePtr handleProjectout(const BoundArguments& args, const QueryContext& context) {
    const auto& field_argument = args.at("remove");
    const std::vector<std::string> remove_names =
       holds_alternative<ast::Identifier>(field_argument.value)
          ? std::vector{extractIdentifierName(field_argument)}
          : extractSetOfIdentifiers(field_argument);
-   auto child = convertExpression(args.at("input"), tables);
+   auto child = convertExpression(args.at("input"), context);
    auto child_schema = child->getOutputSchema();
    for (const auto& name : remove_names) {
       auto found =
@@ -1653,7 +1634,7 @@ using operators::MapNode;
 MapNode::Assignment parseMapAssignment(
    const ast::RecordField& field,
    const std::vector<schema::ColumnIdentifier>& child_schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    auto expression = convertToScalar(
       *field.value, child_schema, fmt::format("map() field '{}'", field.name), context
@@ -1667,7 +1648,7 @@ MapNode::Assignment parseMapAssignment(
 }  // namespace
 
 // NOLINTNEXTLINE(misc-no-recursion)
-operators::QueryNodePtr handleMap(const BoundArguments& args, const Tables& tables) {
+operators::QueryNodePtr handleMap(const BoundArguments& args, const QueryContext& context) {
    const auto& expressions_argument = args.at("expressions");
    CHECK_RHYDB_QUERY(
       std::holds_alternative<ast::RecordLiteral>(expressions_argument.value),
@@ -1676,10 +1657,9 @@ operators::QueryNodePtr handleMap(const BoundArguments& args, const Tables& tabl
    const auto& record = std::get<ast::RecordLiteral>(expressions_argument.value);
    CHECK_RHYDB_QUERY(!record.fields.empty(), "map() requires at least one assignment");
 
-   auto child = convertExpression(args.at("input"), tables);
+   auto child = convertExpression(args.at("input"), context);
    const auto child_schema = child->getOutputSchema();
 
-   const ScalarConversionContext context{.tables = tables};
    std::unordered_set<std::string> seen_output_names;
    std::vector<operators::MapNode::Assignment> assignments;
    assignments.reserve(record.fields.size());
@@ -1701,8 +1681,8 @@ constexpr std::string_view AMINO_ACID_MUTATIONS_FUNCTION_NAME = "aminoAcidMutati
 }  // namespace
 
 // NOLINTNEXTLINE(misc-no-recursion)
-operators::QueryNodePtr handleMutations(const BoundArguments& args, const Tables& tables) {
-   auto child = convertExpression(args.at("input"), tables);
+operators::QueryNodePtr handleMutations(const BoundArguments& args, const QueryContext& context) {
+   auto child = convertExpression(args.at("input"), context);
    std::vector<std::string> sequence_names;
    if (const auto* seq_expr = args.get("sequenceNames")) {
       sequence_names = extractSetOfIdentifiers(*seq_expr);
@@ -1732,8 +1712,8 @@ constexpr std::string_view AMINO_ACID_INSERTIONS_FUNCTION_NAME = "aminoAcidInser
 }  // namespace
 
 // NOLINTNEXTLINE(misc-no-recursion)
-operators::QueryNodePtr handleInsertions(const BoundArguments& args, const Tables& tables) {
-   auto child = convertExpression(args.at("input"), tables);
+operators::QueryNodePtr handleInsertions(const BoundArguments& args, const QueryContext& context) {
+   auto child = convertExpression(args.at("input"), context);
    std::vector<std::string> sequence_names;
    if (const auto* seq_expr = args.get("sequenceNames")) {
       sequence_names = extractSetOfIdentifiers(*seq_expr);
@@ -1749,8 +1729,8 @@ operators::QueryNodePtr handleInsertions(const BoundArguments& args, const Table
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
-operators::QueryNodePtr handleRandomize(const BoundArguments& args, const Tables& tables) {
-   auto child = convertExpression(args.at("input"), tables);
+operators::QueryNodePtr handleRandomize(const BoundArguments& args, const QueryContext& context) {
+   auto child = convertExpression(args.at("input"), context);
    uint32_t seed;
    auto seed_arg = args.getOptionalUint32("seed");
    if (seed_arg.has_value()) {
@@ -1764,8 +1744,8 @@ operators::QueryNodePtr handleRandomize(const BoundArguments& args, const Tables
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
-operators::QueryNodePtr handleLimit(const BoundArguments& args, const Tables& tables) {
-   auto child = convertExpression(args.at("input"), tables);
+operators::QueryNodePtr handleLimit(const BoundArguments& args, const QueryContext& context) {
+   auto child = convertExpression(args.at("input"), context);
    const uint32_t limit_val = extractUint32Literal(args.at("count"));
    CHECK_RHYDB_QUERY(limit_val > 0, "limit must be a positive number");
    auto offset = args.getOptionalUint32("offset");
@@ -1773,15 +1753,18 @@ operators::QueryNodePtr handleLimit(const BoundArguments& args, const Tables& ta
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
-operators::QueryNodePtr handleOffset(const BoundArguments& args, const Tables& tables) {
-   auto child = convertExpression(args.at("input"), tables);
+operators::QueryNodePtr handleOffset(const BoundArguments& args, const QueryContext& context) {
+   auto child = convertExpression(args.at("input"), context);
    uint32_t offset_val = extractUint32Literal(args.at("count"));
    return std::make_unique<operators::FetchNode>(std::move(child), std::nullopt, offset_val);
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
-operators::QueryNodePtr handleWithOrdinality(const BoundArguments& args, const Tables& tables) {
-   auto child = convertExpression(args.at("input"), tables);
+operators::QueryNodePtr handleWithOrdinality(
+   const BoundArguments& args,
+   const QueryContext& context
+) {
+   auto child = convertExpression(args.at("input"), context);
    std::string column_name = "ordinality";
    if (const auto* as_arg = args.get("as")) {
       column_name = extractIdentifierName(*as_arg);
@@ -1798,8 +1781,8 @@ operators::QueryNodePtr handleWithOrdinality(const BoundArguments& args, const T
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
-operators::QueryNodePtr handleOrderBy(const BoundArguments& args, const Tables& tables) {
-   auto child = convertExpression(args.at("input"), tables);
+operators::QueryNodePtr handleOrderBy(const BoundArguments& args, const QueryContext& context) {
+   auto child = convertExpression(args.at("input"), context);
    auto order_fields = parseOrderByFields(args.at("by"), child->getOutputSchema());
    return std::make_unique<operators::OrderByNode>(
       std::move(child), std::move(order_fields), std::nullopt
@@ -1809,21 +1792,24 @@ operators::QueryNodePtr handleOrderBy(const BoundArguments& args, const Tables& 
 // NOLINTNEXTLINE(misc-no-recursion)
 operators::QueryNodePtr handleMostRecentCommonAncestor(
    const BoundArguments& args,
-   const Tables& tables
+   const QueryContext& context
 ) {
    auto column_name = extractStringLiteral(args.at("column"));
    bool print_nodes_not_in_tree = false;
    if (const auto* expr = args.get("printNodesNotInTree")) {
       print_nodes_not_in_tree = extractBoolLiteral(*expr);
    }
-   auto child = convertExpression(args.at("input"), tables);
+   auto child = convertExpression(args.at("input"), context);
    return std::make_unique<operators::UnresolvedMostRecentCommonAncestorNode>(
       std::move(child), std::move(column_name), print_nodes_not_in_tree
    );
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
-operators::QueryNodePtr handlePhyloSubtree(const BoundArguments& args, const Tables& tables) {
+operators::QueryNodePtr handlePhyloSubtree(
+   const BoundArguments& args,
+   const QueryContext& context
+) {
    auto column_name = extractStringLiteral(args.at("column"));
    bool print_nodes_not_in_tree = false;
    bool contract_unary_nodes = true;
@@ -1833,7 +1819,7 @@ operators::QueryNodePtr handlePhyloSubtree(const BoundArguments& args, const Tab
    if (const auto* expr = args.get("contractUnaryNodes")) {
       contract_unary_nodes = extractBoolLiteral(*expr);
    }
-   auto child = convertExpression(args.at("input"), tables);
+   auto child = convertExpression(args.at("input"), context);
    return std::make_unique<operators::UnresolvedPhyloSubtreeNode>(
       std::move(child), std::move(column_name), print_nodes_not_in_tree, contract_unary_nodes
    );
@@ -1995,9 +1981,9 @@ arrow::acero::JoinType parseJoinType(const BoundArguments& args) {
 }  // namespace
 
 // NOLINTNEXTLINE(misc-no-recursion)
-operators::QueryNodePtr handleJoin(const BoundArguments& args, const Tables& tables) {
-   auto left = convertExpression(args.at("left"), tables);
-   auto right = convertExpression(args.at("right"), tables);
+operators::QueryNodePtr handleJoin(const BoundArguments& args, const QueryContext& context) {
+   auto left = convertExpression(args.at("left"), context);
+   auto right = convertExpression(args.at("right"), context);
 
    auto left_schema = left->getOutputSchema();
    auto right_schema = right->getOutputSchema();
@@ -2022,7 +2008,7 @@ operators::QueryNodePtr handleJoin(const BoundArguments& args, const Tables& tab
    const auto& on_expression = args.at("on");
    JoinKeys keys;
    collectJoinKeys(
-      convertToFilter(on_expression, joined_schema, tables),
+      convertToFilter(on_expression, joined_schema, context),
       left_schema,
       on_expression.location,
       keys
@@ -2040,9 +2026,9 @@ operators::QueryNodePtr handleJoin(const BoundArguments& args, const Tables& tab
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
-operators::QueryNodePtr handleUnionAll(const BoundArguments& args, const Tables& tables) {
-   auto left = convertExpression(args.at("left"), tables);
-   auto right = convertExpression(args.at("right"), tables);
+operators::QueryNodePtr handleUnionAll(const BoundArguments& args, const QueryContext& context) {
+   auto left = convertExpression(args.at("left"), context);
+   auto right = convertExpression(args.at("right"), context);
 
    auto left_schema = left->getOutputSchema();
    auto right_schema = right->getOutputSchema();
@@ -2059,8 +2045,11 @@ operators::QueryNodePtr handleUnionAll(const BoundArguments& args, const Tables&
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
-operators::QueryNodePtr handleTransitiveClosure(const BoundArguments& args, const Tables& tables) {
-   auto child = convertExpression(args.at("input"), tables);
+operators::QueryNodePtr handleTransitiveClosure(
+   const BoundArguments& args,
+   const QueryContext& context
+) {
+   auto child = convertExpression(args.at("input"), context);
    auto from_column = extractIdentifierName(args.at("from"));
    auto to_column = extractIdentifierName(args.at("to"));
    bool include_vertices = false;
@@ -2072,7 +2061,6 @@ operators::QueryNodePtr handleTransitiveClosure(const BoundArguments& args, cons
    std::optional<std::vector<ScalarExpressionPtr>> starting_from;
    if (const auto* expr = args.get("startingFrom")) {
       const auto& set = extractSetLiteral(*expr);
-      const ScalarConversionContext context{.tables = tables};
       starting_from.emplace();
       starting_from->reserve(set.elements.size());
       for (const auto& element : set.elements) {
@@ -2104,10 +2092,10 @@ namespace {
 // NOLINTNEXTLINE(misc-no-recursion)
 operators::QueryNodePtr convertExpressionWithoutDefinition(
    const ast::Expression& ast,
-   const std::map<schema::TableName, std::shared_ptr<storage::Table>>& tables
+   const QueryContext& context
 ) {
    if (std::holds_alternative<ast::Identifier>(ast.value)) {
-      return buildScanNode(ast, tables);
+      return buildScanNode(ast, context.tables);
    }
 
    CHECK_RHYDB_QUERY(
@@ -2130,19 +2118,16 @@ operators::QueryNodePtr convertExpressionWithoutDefinition(
    auto bound = bindArguments(
       call.function_name, entry->signature, call.positional_arguments, call.named_arguments
    );
-   return entry->handler(bound, tables);
+   return entry->handler(bound, context);
 }
 
 }  // namespace
 
 // NOLINTNEXTLINE(misc-no-recursion)
-operators::QueryNodePtr convertExpression(
-   const ast::Expression& ast,
-   const std::map<schema::TableName, std::shared_ptr<storage::Table>>& tables
-) {
+operators::QueryNodePtr convertExpression(const ast::Expression& ast, const QueryContext& context) {
    // NOLINTNEXTLINE(misc-no-recursion)
    return withDefinitionInErrors(ast, [&] {
-      return convertExpressionWithoutDefinition(ast, tables);
+      return convertExpressionWithoutDefinition(ast, context);
    });
 }
 
@@ -2152,17 +2137,17 @@ operators::QueryNodePtr convertExpression(
 
 operators::QueryNodePtr convertToQueryTree(
    const ast::Expression& ast,
-   const std::map<schema::TableName, std::shared_ptr<storage::Table>>& tables
+   const QueryContext& context
 ) {
-   return convertExpression(ast, tables);
+   return convertExpression(ast, context);
 }
 
 operators::QueryNodePtr parseAndConvertToQueryTree(
    std::string_view query_string,
-   const std::map<schema::TableName, std::shared_ptr<storage::Table>>& tables
+   const QueryContext& context
 ) {
    auto ast = parseQuery(query_string);
-   return convertToQueryTree(*ast, tables);
+   return convertToQueryTree(*ast, context);
 }
 
 // ========================================================================

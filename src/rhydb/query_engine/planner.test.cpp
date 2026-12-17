@@ -24,6 +24,7 @@
 #include "rhydb/storage/table.h"
 
 using rhydb::query_engine::Planner;
+using rhydb::query_engine::saneql::QueryContext;
 namespace operators = rhydb::query_engine::operators;
 
 namespace {
@@ -91,7 +92,7 @@ tablesWithSequenceColumnFirst() {
 TEST(PlannerOptimize, bareCountOverSequenceFirstTableBecomesCountFilter) {
    auto tables = tablesWithSequenceColumnFirst();
    auto node = rhydb::query_engine::saneql::parseAndConvertToQueryTree(
-      "data.group(by:={}, aggs:={n := count()})", tables
+      "data.group(by:={}, aggs:={n := count()})", QueryContext{.tables = tables}
    );
 
    auto optimized = Planner::optimize(std::move(node), "test");
@@ -105,7 +106,7 @@ TEST(PlannerOptimize, bareCountOverSequenceFirstTableBecomesCountFilter) {
 TEST(PlannerOptimize, projectOrderByLimitDecompressesAfterTheLimit) {
    auto tables = tablesWithSequenceColumnFirst();
    auto node = rhydb::query_engine::saneql::parseAndConvertToQueryTree(
-      "data.filter(true).project({id, E}).order(by:={id}).limit(5)", tables
+      "data.filter(true).project({id, E}).order(by:={id}).limit(5)", QueryContext{.tables = tables}
    );
 
    auto optimized = Planner::optimize(std::move(node), "test");
@@ -121,7 +122,7 @@ TEST(PlannerOptimize, projectOrderByLimitDecompressesAfterTheLimit) {
 TEST(PlannerOptimize, projectLimitDecompressesAfterTheLimit) {
    auto tables = tablesWithSequenceColumnFirst();
    auto node = rhydb::query_engine::saneql::parseAndConvertToQueryTree(
-      "data.filter(true).project({id, E}).limit(5)", tables
+      "data.filter(true).project({id, E}).limit(5)", QueryContext{.tables = tables}
    );
 
    auto optimized = Planner::optimize(std::move(node), "test");

@@ -14,7 +14,7 @@ namespace rhydb::query_engine::saneql {
 ScalarExpressionPtr handleLineageFromTables(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 );
 
 /// The scalar function `lineage(column, value [, includeSublineages] [,
@@ -24,7 +24,7 @@ ScalarExpressionPtr handleLineageFromTables(
 ScalarExpressionPtr handleLineage(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 );
 
 }  // namespace rhydb::query_engine::saneql

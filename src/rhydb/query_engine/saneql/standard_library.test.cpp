@@ -18,6 +18,7 @@ using rhydb::query_engine::IllegalQueryException;
 using rhydb::query_engine::saneql::loadStandardLibrary;
 using rhydb::query_engine::saneql::parseAndConvertToQueryTree;
 using rhydb::query_engine::saneql::parseQuery;
+using rhydb::query_engine::saneql::QueryContext;
 using rhydb::query_engine::saneql::standardLibrary;
 using rhydb::query_engine::saneql::StandardLibraryFile;
 using rhydb::query_engine::saneql::standardLibraryFiles;
@@ -124,7 +125,9 @@ TEST(StandardLibrary, libraryDoesNotSeeQueryDefinitions) {
 TEST(StandardLibrary, errorsNameTheLibraryDefinition) {
    const std::map<rhydb::schema::TableName, std::shared_ptr<rhydb::storage::Table>> no_tables;
    EXPECT_THAT(
-      [&] { (void)parseAndConvertToQueryTree("reference('main')", no_tables); },
+      [&] {
+         (void)parseAndConvertToQueryTree("reference('main')", QueryContext{.tables = no_tables});
+      },
       ThrowsMessage<IllegalQueryException>(
          "in reference(...) at 1:1: table 'reference_genomes' not found in database"
       )
@@ -140,7 +143,7 @@ TEST(StandardLibrary, errorsNameTheEnclosingDefinitions) {
             "let first(t table) := t.limit(1),\n"
             "let firstReference(n scalar) := first(reference(n)),\n"
             "firstReference('main')",
-            no_tables
+            QueryContext{.tables = no_tables}
          );
       },
       ThrowsMessage<IllegalQueryException>(

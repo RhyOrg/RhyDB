@@ -46,8 +46,9 @@ void QueryHandler::post(
    const std::string query_string = readQueryString(request, request_id);
 
    rethrowInvalidQueryAsBadRequest([&] {
-      auto parsed_request =
-         rhydb::query_engine::command::parseRequest(query_string, database->tables);
+      auto parsed_request = rhydb::query_engine::command::parseRequest(
+         query_string, rhydb::query_engine::saneql::QueryContext{.tables = database->tables}
+      );
 
       // The read query endpoint must not mutate the database. A write statement (e.g. `insertInto`)
       // parses to a WriteCommand and has to go through the dedicated `POST /admin/query` endpoint.

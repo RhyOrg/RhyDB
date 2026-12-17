@@ -15,6 +15,12 @@ namespace rhydb::query_engine::saneql {
 
 using Tables = std::map<schema::TableName, std::shared_ptr<storage::Table>>;
 
+/// The state of one query while it is converted: the database's tables, against which relational
+/// arguments (e.g. a subquery) are converted. A handler that needs none of it ignores this.
+struct QueryContext {
+   const Tables& tables;
+};
+
 struct ParameterDefinition {
    std::string name;
    bool required = true;
@@ -64,7 +70,7 @@ BoundArguments bindArguments(
 
 /// A pipeline handler converts its relational arguments (e.g. its input) with convertExpression.
 using FunctionHandler =
-   std::function<operators::QueryNodePtr(const BoundArguments& args, const Tables& tables)>;
+   std::function<operators::QueryNodePtr(const BoundArguments& args, const QueryContext& context)>;
 
 class FunctionRegistry {
   public:
@@ -89,17 +95,10 @@ class FunctionRegistry {
 
 using ScalarExpressionPtr = std::unique_ptr<scalar_expressions::ScalarExpression>;
 
-/// Ambient state a scalar handler may need beyond its arguments and input schema: the database's
-/// tables, against which relational arguments (e.g. a subquery) are converted. A scalar handler
-/// that needs none of it ignores this.
-struct ScalarConversionContext {
-   const Tables& tables;
-};
-
 using ScalarFunctionHandler = std::function<ScalarExpressionPtr(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 )>;
 
 class ScalarFunctionRegistry {
