@@ -1030,6 +1030,17 @@ data.map({h := age.hash()})
 data.withOrdinality(as:=row).map({h := row.hash()}).order(by:={h})
 ```
 
+### `bitwiseXor(left, right)`
+
+The bitwise "exclusive or" of the integers `left` and `right`: each bit of the result is set if exactly one
+of the two bits is set. Both arguments must be an `int32` or an `int64`. The result is an `int32` if both
+arguments are `int32`, and an `int64` otherwise. If either argument is `null`, the result is `null`.
+
+```
+data.map({x := age.bitwiseXor(1)})
+data.withOrdinality(as:=row).map({h := hash(bitwiseXor(row, 42))})
+```
+
 ### `coalesce(left, right)`
 
 Returns the first non-`null` value.

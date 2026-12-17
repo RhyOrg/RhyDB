@@ -35,6 +35,7 @@ class ScalarExpression {
       COALESCE,
       ISO_WEEK,
       HASH,
+      BITWISE_XOR,
       CAST,
       N_OF,
       NEGATION,

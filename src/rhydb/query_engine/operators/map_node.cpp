@@ -16,6 +16,7 @@
 #include "rhydb/query_engine/exec_node/batch_reslicer.h"
 #include "rhydb/query_engine/exec_node/stop_forwarding_node.h"
 #include "rhydb/query_engine/scalar_expressions/at.h"
+#include "rhydb/query_engine/scalar_expressions/bitwise_xor.h"
 #include "rhydb/query_engine/scalar_expressions/cast.h"
 #include "rhydb/query_engine/scalar_expressions/coalesce.h"
 #include "rhydb/query_engine/scalar_expressions/concat.h"
@@ -26,6 +27,7 @@
 namespace rhydb::query_engine::operators {
 
 using scalar_expressions::At;
+using scalar_expressions::BitwiseXor;
 using scalar_expressions::Cast;
 using scalar_expressions::Coalesce;
 using scalar_expressions::Concat;
@@ -56,6 +58,10 @@ size_t sumDecompressDictionarySizes(const ScalarExpression& expression) {
    }
    if (const auto* hash = dynCast<Hash>(&expression)) {
       return sumDecompressDictionarySizes(*hash->input);
+   }
+   if (const auto* bitwise_xor = dynCast<BitwiseXor>(&expression)) {
+      return sumDecompressDictionarySizes(*bitwise_xor->left) +
+             sumDecompressDictionarySizes(*bitwise_xor->right);
    }
    if (const auto* coalesce = dynCast<Coalesce>(&expression)) {
       return sumDecompressDictionarySizes(*coalesce->left) +

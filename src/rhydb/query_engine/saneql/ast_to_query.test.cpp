@@ -871,6 +871,155 @@ TEST(AstToQueryMap, hashWithoutArgumentThrows) {
    );
 }
 
+rhydb::schema::DataTypePtr bitwiseXorType(const std::string& arguments) {
+   const auto tables = makeTablesWithDefault();
+   const auto query_tree =
+      parseAndConvertToQueryTree("data.map({r := bitwiseXor(" + arguments + ")})", tables);
+   const auto output_schema = query_tree->getOutputSchema();
+   const auto found =
+      std::ranges::find_if(output_schema, [](const auto& col) { return col.name == "r"; });
+   EXPECT_NE(found, output_schema.end());
+   return found != output_schema.end() ? found->type : nullptr;
+}
+
+void expectBitwiseXorThrows(const std::string& query, const std::string& message) {
+   const auto tables = makeTablesWithDefault();
+   EXPECT_THAT(
+      [&]() { (void)parseAndConvertToQueryTree(query, tables); },
+      ThrowsMessage<IllegalQueryException>(::testing::HasSubstr(message))
+   );
+}
+
+TEST(AstToQueryMap, bitwiseXorOfTwoInt32IsInt32) {
+   EXPECT_EQ(bitwiseXorType("id::int32, id::int32"), rhydb::schema::DataType::INT32);
+}
+
+TEST(AstToQueryMap, bitwiseXorOfTwoInt64IsInt64) {
+   EXPECT_EQ(bitwiseXorType("id::int64, id::int64"), rhydb::schema::DataType::INT64);
+}
+
+TEST(AstToQueryMap, bitwiseXorOfInt32AndInt64IsInt64) {
+   EXPECT_EQ(bitwiseXorType("id::int32, id::int64"), rhydb::schema::DataType::INT64);
+   EXPECT_EQ(bitwiseXorType("id::int64, id::int32"), rhydb::schema::DataType::INT64);
+}
+
+TEST(AstToQueryMap, bitwiseXorOfInt32AndIntegerLiteralIsInt64) {
+   EXPECT_EQ(bitwiseXorType("id::int32, 1"), rhydb::schema::DataType::INT64);
+   EXPECT_EQ(bitwiseXorType("1, id::int32"), rhydb::schema::DataType::INT64);
+}
+
+TEST(AstToQueryMap, bitwiseXorOfInt32AndInt32LiteralIsInt32) {
+   EXPECT_EQ(bitwiseXorType("id::int32, 1::int32"), rhydb::schema::DataType::INT32);
+}
+
+TEST(AstToQueryMap, bitwiseXorOfIntegerLiteralsIsInt64) {
+   EXPECT_EQ(bitwiseXorType("123, 456"), rhydb::schema::DataType::INT64);
+}
+
+TEST(AstToQueryMap, bitwiseXorAcceptsMethodSyntax) {
+   const auto tables = makeTablesWithDefault();
+   EXPECT_NO_THROW(
+      (void)parseAndConvertToQueryTree("data.map({r := id::int32.bitwiseXor(1)})", tables)
+   );
+}
+
+TEST(AstToQueryMap, bitwiseXorOnStringLeftThrows) {
+   expectBitwiseXorThrows(
+      "data.map({r := bitwiseXor(id, 1)})",
+      "bitwiseXor(): the left argument id must be an integer, but is of type STRING"
+   );
+}
+
+TEST(AstToQueryMap, bitwiseXorOnStringRightThrows) {
+   expectBitwiseXorThrows(
+      "data.map({r := bitwiseXor(1, id)})",
+      "bitwiseXor(): the right argument id must be an integer, but is of type STRING"
+   );
+}
+
+TEST(AstToQueryMap, bitwiseXorOnDateThrows) {
+   expectBitwiseXorThrows(
+      "data.map({r := bitwiseXor(date, 1)})",
+      "bitwiseXor(): the left argument date must be an integer, but is of type DATE32"
+   );
+   expectBitwiseXorThrows(
+      "data.map({r := bitwiseXor(1, date)})",
+      "bitwiseXor(): the right argument date must be an integer, but is of type DATE32"
+   );
+}
+
+TEST(AstToQueryMap, bitwiseXorOnFloatThrows) {
+   expectBitwiseXorThrows(
+      "data.map({r := bitwiseXor(1.5, 1)})",
+      "bitwiseXor(): the left argument 1.5 must be an integer, but is of type FLOAT"
+   );
+   expectBitwiseXorThrows(
+      "data.map({r := bitwiseXor(1, 1.5)})",
+      "bitwiseXor(): the right argument 1.5 must be an integer, but is of type FLOAT"
+   );
+}
+
+TEST(AstToQueryMap, bitwiseXorOnBooleanThrows) {
+   expectBitwiseXorThrows(
+      "data.map({r := bitwiseXor(true, 1)})",
+      "bitwiseXor(): the left argument true must be an integer, but is of type BOOL"
+   );
+   expectBitwiseXorThrows(
+      "data.map({r := bitwiseXor(1, true)})",
+      "bitwiseXor(): the right argument true must be an integer, but is of type BOOL"
+   );
+}
+
+TEST(AstToQueryMap, bitwiseXorOnUnknownColumnThrows) {
+   expectBitwiseXorThrows(
+      "data.map({r := bitwiseXor(nope, 1)})",
+      "bitwiseXor() left argument references unknown column 'nope'"
+   );
+   expectBitwiseXorThrows(
+      "data.map({r := bitwiseXor(1, nope)})",
+      "bitwiseXor() right argument references unknown column 'nope'"
+   );
+}
+
+TEST(AstToQueryMap, bitwiseXorWithoutRightArgumentThrows) {
+   expectBitwiseXorThrows(
+      "data.map({r := bitwiseXor(1)})", "bitwiseXor() requires argument 'right'"
+   );
+}
+
+TEST(AstToQueryMap, bitwiseXorWithoutArgumentsThrows) {
+   expectBitwiseXorThrows("data.map({r := bitwiseXor()})", "bitwiseXor() requires argument 'left'");
+}
+
+TEST(AstToQueryMap, bitwiseXorWithThreeArgumentsThrows) {
+   expectBitwiseXorThrows(
+      "data.map({r := bitwiseXor(1, 2, 3)})", "bitwiseXor() received too many positional arguments"
+   );
+}
+
+TEST(AstToQueryMap, bitwiseXorOfBareNullThrows) {
+   expectBitwiseXorThrows(
+      "data.map({r := bitwiseXor(null, 1)})", "bitwiseXor() left argument must be a literal value"
+   );
+   expectBitwiseXorThrows(
+      "data.map({r := bitwiseXor(1, null)})", "bitwiseXor() right argument must be a literal value"
+   );
+}
+
+TEST(AstToQueryFilter, bitwiseXorRejectedAsFilterPredicate) {
+   EXPECT_THAT(
+      []() {
+         (void)parseFilter(
+            "bitwiseXor(a, 1)", {{.name = "a", .type = rhydb::schema::DataType::INT32}}
+         );
+      },
+      ThrowsMessage<IllegalQueryException>(::testing::HasSubstr(
+         "scalar function 'bitwiseXor' produces a INT64 value and cannot be used as a filter "
+         "predicate"
+      ))
+   );
+}
+
 TEST(AstToQueryMap, concatResolvesToStringOfTwoColumns) {
    const auto tables = makeTablesWithDefault();
    const auto query_tree = parseAndConvertToQueryTree("data.map({c := concat(id, id)})", tables);
