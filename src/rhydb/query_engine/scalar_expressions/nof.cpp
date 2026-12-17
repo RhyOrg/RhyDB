@@ -285,8 +285,16 @@ std::unique_ptr<ScalarExpression> NOf::rewriteToNonExact(
    const storage::Table& table,
    ScalarExpression::AmbiguityMode mode
 ) const {
-   auto at_least_k_children = rewriteChildren(table, mode);
-   checkDuplicatedNodeCount(nodeCountOf(at_least_k_children));
+   ScalarExpressionVector at_least_k_children;
+   at_least_k_children.reserve(children.size());
+   size_t node_count = 0;
+   for (const auto& child : children) {
+      at_least_k_children.push_back(child->rewrite(table, mode));
+      // Checked after every child, so that wide expressions are rejected before all their
+      // children are rewritten
+      node_count += at_least_k_children.back()->nodeCount();
+      checkDuplicatedNodeCount(node_count);
+   }
    ScalarExpressionVector at_least_k_plus_one_children;
    at_least_k_plus_one_children.reserve(at_least_k_children.size());
    for (const auto& child : at_least_k_children) {

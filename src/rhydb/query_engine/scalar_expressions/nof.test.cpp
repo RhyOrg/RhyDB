@@ -224,6 +224,20 @@ TEST(NOfCompile, deeplyNestedExactlyNThatFoldsToAConstantIsRejected) {
    EXPECT_THROW(std::ignore = expression->compile(table, false), IllegalQueryException);
 }
 
+TEST(NOfRewrite, wideExactlyNOfLargeChildrenIsRejected) {
+   const auto table = tableOfAllBoolCombinations();
+   // Every child is below the limit on its own. Their rewritten form has about 7 million nodes in
+   // total, so the limit must be checked before all of them are rewritten.
+   ScalarExpressionVector children;
+   for (int i = 0; i < 1'000; ++i) {
+      children.push_back(nestedExactlyOneOf(11));
+   }
+   const NOf expression(std::move(children), 1, true);
+   EXPECT_THROW(
+      std::ignore = expression.rewrite(table, ScalarExpression::NONE), IllegalQueryException
+   );
+}
+
 namespace {
 
 /// `[exactly-1-of: a, a, ..., a]` with 5000 children, wide but below the expansion limit
