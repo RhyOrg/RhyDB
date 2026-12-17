@@ -24,9 +24,7 @@ namespace rhydb::query_engine::scalar_expressions {
 
 Is::Is(std::unique_ptr<ScalarExpression> left, std::unique_ptr<ScalarExpression> right)
     : left(std::move(left)),
-      right(std::move(right)) {
-   checkTimestampComparable(*this->left, *this->right);
-}
+      right(std::move(right)) {}
 
 std::string Is::toString() const {
    return fmt::format("{} IS {}", left->toString(), right->toString());

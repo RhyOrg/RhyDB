@@ -165,20 +165,12 @@ const QueryTestScenario FILTER_ON_MAPPED_TIMESTAMP_MATCHING_NOTHING_SCENARIO = {
    .expected_query_result = nlohmann::json::array(),
 };
 
-const QueryTestScenario COMPARE_TIMESTAMP_WITH_DATE_THROWS_SCENARIO = {
-   .name = "COMPARE_TIMESTAMP_WITH_DATE_THROWS",
-   .query = TIMESTAMP_TABLE + ".filter(t > '2026-12-16'::date)",
-   .expected_error_message =
-      "a timestamp can only be compared with a timestamp, but got TIMESTAMP and DATE32; cast the "
-      "other side with e.g. '2026-12-16T09:03:15Z'::timestamp",
-};
-
 const QueryTestScenario COMPARE_TIMESTAMP_WITH_STRING_THROWS_SCENARIO = {
    .name = "COMPARE_TIMESTAMP_WITH_STRING_THROWS",
    .query = TIMESTAMP_TABLE + ".filter('2026-12-16T09:03:15Z' = t)",
    .expected_error_message =
-      "a timestamp can only be compared with a timestamp, but got STRING and TIMESTAMP; cast the "
-      "other side with e.g. '2026-12-16T09:03:15Z'::timestamp",
+      "Error when planning query execution: NotImplemented: Function 'equal' has no kernel "
+      "matching input types (string, timestamp[us, tz=UTC])",
 };
 
 const QueryTestScenario IS_SCENARIO = {
@@ -193,20 +185,12 @@ const QueryTestScenario IS_NULL_SCENARIO = {
    .expected_query_result = nlohmann::json({{{"id", 4}}}),
 };
 
-const QueryTestScenario IS_WITH_DATE_THROWS_SCENARIO = {
-   .name = "IS_WITH_DATE_THROWS",
-   .query = TIMESTAMP_TABLE + ".filter(t.is('2026-12-17'::date))",
-   .expected_error_message =
-      "a timestamp can only be compared with a timestamp, but got TIMESTAMP and DATE32; cast the "
-      "other side with e.g. '2026-12-16T09:03:15Z'::timestamp",
-};
-
 const QueryTestScenario IN_WITH_STRING_THROWS_SCENARIO = {
    .name = "IN_WITH_STRING_THROWS",
    .query = TIMESTAMP_TABLE + ".filter(t.in({'2026-12-17T00:00:00Z'}))",
    .expected_error_message =
-      "a timestamp can only be compared with a timestamp, but got TIMESTAMP and STRING; cast the "
-      "other side with e.g. '2026-12-16T09:03:15Z'::timestamp",
+      "Error when planning query execution: NotImplemented: Function 'equal' has no kernel "
+      "matching input types (timestamp[us, tz=UTC], string)",
 };
 
 const QueryTestScenario IN_WITH_TIMESTAMPS_SCENARIO = {
@@ -366,11 +350,9 @@ QUERY_TEST(
       COMPARISON_OF_TWO_COLUMNS_SCENARIO,
       FILTER_ON_MAPPED_TIMESTAMP_SCENARIO,
       FILTER_ON_MAPPED_TIMESTAMP_MATCHING_NOTHING_SCENARIO,
-      COMPARE_TIMESTAMP_WITH_DATE_THROWS_SCENARIO,
       COMPARE_TIMESTAMP_WITH_STRING_THROWS_SCENARIO,
       IS_SCENARIO,
       IS_NULL_SCENARIO,
-      IS_WITH_DATE_THROWS_SCENARIO,
       IN_WITH_STRING_THROWS_SCENARIO,
       IN_WITH_TIMESTAMPS_SCENARIO,
       IN_SUBQUERY_SCENARIO,

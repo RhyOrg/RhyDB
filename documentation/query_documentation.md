@@ -98,8 +98,8 @@ Notes:
   dictionary-encoded string columns.
 - A `binary` column is compared to a binary literal, written as a cast of a string, e.g.
   `payload = 'ACGT'::binary`. Comparing it to a string literal is an error.
-- A `timestamp` can only be compared with a `timestamp`. Comparing it with a `date` or a string is an
-  error; write the other side as a timestamp, e.g. `t > '2021-03-15T00:00:00Z'::timestamp`.
+- A `timestamp` is compared with a `timestamp`, e.g. `t > '2021-03-15T00:00:00Z'::timestamp`.
+  Comparing it with a string is an error.
 
 Examples:
 ```
