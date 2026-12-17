@@ -483,26 +483,35 @@ jobs:
             bash --login -c "mv /src/conanprofile . && make test"
 
   pythonTests:
-    needs: dependencyImage
+    # Tests the wheels from buildWheelsLinux instead of compiling RhyDB again.
+    needs: buildWheelsLinux
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
-      - name: Determine HEAD_SHA
-        run: |
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            echo "HEAD_SHA=${{ github.event.pull_request.head.sha }}" >> $GITHUB_ENV
-          else
-            echo "HEAD_SHA=${{ github.sha }}" >> $GITHUB_ENV
-          fi
+      - uses: astral-sh/setup-uv@v7
 
-      - name: Run Python tests in Docker
+      - name: Download wheels
+        uses: actions/download-artifact@v7
+        with:
+          name: wheel-linux-amd64
+          path: wheelhouse
+
+      # 3.15 is skipped while it is a pre-release: dependencies like pyarrow
+      # don't publish wheels for it yet.
+      - name: Run Python tests against each wheel
         run: |
-          docker run --rm \
-            -v ${{ github.workspace }}:/workspace \
-            -w /workspace \
-            ${{ env.DOCKER_DEPENDENCY_IMAGE_NAME }}:commit-${{ env.HEAD_SHA }}-amd64 \
-            bash --login -c "mv /src/conanprofile . && mv /src/build . && make python-tests"
+          set -euo pipefail
+          for pyversion in 3.11 3.12 3.13 3.14; do
+            echo "--- Python $pyversion ---"
+            venv=".venv-$pyversion"
+            uv venv --python "$pyversion" "$venv"
+            uv pip install --python "$venv/bin/python" \
+              "wheelhouse/rhydb-"*"-cp${pyversion/./}-"*.whl pytest
+            # importlib mode keeps python/ off sys.path, so the tests import the
+            # installed wheel rather than the uncompiled sources in python/rhydb.
+            "$venv/bin/python" -m pytest --import-mode=importlib -v python/tests
+          done
 
   buildWheelsLinux:
     name: Build wheel (linux-${{ matrix.arch }})
