@@ -5,10 +5,12 @@
 #include <vector>
 
 #include <fmt/format.h>
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include "rhydb/database.h"
 #include "rhydb/initialize/initialize_exception.h"
+#include "rhydb/query_engine/view_definitions_table.h"
 #include "rhydb/schema/builtin_tables.h"
 #include "rhydb/storage/column/dictionary_encoded_column.h"
 #include "rhydb/storage/column/sequence_column.h"
@@ -27,6 +29,8 @@ using rhydb::storage::column::DictionaryEncodedColumn;
 using rhydb::storage::column::SequenceColumn;
 using rhydb::storage::column::StringColumn;
 using rhydb::storage::column::ZstdCompressedStringColumn;
+using ::testing::HasSubstr;
+using ::testing::ThrowsMessage;
 
 TEST(Initializer, correctlyCreatesSchemaFromInitializationFiles) {
    const DatabaseConfig database_config = DatabaseConfig::getValidatedConfigFromFile(
@@ -335,6 +339,23 @@ TEST(Initializer, rejectsTableWhoseLineageTablesExist) {
       std::make_shared<rhydb::schema::TableSchema>()
    );
    EXPECT_THROW(createDummyTable("second", database), rhydb::initialize::InitializeException);
+}
+
+TEST(Initializer, rejectsTablesNamedLikeAView) {
+   // Tables and views share a namespace
+   for (const std::string name :
+        {"second", "second_pango_lineage", "second_pango_lineage_aliases"}) {
+      rhydb::Database database;
+      rhydb::query_engine::appendViewDefinition(
+         rhydb::query_engine::findViewDefinitionsTable(database.tables), name, "reference_genomes"
+      );
+      EXPECT_THAT(
+         [&]() { createDummyTable("second", database); },
+         ThrowsMessage<rhydb::initialize::InitializeException>(
+            HasSubstr(fmt::format("'{}': a view with that name already exists", name))
+         )
+      ) << name;
+   }
 }
 
 namespace {

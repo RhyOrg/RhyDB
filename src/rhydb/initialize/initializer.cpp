@@ -21,6 +21,7 @@
 #include "rhydb/database.h"
 #include "rhydb/initialize/initialize_exception.h"
 #include "rhydb/initialize/lineage_relation_table.h"
+#include "rhydb/query_engine/catalog.h"
 #include "rhydb/schema/builtin_tables.h"
 #include "rhydb/storage/column/column_metadata.h"
 #include "rhydb/storage/column/data_type_visitor.h"
@@ -30,6 +31,30 @@
 #include "rhydb/storage/reference_genomes.h"
 
 namespace rhydb::initialize {
+
+namespace {
+
+/// Throws if the name of the table `table_name`, a `kind` to be created, is taken by a table or a
+/// view, as tables and views share a namespace.
+void checkNameIsFree(
+   std::string_view kind,
+   const schema::TableName& table_name,
+   const Database& database
+) {
+   const auto catalog = query_engine::Catalog::fromTables(database.tables);
+   if (catalog.findView(table_name.getName()) != nullptr) {
+      throw InitializeException(
+         "Cannot create {} '{}': a view with that name already exists.", kind, table_name.getName()
+      );
+   }
+   if (catalog.findTable(table_name.getName()) != nullptr) {
+      throw InitializeException(
+         "Cannot create {} '{}': a table with that name already exists.", kind, table_name.getName()
+      );
+   }
+}
+
+}  // namespace
 
 void Initializer::createTableInDatabase(
    const schema::TableName& table_name,
@@ -71,11 +96,7 @@ void Initializer::createTableInDatabase(
    bool without_unaligned_sequences,
    Database& database
 ) {
-   if (database.tables.contains(table_name)) {
-      throw InitializeException(
-         "Cannot create table '{}': a table with that name already exists.", table_name.getName()
-      );
-   }
+   checkNameIsFree("table", table_name, database);
    auto table_schema = createSchemaFromConfigFiles(
       database_config, reference_genomes, phylo_tree, without_unaligned_sequences
    );
@@ -280,12 +301,7 @@ void Initializer::createLineageRelationTable(
 ) {
    const std::string table_name_string{relation_table_name};
    const schema::TableName table_name{table_name_string};
-   if (database.tables.contains(table_name)) {
-      throw InitializeException(
-         "Cannot create lineage relation table '{}': a table with that name already exists.",
-         table_name_string
-      );
-   }
+   checkNameIsFree("lineage relation table", table_name, database);
 
    const schema::ColumnIdentifier id_column{.name = "id", .type = schema::DataType::STRING};
    const schema::ColumnIdentifier lineage_column{
@@ -364,12 +380,7 @@ void Initializer::createLineageAliasTable(
 ) {
    const std::string table_name_string = lineageAliasTableName(relation_table_name);
    const schema::TableName table_name{table_name_string};
-   if (database.tables.contains(table_name)) {
-      throw InitializeException(
-         "Cannot create lineage alias table '{}': a table with that name already exists.",
-         table_name_string
-      );
-   }
+   checkNameIsFree("lineage alias table", table_name, database);
 
    // Every alias occurs once, so it serves as the primary key.
    const schema::ColumnIdentifier alias_column{.name = "alias", .type = schema::DataType::STRING};

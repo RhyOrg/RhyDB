@@ -43,6 +43,25 @@ std::shared_ptr<TableSchema> createLineageDefinitionsTableSchema() {
    return table_schema;
 }
 
+std::shared_ptr<TableSchema> createViewDefinitionsTableSchema() {
+   const ColumnIdentifier name_column{
+      .name = std::string{VIEW_DEFINITIONS_NAME_COLUMN},
+      .type = DataType::STRING,
+   };
+   const ColumnIdentifier query_column{
+      .name = std::string{VIEW_DEFINITIONS_QUERY_COLUMN},
+      .type = DataType::STRING,
+   };
+   auto table_schema = std::make_shared<TableSchema>();
+   for (const auto& column : {name_column, query_column}) {
+      table_schema->column_metadata.emplace(
+         column, std::make_shared<storage::column::StringColumnMetadata>(column.name)
+      );
+   }
+   table_schema->primary_key = name_column;
+   return table_schema;
+}
+
 }  // namespace
 
 std::map<TableName, std::shared_ptr<TableSchema>> getBuiltinTableSchemas() {
@@ -52,6 +71,9 @@ std::map<TableName, std::shared_ptr<TableSchema>> getBuiltinTableSchemas() {
    );
    result.emplace(
       TableName{std::string{LINEAGE_DEFINITIONS_TABLE_NAME}}, createLineageDefinitionsTableSchema()
+   );
+   result.emplace(
+      TableName{std::string{VIEW_DEFINITIONS_TABLE_NAME}}, createViewDefinitionsTableSchema()
    );
    return result;
 }

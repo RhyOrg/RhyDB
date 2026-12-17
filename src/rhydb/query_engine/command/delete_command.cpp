@@ -15,7 +15,11 @@
 
 namespace rhydb::query_engine::command {
 
-WriteCommandPtr buildDelete(const rhyql::BoundArguments& args, const rhyql::QueryContext& context) {
+WriteCommandPtr buildDelete(
+   const rhyql::BoundArguments& args,
+   const rhyql::QueryContext& context,
+   std::string_view /*statement*/
+) {
    const auto table_name = rhyql::ast::extractIdentifierName(args.at("table"));
    auto table = context.catalog.findWritableTable(table_name);
    CHECK_RHYDB_QUERY(table.has_value(), "delete(): {}", table.error());

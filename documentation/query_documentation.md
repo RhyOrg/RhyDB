@@ -26,13 +26,20 @@ with an `_aliases` suffix, holding its aliases. These are queried like any other
 [lineage_definitions.md](lineage_definitions.md#lineage-relation-tables) for their schema.
 
 Some tables are **built-in**: every database contains them, so queries can always rely on their
-presence. Otherwise they behave like any other table. The built-in tables are:
+presence. Otherwise they behave like any other table, except that `view_definitions` can only be
+changed with `createView` and `dropView`. The built-in tables are:
 
 - `reference_genomes`: the reference sequences from `reference_genomes.json`, one row per
   sequence — see [input_format.md](input_format.md#reference_genomesjson) for its schema.
 - `lineage_definitions`: the lineage definition files, one row per column with a lineage
   definition — see [lineage_definitions.md](lineage_definitions.md#lineage-definitions-table) for
   its schema.
+- `view_definitions`: the [views](#views), one row per view, with the string columns `name` (the
+  primary key) and `query` (the RhyQL source of the view's query). It can only be changed with
+  `createView` and `dropView`.
+
+A query can also start from a [view](#views), a named query stored in the database, which is used
+like a table.
 
 ### Tabular data model
 
@@ -198,6 +205,9 @@ let recentGermany := data.filter(date >= '2021-01-01'::date && country = 'German
 recentGermany.group(by := {pango_lineage}, aggs := {count := count()})
 ```
 
+To make such a view available to every query, store it in the database with
+[`createView`](#createviewview-symbol-query-expression-replace-bool).
+
 Every parameter must declare its type, which determines what its argument may be and how it is
 substituted. (Unlike in SaneQL, a scalar parameter must be declared as `scalar` for now.)
 
@@ -227,8 +237,19 @@ position of the call.
 The expansion of a query may be nested at most 200 levels deep, nest at most 100 calls of
 definitions in each other, and create at most 1,000,000 expressions.
 
-An error inside an expanded definition names it, e.g.
-`in reference(...) at 1:1: table 'reference_genomes' not found in database`.
+An error inside an expanded definition names it and its call, e.g.
+`in reference(...) at 1:1: table 'reference_genomes' not found in database`, and so does an error
+inside a [view](#views), e.g. `in view 'recentGermany' at 1:1: ...`. Nested definitions and views
+are named once each, outermost first, in the order in which they call each other, e.g.
+
+```
+let g := data.groupBy(by := {missing}, aggs := {n := count()}),
+let h := g.limit(1),
+h
+```
+
+fails with
+`in h(...) at 3:1: in g(...) at 3:1: group field 'missing' references unknown column 'missing' at 3:1`.
 
 ### Standard Library
 
@@ -683,7 +704,8 @@ so nucleotide and amino acid sequences cannot be distinguished from ordinary str
 ### `tables()`
 
 Lists all tables in the database. It takes no arguments and is called as a top-level function
-(not chained onto a table).
+(not chained onto a table). It does not list [views](#views); `view_definitions.project({name})`
+does.
 
 ```
 tables()
@@ -984,6 +1006,84 @@ column without `generateIndex`.
 
 Fill the new table with [`insertInto`](#insertintoquery-expression-table-symbol), or append to it
 through the regular append path. The statement bumps the data version and, like `insertInto`, is only
+available through [`POST /admin/query`](api.md#post-adminquery) over the API, or through `query()` of
+the [Python bindings](python_bindings.md).
+
+### Views
+
+A view is a query stored in the database under a name, which every query can use like a table:
+
+```
+createView(recentGermany, data.filter(date >= '2021-01-01'::date && country = 'Germany'))
+
+recentGermany.group(by := {pango_lineage}, aggs := {n := count()})
+```
+
+A view is **expanded, not executed**: where a query names a view in place of a table, the view's
+query is used in its place, as for a [definition](#function-definitions) without parameters, so
+filters and projections of the query apply to the underlying tables just as if the view's query
+was written out. Views are used through the read endpoint like tables and are available to every
+user who can query the database; creating and dropping them are write statements.
+
+A view only stands in for a table name where a query is expected: as the query itself, the input
+of a pipeline function (e.g. `filter` or `group`), either side of `join` and `unionall`, the
+subquery of `in`, the input of `insertInto`, or the argument of a `table` parameter of a
+definition. A column or function with the same name is not affected, a table of the same name
+takes precedence over the view, and a query's own `let` definition of the same name takes
+precedence over both. Two arguments take a table name rather than a query and reject a view: the
+`lineages` and `aliases` tables of `lineageFromTables`, and the `dictionary` of
+`zstdCompressedString` in `createTable` (write `v.project({...})` instead of `v`). The query of a
+view sees the standard library and the tables and views of the database, but not the definitions of
+the query that uses it. A view may use other views, but not itself, directly or through other
+views. Views count toward the [limits of the expansion](#function-definitions) of the query that
+uses them, like calls of definitions: the whole query, with its views and the calls of the standard
+library and of definitions in them expanded, may be nested at most 200 levels deep and nest at
+most 100 views and calls of definitions in each other.
+
+The views are kept in the built-in table `view_definitions` (columns `name` and `query`), which can
+be queried like any other table: `view_definitions.project({name, query})` lists the views and their
+queries. `tables()` lists only tables, not views. The table can only be changed with `createView`
+and `dropView`: `insertInto`, `update` and `delete` reject it, and so does appending data to it
+(e.g. with `append_data_from_string` of the [Python bindings](python_bindings.md)).
+
+#### `createView(view: symbol, query: expression, replace?: bool)`
+
+Stores `query` as the view `view`. It is a write statement: it must be the whole query and returns a
+summary instead of rows:
+
+```json
+{"createdView": "recentGermany"}
+```
+
+The view name follows the rules of table names (letters, digits, `_` and `-`) and must not name a
+table. It must not name another view either, unless `replace := true` is given, which replaces that
+view (or creates it if there is none). `replace` can only be given by name. Replacing a view may break the views that use it, which then fail when they are used. The
+query is validated when the view is created: the statement fails, leaving the database
+unchanged, if the query does not convert against the current tables and views, or if it would make
+a view refer to itself (e.g. `createView(a, a.filter(...), replace := true)`). The query is
+validated as it is stored (see below): the stored text is parsed back.
+
+The query is stored in normalized RhyQL, as the query engine prints it: e.g.
+`createView(swiss, data.filter(country='CH'))` stores `data.filter(country = 'CH')`, with the
+spacing, the quoting of names and the parentheses of the query normalized. A `createView` statement
+may not start with `let` definitions: a view's query can only use the standard library, tables and
+other views. Calls of the [standard library](#standard-library) are stored as calls and resolved
+when the view is used, so the view follows later changes of the library. A view's query is parsed
+when a request uses the view, once per request, not at every use in the request. As the stored
+query is RhyQL, a change of the language may break it: the database then still loads, logs a
+warning naming each view whose query does not parse any more, and only the queries that use the
+view fail. An error in a view, also one in the expansion of its query, names
+the view and where it is used, and also the views and definitions it is nested in, outermost first,
+e.g. `in view 'recentGermany' at 1:1: Parse error at ...` or
+`in view 'a' at 1:1: in view 'b' at 1:1: groupBy() requires argument 'aggs'`.
+
+#### `dropView(view: symbol)`
+
+Removes the view `view`, returning `{"droppedView": "<view>"}`. It fails if there is no view of that
+name, also if `view` names a table. Views that use the dropped view are kept, but break: the queries
+that use them fail until it is created again.
+
+Like the other write statements, `createView` and `dropView` bump the data version and are only
 available through [`POST /admin/query`](api.md#post-adminquery) over the API, or through `query()` of
 the [Python bindings](python_bindings.md).
 

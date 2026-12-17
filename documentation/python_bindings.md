@@ -140,6 +140,9 @@ Data is then appended in [NDJSON format](input_format.md):
 **`append_data_from_file(table_name, file_name)`** — append records from an NDJSON file.
 **`append_data_from_string(table_name, json_string)`** — append records from an NDJSON string.
 
+Neither appends to the built-in table `view_definitions`, which only the write statements
+`createView(...)` and `dropView(...)` change (see [views](query_documentation.md#views)).
+
 ```python
 db.append_data_from_file("sequences", "input.ndjson")
 db.append_data_from_string(
@@ -152,7 +155,8 @@ db.append_data_from_string(
 
 **`query(query_string)`** → `pyarrow.Table`
 Executes a [RhyQL](query_documentation.md) query. The leading identifier is the table name.
-Write statements (`createTable(...)`, `<query>.insertInto(<table>)`, `update(...)`, `delete(...)`) are applied to
+Write statements (`createTable(...)`, `<query>.insertInto(<table>)`, `update(...)`, `delete(...)`,
+`createView(...)`, `dropView(...)`) are applied to
 the in-memory database in place and return a single-row summary, e.g. `{createdTable: "sequences"}`.
 
 ```python

@@ -1,0 +1,8 @@
+{
+  "testCaseName": "createView on the read endpoint",
+  "query": "createView(swiss, data.filter(country = 'Switzerland'))",
+  "expectedError": {
+    "error": "Bad request",
+    "message": "this query writes to the database; use the 'POST /admin/query' endpoint for write statements"
+  }
+}

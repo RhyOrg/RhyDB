@@ -49,6 +49,8 @@ class Database {
       std::shared_ptr<schema::TableSchema> table_schema
    );
 
+   /// The append functions append NDJSON rows to the table `table_name`. They throw for the view
+   /// definitions table, which only createView and dropView change.
    void appendData(
       const schema::TableName& table_name,
       std::istream& input_stream,

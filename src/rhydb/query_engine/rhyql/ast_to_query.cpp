@@ -103,30 +103,6 @@ namespace rhydb::query_engine::rhyql {
 
 namespace {
 
-/// Returns `convert()`, the conversion of `ast`. If `ast` was expanded from the body of a
-/// definition, an error of the conversion names that definition and its call, as the body is not
-/// in the query. Nested nodes of the same body name it only once, and a definition used in the body
-/// of another is named before it.
-template <typename Convert>
-// NOLINTNEXTLINE(misc-no-recursion)
-auto withDefinitionInErrors(const ast::Expression& ast, const Convert& convert) {
-   if (ast.expanded_from.empty()) {
-      return convert();
-   }
-   try {
-      return convert();
-   } catch (const IllegalQueryException& exception) {
-      // The nodes of the body take the location of the call (see expandFunctionDefinitions)
-      const auto context =
-         fmt::format("in {}(...) at {}: ", ast.expanded_from, ast.location.toString());
-      const std::string_view message = exception.what();
-      if (message.starts_with(context)) {
-         throw;
-      }
-      throw IllegalQueryException(fmt::format("{}{}", context, message));
-   }
-}
-
 /// Resolves a column name against the input's output schema so that filter leaf
 /// expressions can carry the column's actual {name, type}.
 schema::ColumnIdentifier resolveColumn(
@@ -1141,7 +1117,7 @@ std::unique_ptr<ScalarExpression> convertToScalar(
    const QueryContext& context
 ) {
    // NOLINTNEXTLINE(misc-no-recursion)
-   return withDefinitionInErrors(ast, [&] {
+   return withOriginInErrors(ast.origin, [&] {
       return convertToScalarWithoutDefinition(ast, schema, error_context, context);
    });
 }
@@ -1195,7 +1171,7 @@ std::unique_ptr<ScalarExpression> convertToFilter(
    const QueryContext& context
 ) {
    // NOLINTNEXTLINE(misc-no-recursion)
-   return withDefinitionInErrors(ast, [&] {
+   return withOriginInErrors(ast.origin, [&] {
       return convertToFilterWithoutDefinition(ast, schema, context);
    });
 }
@@ -1576,10 +1552,19 @@ operators::QueryNodePtr wrapWithDecompressIfNeeded(
    return std::make_unique<operators::MapNode>(std::move(node), std::move(assignments));
 }
 
-/// Converts a name in place of a table: scans the table of that name.
+/// Converts a name in place of a table: scans the table of that name. The definition expander
+/// replaces the name of a view with its query wherever a query is expected (see
+/// expandFunctionDefinitions), so a view name that reaches this was used where only a table name is
+/// accepted, e.g. as the `dictionary` of createTable().
 operators::QueryNodePtr buildScanNode(const ast::Expression& ast, const Catalog& catalog) {
    const auto& name = std::get<ast::Identifier>(ast.value).name;
-   auto table = catalog.find(name);
+   auto table = catalog.findTable(name);
+   CHECK_RHYDB_QUERY(
+      table != nullptr || catalog.findView(name) == nullptr,
+      "the view '{}' can only be used where a query is expected, e.g. as `{}.project({{...}})`",
+      name,
+      name
+   );
    CHECK_RHYDB_QUERY(table != nullptr, "table '{}' not found in database", name);
    return makeTableScan(table, std::make_unique<scalar_expressions::BoolLiteral>(true));
 }
@@ -2167,7 +2152,7 @@ operators::QueryNodePtr convertExpressionWithoutDefinition(
 // NOLINTNEXTLINE(misc-no-recursion)
 operators::QueryNodePtr convertExpression(const ast::Expression& ast, const QueryContext& context) {
    // NOLINTNEXTLINE(misc-no-recursion)
-   return withDefinitionInErrors(ast, [&] {
+   return withOriginInErrors(ast.origin, [&] {
       return convertExpressionWithoutDefinition(ast, context);
    });
 }
@@ -2187,7 +2172,7 @@ operators::QueryNodePtr parseAndConvertToQueryTree(
    std::string_view query_string,
    const QueryContext& context
 ) {
-   auto ast = parseQuery(query_string);
+   auto ast = parseQuery(query_string, context.catalog, findBuiltinSignature);
    return convertToQueryTree(*ast, context);
 }
 
@@ -2203,27 +2188,31 @@ ParameterDefinition pos(std::string name, bool required = true) {
 ParameterDefinition named(std::string name, bool required = true) {
    return {.name = std::move(name), .required = required, .positional = false};
 }
+/// A positional relation parameter (see ParameterDefinition::relation)
+ParameterDefinition rel(std::string name, bool required = true) {
+   return {.name = std::move(name), .required = required, .positional = true, .relation = true};
+}
 }  // namespace
 
 FunctionRegistry::FunctionRegistry() {
-   registerFunction("filter", {{pos("input"), pos("condition")}}, handleFilter);
+   registerFunction("filter", {{rel("input"), pos("condition")}}, handleFilter);
 
-   registerFunction("schema", {{pos("input")}}, handleSchema);
+   registerFunction("schema", {{rel("input")}}, handleSchema);
 
    registerFunction("tables", {{}}, handleTables);
 
    registerFunction("table", {{pos("rows")}}, handleTable);
 
-   registerFunction("group", {{pos("input"), pos("by"), pos("aggs")}}, handleGroupBy);
+   registerFunction("group", {{rel("input"), pos("by"), pos("aggs")}}, handleGroupBy);
 
-   registerFunction("project", {{pos("input"), pos("expressions")}}, handleProject);
+   registerFunction("project", {{rel("input"), pos("expressions")}}, handleProject);
 
-   registerFunction("projectout", {{pos("input"), pos("remove")}}, handleProjectout);
+   registerFunction("projectout", {{rel("input"), pos("remove")}}, handleProjectout);
 
-   registerFunction("map", {{pos("input"), pos("expressions")}}, handleMap);
+   registerFunction("map", {{rel("input"), pos("expressions")}}, handleMap);
 
    auto mutations_sig = FunctionSignature{
-      {pos("input"), named("minProportion"), named("sequenceNames", false), named("fields", false)},
+      {rel("input"), named("minProportion"), named("sequenceNames", false), named("fields", false)},
    };
    registerFunction(
       std::string{NUCLEOTIDE_MUTATIONS_FUNCTION_NAME}, mutations_sig, handleMutations
@@ -2232,7 +2221,7 @@ FunctionRegistry::FunctionRegistry() {
       std::string{AMINO_ACID_MUTATIONS_FUNCTION_NAME}, mutations_sig, handleMutations
    );
 
-   auto insertions_sig = FunctionSignature{{pos("input"), named("sequenceNames", false)}};
+   auto insertions_sig = FunctionSignature{{rel("input"), named("sequenceNames", false)}};
    registerFunction(
       std::string{NUCLEOTIDE_INSERTIONS_FUNCTION_NAME}, insertions_sig, handleInsertions
    );
@@ -2240,17 +2229,17 @@ FunctionRegistry::FunctionRegistry() {
       std::string{AMINO_ACID_INSERTIONS_FUNCTION_NAME}, insertions_sig, handleInsertions
    );
 
-   registerFunction("limit", {{pos("input"), pos("count")}}, handleLimit);
+   registerFunction("limit", {{rel("input"), pos("count")}}, handleLimit);
 
-   registerFunction("offset", {{pos("input"), pos("count")}}, handleOffset);
+   registerFunction("offset", {{rel("input"), pos("count")}}, handleOffset);
 
-   registerFunction("order", {{pos("input"), pos("by")}}, handleOrderBy);
+   registerFunction("order", {{rel("input"), pos("by")}}, handleOrderBy);
 
-   registerFunction("withOrdinality", {{pos("input"), named("as", false)}}, handleWithOrdinality);
+   registerFunction("withOrdinality", {{rel("input"), named("as", false)}}, handleWithOrdinality);
 
    registerFunction(
       "mostRecentCommonAncestor",
-      {{pos("input"), pos("column"), named("printNodesNotInTree", false)}},
+      {{rel("input"), pos("column"), named("printNodesNotInTree", false)}},
       handleMostRecentCommonAncestor
    );
 
@@ -2258,7 +2247,7 @@ FunctionRegistry::FunctionRegistry() {
       "phyloSubtree",
       {
          {
-            pos("input"),
+            rel("input"),
             pos("column"),
             named("printNodesNotInTree", false),
             named("contractUnaryNodes", false),
@@ -2267,17 +2256,17 @@ FunctionRegistry::FunctionRegistry() {
       handlePhyloSubtree
    );
 
-   registerFunction("unionall", {{pos("left"), pos("right")}}, handleUnionAll);
+   registerFunction("unionall", {{rel("left"), rel("right")}}, handleUnionAll);
 
    registerFunction(
-      "join", {{pos("left"), pos("right"), pos("on"), named("type", false)}}, handleJoin
+      "join", {{rel("left"), rel("right"), pos("on"), named("type", false)}}, handleJoin
    );
 
    registerFunction(
       "transitiveClosure",
       {
          {
-            pos("input"),
+            rel("input"),
             pos("from"),
             pos("to"),
             named("includeVertices", false),
@@ -2296,7 +2285,7 @@ FunctionRegistry& FunctionRegistry::instance() {
 ScalarFunctionRegistry::ScalarFunctionRegistry() {
    registerFunction("between", {{pos("column"), pos("from"), pos("to")}}, handleBetween);
 
-   registerFunction("in", {{pos("column"), pos("values")}}, handleIn);
+   registerFunction("in", {{pos("column"), rel("values")}}, handleIn);
 
    registerFunction("is", {{pos("left"), pos("right")}}, handleIs);
    registerFunction("isNull", {{pos("column")}}, handleIsNull);
@@ -2388,6 +2377,16 @@ ScalarFunctionRegistry::ScalarFunctionRegistry() {
 ScalarFunctionRegistry& ScalarFunctionRegistry::instance() {
    static ScalarFunctionRegistry registry;
    return registry;
+}
+
+const FunctionSignature* findBuiltinSignature(const std::string& name) {
+   if (const auto* entry = FunctionRegistry::instance().findFunction(name)) {
+      return &entry->signature;
+   }
+   if (const auto* entry = ScalarFunctionRegistry::instance().findFunction(name)) {
+      return &entry->signature;
+   }
+   return nullptr;
 }
 
 operators::QueryNodePtr makeTableScan(

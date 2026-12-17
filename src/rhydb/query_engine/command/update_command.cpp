@@ -17,7 +17,11 @@ namespace rhydb::query_engine::command {
 
 namespace ast = rhyql::ast;
 
-WriteCommandPtr buildUpdate(const rhyql::BoundArguments& args, const rhyql::QueryContext& context) {
+WriteCommandPtr buildUpdate(
+   const rhyql::BoundArguments& args,
+   const rhyql::QueryContext& context,
+   std::string_view /*statement*/
+) {
    auto table_name = schema::TableName(ast::extractIdentifierName(args.at("table")));
    auto found_table = context.catalog.findWritableTable(table_name.getName());
    CHECK_RHYDB_QUERY(found_table.has_value(), "update(): {}", found_table.error());

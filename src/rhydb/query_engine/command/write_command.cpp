@@ -13,6 +13,7 @@
 #include "rhydb/query_engine/command/delete_command.h"
 #include "rhydb/query_engine/command/insert_command.h"
 #include "rhydb/query_engine/command/update_command.h"
+#include "rhydb/query_engine/command/view_commands.h"
 #include "rhydb/query_engine/illegal_query_exception.h"
 #include "rhydb/query_engine/rhyql/ast.h"
 #include "rhydb/query_engine/rhyql/ast_to_query.h"
@@ -68,7 +69,11 @@ std::unique_ptr<scalar_expressions::ScalarExpression> buildWherePredicate(
 
 namespace {
 
-WriteCommandPtr buildInsertInto(const BoundArguments& args, const QueryContext& context) {
+WriteCommandPtr buildInsertInto(
+   const BoundArguments& args,
+   const QueryContext& context,
+   std::string_view /*statement*/
+) {
    const std::string target_name = rhyql::ast::extractIdentifierName(args.at("target"));
    auto target_table = context.catalog.findWritableTable(target_name);
    CHECK_RHYDB_QUERY(target_table.has_value(), "insertInto(): {}", target_table.error());
@@ -82,7 +87,10 @@ WriteStatementRegistry::WriteStatementRegistry() {
    registerStatement(
       "insertInto",
       FunctionSignature{
-         {ParameterDefinition{.name = "input"}, ParameterDefinition{.name = "target"}},
+         {
+            ParameterDefinition{.name = "input", .relation = true},
+            ParameterDefinition{.name = "target"},
+         },
       },
       buildInsertInto
    );
@@ -96,6 +104,20 @@ WriteStatementRegistry::WriteStatementRegistry() {
          },
       },
       buildCreateTable
+   );
+   registerStatement(
+      "createView",
+      FunctionSignature{
+         {
+            ParameterDefinition{.name = "view"},
+            ParameterDefinition{.name = "query"},
+            ParameterDefinition{.name = "replace", .required = false, .positional = false},
+         },
+      },
+      buildCreateView
+   );
+   registerStatement(
+      "dropView", FunctionSignature{{ParameterDefinition{.name = "view"}}}, buildDropView
    );
    registerStatement(
       "update",
@@ -145,7 +167,18 @@ WriteStatementRegistry& WriteStatementRegistry::instance() {
 }
 
 Request parseRequest(std::string_view query_string, const QueryContext& context) {
-   auto ast = rhyql::parseQuery(query_string);
+   // A write statement marks its relation arguments, e.g. the input of insertInto, in its
+   // signature, so that its targets, which are names, are not expanded as views.
+   auto ast = rhyql::parseQuery(
+      query_string,
+      context.catalog,
+      [](const std::string& name) -> const rhyql::FunctionSignature* {
+         if (const auto* entry = WriteStatementRegistry::instance().findStatement(name)) {
+            return &entry->signature;
+         }
+         return rhyql::findBuiltinSignature(name);
+      }
+   );
 
    // A write statement is a root function call whose name is registered as a write statement;
    // anything else is an ordinary read query and goes through the unchanged read conversion path.
@@ -157,7 +190,7 @@ Request parseRequest(std::string_view query_string, const QueryContext& context)
          auto bound = rhyql::bindArguments(
             call.function_name, entry->signature, call.positional_arguments, call.named_arguments
          );
-         return entry->handler(bound, context);
+         return entry->handler(bound, context, query_string);
       }
    }
 

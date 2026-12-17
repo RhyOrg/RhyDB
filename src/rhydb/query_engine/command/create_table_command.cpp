@@ -7,6 +7,7 @@
 #include <ranges>
 #include <set>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <variant>
@@ -21,6 +22,7 @@
 #include "rhydb/common/aa_symbols.h"
 #include "rhydb/common/nucleotide_symbols.h"
 #include "rhydb/database.h"
+#include "rhydb/query_engine/catalog.h"
 #include "rhydb/query_engine/exec_node/arrow_batch_sink.h"
 #include "rhydb/query_engine/illegal_query_exception.h"
 #include "rhydb/query_engine/planner.h"
@@ -428,7 +430,8 @@ void checkPrimaryKey(
 
 WriteCommandPtr buildCreateTable(
    const rhyql::BoundArguments& args,
-   const rhyql::QueryContext& context
+   const rhyql::QueryContext& context,
+   std::string_view /*statement*/
 ) {
    auto table_name = extractIdentifierName(args.at("table"));
    auto columns = parseColumnDefinitions(args.at("columns"), context);
@@ -457,9 +460,15 @@ arrow::Result<std::shared_ptr<arrow::Table>> CreateTableCommand::execute(
 ) {
    const auto valid_table_name = Database::validateTableName(table_name_.getName());
    CHECK_RHYDB_QUERY(valid_table_name.has_value(), "createTable(): {}", valid_table_name.error());
+   const auto catalog = Catalog::fromTables(database.tables);
    CHECK_RHYDB_QUERY(
-      !database.tables.contains(table_name_),
+      catalog.findTable(table_name_.getName()) == nullptr,
       "createTable(): a table named '{}' already exists",
+      table_name_.getName()
+   );
+   CHECK_RHYDB_QUERY(
+      catalog.findView(table_name_.getName()) == nullptr,
+      "createTable(): a view named '{}' already exists",
       table_name_.getName()
    );
    checkPrimaryKey(columns_, primary_key_);

@@ -340,6 +340,32 @@ class TestCreateTableQuery:
         assert empty_database.query("archive").to_pydict() == {"id": ["s1"], "age": [42]}
 
 
+class TestViewQuery:
+    """Test views with the RhyQL createView and dropView statements through query()."""
+
+    def test_create_query_and_drop_view(self, empty_database):
+        """A created view is queryable like a table until it is dropped."""
+        empty_database.query("createTable(source, {id := string, age := int}, primaryKey := id)")
+        empty_database.append_data_from_string("source", '{"id": "s1", "age": 42}')
+        empty_database.append_data_from_string("source", '{"id": "s2", "age": 7}')
+
+        result = empty_database.query("createView(adults, source.filter(age >= 18))")
+        assert result.to_pydict() == {"createdView": ["adults"]}
+        assert empty_database.query("adults.project({id})").to_pydict() == {"id": ["s1"]}
+
+        result = empty_database.query("dropView(adults)")
+        assert result.to_pydict() == {"droppedView": ["adults"]}
+        with pytest.raises(ValueError, match="table 'adults' not found"):
+            empty_database.query("adults")
+
+    def test_append_to_view_definitions_raises(self, empty_database):
+        """The view definitions can only be changed with createView and dropView."""
+        with pytest.raises(RuntimeError, match="createView\\(\\) and dropView\\(\\)"):
+            empty_database.append_data_from_string(
+                "view_definitions", '{"name": "v", "query": "data"}'
+            )
+
+
 class TestCreateNucleotideSequenceTable:
     """Test creating nucleotide sequence tables."""
 
@@ -783,7 +809,7 @@ class TestCreatedTablesQueryable:
 
         result = empty_database.query("tables()")
         assert isinstance(result, pa.Table)
-        assert set(result.to_pydict()["tableName"]) == {"lineage_definitions", "reference_genomes", "sequences"}
+        assert set(result.to_pydict()["tableName"]) == {"lineage_definitions", "reference_genomes", "sequences", "view_definitions"}
 
 
 class TestQuery:
