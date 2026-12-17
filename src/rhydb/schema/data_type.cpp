@@ -47,6 +47,8 @@ DataTypePtr nonParameterizedDataType(DataType::Kind kind) {
          return DataType::ZSTD_COMPRESSED_STRING;
       case Kind::BINARY:
          return DataType::BINARY;
+      case Kind::TIMESTAMP:
+         return DataType::TIMESTAMP;
       case Kind::DICTIONARY_ENCODED:
       case Kind::AMINO_ACID_SEQUENCE:
       case Kind::NUCLEOTIDE_SEQUENCE:
@@ -82,6 +84,8 @@ std::string dataTypeToString(const DataType& type) {
          return "ZSTD_COMPRESSED_STRING";
       case DataType::Kind::BINARY:
          return "BINARY";
+      case DataType::Kind::TIMESTAMP:
+         return "TIMESTAMP";
    }
    RHYDB_UNREACHABLE();
 }
@@ -108,6 +112,8 @@ std::string_view toSchemaTypeName(DataType::Kind kind) {
          return "zstdCompressedString";
       case DataType::Kind::BINARY:
          return "binary";
+      case DataType::Kind::TIMESTAMP:
+         return "timestamp";
       case DataType::Kind::DICTIONARY_ENCODED:
          break;
    }
@@ -130,6 +136,7 @@ std::optional<DataType::Kind> fromSchemaTypeName(std::string_view name) {
            Kind::AMINO_ACID_SEQUENCE,
            Kind::ZSTD_COMPRESSED_STRING,
            Kind::BINARY,
+           Kind::TIMESTAMP,
         }) {
       if (toSchemaTypeName(kind) == name) {
          return kind;

@@ -18,7 +18,7 @@ namespace rhydb::query_engine::command {
 /// Builds the command of a `delete` statement from its bound `table` and `where` arguments.
 [[nodiscard]] WriteCommandPtr buildDelete(
    const saneql::BoundArguments& args,
-   const saneql::Tables& tables
+   const saneql::QueryContext& context
 );
 
 /// `delete(<table>, where := <predicate>)`, modelled after SQL's `DELETE FROM <table> WHERE

@@ -14,6 +14,7 @@
 #include "rhydb/common/base64.h"
 #include "rhydb/common/date32.h"
 #include "rhydb/common/panic.h"
+#include "rhydb/common/timestamp.h"
 
 namespace rhydb::query_engine::exec_node {
 
@@ -111,6 +112,23 @@ class ArrayToJsonTypeVisitor : public arrow::ArrayVisitor {
             const std::string date_string = common::date32ToString(array.Value(row_base + i));
             const nlohmann::json json_string = date_string;
             output_stream.streams.at(i) << json_string.dump();
+         }
+      }
+      return arrow::Status::OK();
+   }
+
+   arrow::Status Visit(const arrow::TimestampArray& array) override {
+      // Timestamps are always `timestamp[us, UTC]`, see `columnTypeToArrowType`
+      RHYDB_ASSERT(
+         static_cast<const arrow::TimestampType&>(*array.type()).unit() == arrow::TimeUnit::MICRO
+      );
+      for (size_t i = 0; i < BatchSize; ++i) {
+         if (array.IsNull(row_base + i)) {
+            output_stream.streams.at(i) << "null";
+         } else {
+            // An ISO 8601 string needs no JSON escaping
+            output_stream.streams.at(i)
+               << '"' << common::timestampToString(array.Value(row_base + i)) << '"';
          }
       }
       return arrow::Status::OK();

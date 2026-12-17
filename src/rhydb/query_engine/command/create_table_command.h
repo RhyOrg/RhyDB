@@ -37,7 +37,7 @@ struct ColumnDefinition {
 /// `primaryKey` arguments.
 [[nodiscard]] WriteCommandPtr buildCreateTable(
    const saneql::BoundArguments& args,
-   const saneql::Tables& tables
+   const saneql::QueryContext& context
 );
 
 /// `createTable(<table>, {<column> := <type>, ...}, primaryKey := <column>)`: creates a new, empty

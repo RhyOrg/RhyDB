@@ -240,8 +240,11 @@ roaring::Roaring Database::getFilteredBitmap(
    auto table = maybe_table->second;
 
    auto ast = query_engine::saneql::parseQuery(filter);
-   auto filter_expression =
-      query_engine::saneql::convertToFilter(*ast, table->schema->getColumnIdentifiers(), tables);
+   auto filter_expression = query_engine::saneql::convertToFilter(
+      *ast,
+      table->schema->getColumnIdentifiers(),
+      query_engine::saneql::QueryContext{.tables = tables}
+   );
 
    auto rewritten_filter_expression =
       filter_expression->rewrite(*table, ScalarExpression::AmbiguityMode::NONE);
@@ -418,7 +421,9 @@ std::shared_ptr<arrow::Table> valueOrThrow(
 
 std::string Database::executeQueryAsArrowIpc(const std::string& query_string) {
    constexpr std::string_view REQUEST_ID = "executeQueryAsArrowIpc";
-   auto request = query_engine::command::parseRequest(query_string, tables);
+   auto request = query_engine::command::parseRequest(
+      query_string, query_engine::saneql::QueryContext{.tables = tables}
+   );
 
    std::ostringstream output_stream;
    auto make_output_sink = [&](const std::shared_ptr<arrow::Schema>& schema) {
@@ -462,7 +467,9 @@ std::shared_ptr<arrow::Table> Database::executeWrite(
    const config::QueryOptions& query_options,
    std::string_view request_id
 ) {
-   const auto request = query_engine::command::parseRequest(query_string, tables);
+   const auto request = query_engine::command::parseRequest(
+      query_string, query_engine::saneql::QueryContext{.tables = tables}
+   );
    const auto* command = std::get_if<query_engine::command::WriteCommandPtr>(&request);
    if (command == nullptr) {
       throw query_engine::IllegalQueryException(

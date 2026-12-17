@@ -78,7 +78,7 @@ using saneql::ast::PositionalArgument;
 ColumnDefinition parseColumnDefinition(
    const std::string& column_name,
    const Expression& type_expression,
-   const saneql::Tables& tables
+   const saneql::QueryContext& context
 ) {
    static const std::vector<PositionalArgument> no_positional;
    static const std::vector<NamedArgument> no_named;
@@ -102,6 +102,12 @@ ColumnDefinition parseColumnDefinition(
    }
 
    const auto kind = schema::fromSchemaTypeName(type_name);
+   CHECK_RHYDB_QUERY(
+      kind != DataType::Kind::TIMESTAMP,
+      "createTable(): column '{}' cannot have the type timestamp, as it is not supported as a "
+      "column type",
+      column_name
+   );
    // Null for the parameterized sequence kinds, whose type is only known once their reference is
    // looked up
    const auto data_type =
@@ -152,7 +158,7 @@ ColumnDefinition parseColumnDefinition(
          .kind = DataType::Kind::ZSTD_COMPRESSED_STRING,
          .type = DataType::ZSTD_COMPRESSED_STRING,
          .reference_name = std::nullopt,
-         .dictionary_query = saneql::convertExpression(options.at(DICTIONARY_OPTION), tables),
+         .dictionary_query = saneql::convertExpression(options.at(DICTIONARY_OPTION), context),
       };
    }
 
@@ -330,6 +336,8 @@ std::shared_ptr<ColumnMetadata> createColumnMetadata(
       case Kind::FLOAT:
       case Kind::BINARY:
          return std::make_shared<ColumnMetadata>(column.name);
+      case Kind::TIMESTAMP:
+         RHYDB_UNREACHABLE();
       case Kind::NUCLEOTIDE_SEQUENCE: {
          auto reference = getReferenceSequence(
             reference_genomes, column, schema::REFERENCE_GENOMES_NUCLEOTIDE_TYPE
@@ -370,7 +378,7 @@ using saneql::ast::RecordLiteral;
 
 std::vector<ColumnDefinition> parseColumnDefinitions(
    const Expression& columns,
-   const saneql::Tables& tables
+   const saneql::QueryContext& context
 ) {
    const auto* record = std::get_if<RecordLiteral>(&columns.value);
    CHECK_RHYDB_QUERY(
@@ -388,7 +396,7 @@ std::vector<ColumnDefinition> parseColumnDefinitions(
          "createTable(): the column '{}' is defined more than once",
          field.name
       );
-      result.push_back(parseColumnDefinition(field.name, *field.value, tables));
+      result.push_back(parseColumnDefinition(field.name, *field.value, context));
    }
    return result;
 }
@@ -419,9 +427,12 @@ void checkPrimaryKey(
 
 }  // namespace
 
-WriteCommandPtr buildCreateTable(const saneql::BoundArguments& args, const saneql::Tables& tables) {
+WriteCommandPtr buildCreateTable(
+   const saneql::BoundArguments& args,
+   const saneql::QueryContext& context
+) {
    auto table_name = extractIdentifierName(args.at("table"));
-   auto columns = parseColumnDefinitions(args.at("columns"), tables);
+   auto columns = parseColumnDefinitions(args.at("columns"), context);
    std::optional<std::string> primary_key;
    if (const auto* primary_key_expr = args.get("primaryKey")) {
       primary_key = extractIdentifierName(*primary_key_expr);

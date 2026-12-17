@@ -16,14 +16,19 @@ namespace rhydb::query_engine::command {
 
 namespace ast = saneql::ast;
 
-WriteCommandPtr buildUpdate(const saneql::BoundArguments& args, const saneql::Tables& tables) {
+WriteCommandPtr buildUpdate(
+   const saneql::BoundArguments& args,
+   const saneql::QueryContext& context
+) {
    auto table_name = schema::TableName(ast::extractIdentifierName(args.at("table")));
-   const auto table = tables.find(table_name);
+   const auto table = context.tables.find(table_name);
    CHECK_RHYDB_QUERY(
-      table != tables.end(), "update() table '{}' not found in database", table_name.getName()
+      table != context.tables.end(),
+      "update() table '{}' not found in database",
+      table_name.getName()
    );
 
-   auto predicate = buildWherePredicate(args, table->second, tables);
+   auto predicate = buildWherePredicate(args, table->second, context);
 
    const auto* set = std::get_if<ast::RecordLiteral>(&args.at("set").value);
    CHECK_RHYDB_QUERY(
@@ -47,7 +52,7 @@ WriteCommandPtr buildUpdate(const saneql::BoundArguments& args, const saneql::Ta
          "update() assigns the column '{}' more than once",
          column_name
       );
-      assignments.push_back(makeColumnAssignment(table->second, *column, *value, tables));
+      assignments.push_back(makeColumnAssignment(table->second, *column, *value, context));
    }
 
    return std::make_unique<UpdateCommand>(

@@ -22,19 +22,25 @@
 
 using rhydb::query_engine::IllegalQueryException;
 using rhydb::query_engine::saneql::convertToFilter;
-using rhydb::query_engine::saneql::parseAndConvertToQueryTree;
 using rhydb::query_engine::saneql::Parser;
+using rhydb::query_engine::saneql::QueryContext;
 namespace ast = rhydb::query_engine::saneql::ast;
 
 namespace {
 
 using Tables = std::map<rhydb::schema::TableName, std::shared_ptr<rhydb::storage::Table>>;
 
+auto parseAndConvertToQueryTree(std::string_view query, const Tables& tables) {
+   return rhydb::query_engine::saneql::parseAndConvertToQueryTree(
+      query, QueryContext{.tables = tables}
+   );
+}
+
 auto parseFilter(
    std::string_view query,
    const std::vector<rhydb::schema::ColumnIdentifier>& schema = {}
 ) {
-   return convertToFilter(*Parser(query).parse(), schema, Tables{});
+   return convertToFilter(*Parser(query).parse(), schema, QueryContext{.tables = Tables{}});
 }
 
 // Schema exposing a nucleotide sequence column, so that the sequence leaf expressions can
@@ -491,7 +497,7 @@ TEST(AstToQueryBinaryExpr, unhandledBinaryOpThrows) {
       {}
    );
    EXPECT_THAT(
-      [&]() { (void)convertToFilter(*expr, {}, Tables{}); },
+      [&]() { (void)convertToFilter(*expr, {}, QueryContext{.tables = Tables{}}); },
       ThrowsMessage<IllegalQueryException>(::testing::HasSubstr("unhandled binary operator"))
    );
 }
@@ -921,6 +927,156 @@ TEST(AstToQueryMap, concatOnUnknownColumnThrows) {
       ThrowsMessage<IllegalQueryException>(
          ::testing::HasSubstr("concat() left argument references unknown column 'nope'")
       )
+   );
+}
+
+rhydb::schema::DataTypePtr outputTypeOf(
+   const rhydb::query_engine::operators::QueryNodePtr& query_tree,
+   const std::string& column_name
+) {
+   const auto output_schema = query_tree->getOutputSchema();
+   const auto found = std::ranges::find_if(output_schema, [&](const auto& column) {
+      return column.name == column_name;
+   });
+   EXPECT_NE(found, output_schema.end());
+   return found != output_schema.end() ? found->type : nullptr;
+}
+
+TEST(AstToQueryMap, coalesceResolvesToTypeOfItsArguments) {
+   const auto tables = makeTablesWithDefault();
+   const auto query_tree = parseAndConvertToQueryTree(
+      "data.map({s := coalesce(id, 'none'), d := date.coalesce('2020-01-01'::date)})", tables
+   );
+   EXPECT_EQ(outputTypeOf(query_tree, "s"), rhydb::schema::DataType::STRING);
+   EXPECT_EQ(outputTypeOf(query_tree, "d"), rhydb::schema::DataType::DATE32);
+}
+
+TEST(AstToQueryMap, coalesceOfDictionaryEncodedColumnResolvesToPlainType) {
+   const auto tables = makeTablesWithDictionaryEncodedColumn();
+   const auto query_tree =
+      parseAndConvertToQueryTree("data.map({c := coalesce(lineage, id)})", tables);
+   EXPECT_EQ(outputTypeOf(query_tree, "c"), rhydb::schema::DataType::STRING);
+}
+
+TEST(AstToQueryMap, coalesceAdaptsIntegerLiteralToInt32) {
+   const auto tables = makeTablesWithDefault();
+   const auto query_tree = parseAndConvertToQueryTree(
+      "data.map({a := coalesce(3::int32, 0), b := coalesce(0, 3::int32)})", tables
+   );
+   EXPECT_EQ(outputTypeOf(query_tree, "a"), rhydb::schema::DataType::INT32);
+   EXPECT_EQ(outputTypeOf(query_tree, "b"), rhydb::schema::DataType::INT32);
+}
+
+TEST(AstToQueryMap, coalesceAdaptsIntegerLiteralToFloat) {
+   const auto tables = makeTablesWithDefault();
+   const auto query_tree = parseAndConvertToQueryTree(
+      "data.map({a := coalesce(1.5, 2), b := coalesce(2, 1.5)})", tables
+   );
+   EXPECT_EQ(outputTypeOf(query_tree, "a"), rhydb::schema::DataType::FLOAT);
+   EXPECT_EQ(outputTypeOf(query_tree, "b"), rhydb::schema::DataType::FLOAT);
+}
+
+TEST(AstToQueryMap, coalesceOfIntegerLiteralsIsInt64) {
+   const auto tables = makeTablesWithDefault();
+   const auto query_tree = parseAndConvertToQueryTree("data.map({a := coalesce(1, 2)})", tables);
+   EXPECT_EQ(outputTypeOf(query_tree, "a"), rhydb::schema::DataType::INT64);
+}
+
+TEST(AstToQueryMap, coalesceTakesTypeOfBareNull) {
+   const auto tables = makeTablesWithDefault();
+   const auto query_tree = parseAndConvertToQueryTree(
+      "data.map({a := coalesce(null, id), b := coalesce(date, null)})", tables
+   );
+   EXPECT_EQ(outputTypeOf(query_tree, "a"), rhydb::schema::DataType::STRING);
+   EXPECT_EQ(outputTypeOf(query_tree, "b"), rhydb::schema::DataType::DATE32);
+}
+
+TEST(AstToQueryMap, coalesceOfTwoBareNullsThrows) {
+   const auto tables = makeTablesWithDefault();
+   EXPECT_THAT(
+      [&tables]() {
+         (void)parseAndConvertToQueryTree("data.map({c := coalesce(null, null)})", tables);
+      },
+      ThrowsMessage<IllegalQueryException>(::testing::HasSubstr(
+         "coalesce(): at least one argument must have a type, e.g. null::int32"
+      ))
+   );
+}
+
+TEST(AstToQueryMap, coalesceOfDifferentTypesThrows) {
+   const auto tables = makeTablesWithDefault();
+   EXPECT_THAT(
+      [&tables]() {
+         (void)parseAndConvertToQueryTree("data.map({c := coalesce(id, date)})", tables);
+      },
+      ThrowsMessage<IllegalQueryException>(::testing::HasSubstr(
+         "coalesce(): the arguments must have the same type, but id is of type STRING and date is "
+         "of type DATE32"
+      ))
+   );
+}
+
+TEST(AstToQueryMap, coalesceDoesNotAdaptFloatLiteralToInt32) {
+   const auto tables = makeTablesWithDefault();
+   EXPECT_THAT(
+      [&tables]() {
+         (void)parseAndConvertToQueryTree("data.map({c := coalesce(3::int32, 1.5)})", tables);
+      },
+      ThrowsMessage<IllegalQueryException>(
+         ::testing::HasSubstr("coalesce(): the arguments must have the same type")
+      )
+   );
+}
+
+TEST(AstToQueryMap, coalesceDoesNotAdaptIntegerLiteralToString) {
+   const auto tables = makeTablesWithDefault();
+   EXPECT_THAT(
+      [&tables]() { (void)parseAndConvertToQueryTree("data.map({c := coalesce(id, 0)})", tables); },
+      ThrowsMessage<IllegalQueryException>(::testing::HasSubstr(
+         "coalesce(): the arguments must have the same type, but id is of type STRING and 0 is of "
+         "type INT64"
+      ))
+   );
+}
+
+TEST(AstToQueryMap, coalesceWithOutOfRangeIntegerLiteralThrows) {
+   const auto tables = makeTablesWithDefault();
+   EXPECT_THAT(
+      [&tables]() {
+         (void)parseAndConvertToQueryTree(
+            "data.map({c := coalesce(3::int32, 3000000000)})", tables
+         );
+      },
+      ThrowsMessage<IllegalQueryException>(::testing::HasSubstr(
+         "coalesce(): cannot cast 3000000000 from INT64 to INT32: Integer value 3000000000 not in "
+         "range"
+      ))
+   );
+}
+
+TEST(AstToQueryMap, coalesceOnUnknownColumnThrows) {
+   const auto tables = makeTablesWithDefault();
+   EXPECT_THAT(
+      [&tables]() {
+         (void)parseAndConvertToQueryTree("data.map({c := coalesce(nope, id)})", tables);
+      },
+      ThrowsMessage<IllegalQueryException>(
+         ::testing::HasSubstr("coalesce() left argument references unknown column 'nope'")
+      )
+   );
+}
+
+TEST(AstToQueryFilter, coalesceOfStringsRejectedAsFilterPredicate) {
+   EXPECT_THAT(
+      []() {
+         (void)parseFilter(
+            "coalesce(id, id)", {{.name = "id", .type = rhydb::schema::DataType::STRING}}
+         );
+      },
+      ThrowsMessage<IllegalQueryException>(::testing::HasSubstr(
+         "scalar function 'coalesce' produces a STRING value and cannot be used as a filter "
+         "predicate"
+      ))
    );
 }
 

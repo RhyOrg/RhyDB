@@ -1,6 +1,5 @@
 #pragma once
 
-#include <map>
 #include <memory>
 #include <string_view>
 #include <vector>
@@ -14,37 +13,24 @@
 
 namespace rhydb::query_engine::saneql {
 
-operators::QueryNodePtr convertToQueryTree(
-   const ast::Expression& ast,
-   const std::map<schema::TableName, std::shared_ptr<storage::Table>>& tables
-);
+operators::QueryNodePtr convertToQueryTree(const ast::Expression& ast, const QueryContext& context);
 
 operators::QueryNodePtr parseAndConvertToQueryTree(
    std::string_view query_string,
-   const std::map<schema::TableName, std::shared_ptr<storage::Table>>& tables
+   const QueryContext& context
 );
 
-operators::QueryNodePtr convertExpression(
-   const ast::Expression& ast,
-   const std::map<schema::TableName, std::shared_ptr<storage::Table>>& tables
-);
+operators::QueryNodePtr convertExpression(const ast::Expression& ast, const QueryContext& context);
 
 /// Converts a saneql expression into a boolean filter predicate. `schema` lists the
 /// columns available where the predicate appears (the input table or child node's
-/// output), used to resolve referenced columns to their full {name, type}. `tables` gives
-/// predicates access to the other tables of the database.
+/// output), used to resolve referenced columns to their full {name, type}. `context` gives
+/// predicates access to the other tables of the database, so that a predicate may contain
+/// subqueries (e.g. `in(<subquery>)`).
 std::unique_ptr<scalar_expressions::ScalarExpression> convertToFilter(
    const ast::Expression& ast,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const std::map<schema::TableName, std::shared_ptr<storage::Table>>& tables
-);
-
-/// Like convertToFilter above, but with the full conversion context, so that the predicate may
-/// contain subqueries (e.g. `in(<subquery>)`). For scalar function handlers that build filters.
-std::unique_ptr<scalar_expressions::ScalarExpression> convertToFilter(
-   const ast::Expression& ast,
-   const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 );
 
 /// Scans the rows of `table` matching `filter`, a predicate over the table's columns, with every
@@ -57,13 +43,13 @@ operators::QueryNodePtr makeTableScan(
 /// Converts a saneql expression into a value-producing scalar expression: a literal (int, float,
 /// string, bool or date), a reference to a column of `schema`, or a scalar function call.
 /// `error_context` prefixes diagnostics so callers can describe where the expression appears
-/// (e.g. "update() value of column 'age'"). `tables` gives the expression access to the other
+/// (e.g. "update() value of column 'age'"). `context` gives the expression access to the other
 /// tables of the database.
 std::unique_ptr<scalar_expressions::ScalarExpression> convertToScalar(
    const ast::Expression& ast,
    const std::vector<schema::ColumnIdentifier>& schema,
    std::string_view error_context,
-   const std::map<schema::TableName, std::shared_ptr<storage::Table>>& tables
+   const QueryContext& context
 );
 
 }  // namespace rhydb::query_engine::saneql

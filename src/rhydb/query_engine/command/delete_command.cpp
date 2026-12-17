@@ -13,13 +13,18 @@
 
 namespace rhydb::query_engine::command {
 
-WriteCommandPtr buildDelete(const saneql::BoundArguments& args, const saneql::Tables& tables) {
+WriteCommandPtr buildDelete(
+   const saneql::BoundArguments& args,
+   const saneql::QueryContext& context
+) {
    auto table_name = schema::TableName(saneql::ast::extractIdentifierName(args.at("table")));
-   const auto table = tables.find(table_name);
+   const auto table = context.tables.find(table_name);
    CHECK_RHYDB_QUERY(
-      table != tables.end(), "delete() table '{}' not found in database", table_name.getName()
+      table != context.tables.end(),
+      "delete() table '{}' not found in database",
+      table_name.getName()
    );
-   auto predicate = buildWherePredicate(args, table->second, tables);
+   auto predicate = buildWherePredicate(args, table->second, context);
    return std::make_unique<DeleteCommand>(std::move(table_name), std::move(predicate));
 }
 

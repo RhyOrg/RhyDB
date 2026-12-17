@@ -92,7 +92,8 @@ QueryPlan Planner::planSaneqlQuery(
    const config::QueryOptions& query_options,
    std::string_view request_id
 ) {
-   auto query_node = saneql::parseAndConvertToQueryTree(query_string, tables);
+   auto query_node =
+      saneql::parseAndConvertToQueryTree(query_string, saneql::QueryContext{.tables = tables});
    return planQuery(std::move(query_node), tables, query_options, request_id);
 }
 

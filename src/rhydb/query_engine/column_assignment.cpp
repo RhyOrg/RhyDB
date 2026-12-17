@@ -235,7 +235,7 @@ ColumnAssignment makeColumnAssignment(
    const std::shared_ptr<storage::Table>& table,
    const schema::ColumnIdentifier& column,
    const saneql::ast::Expression& value,
-   const std::map<schema::TableName, std::shared_ptr<storage::Table>>& tables
+   const saneql::QueryContext& context
 ) {
    checkColumnIsUpdatable(*table, column);
 
@@ -252,7 +252,7 @@ ColumnAssignment makeColumnAssignment(
       saneql::makeTableScan(table, std::make_unique<scalar_expressions::BoolLiteral>(true))
          ->getOutputSchema();
    const auto error_context = fmt::format("update() value of column '{}'", column.name);
-   auto expression = saneql::convertToScalar(value, columns, error_context, tables);
+   auto expression = saneql::convertToScalar(value, columns, error_context, context);
    CHECK_RHYDB_QUERY(
       isAssignable(expression->type(), column.type),
       "{} has type '{}', which cannot be assigned to a column of type '{}'",

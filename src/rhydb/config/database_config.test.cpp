@@ -23,6 +23,15 @@ TEST(DatabaseMetadataType, shouldBeConvertableFromString) {
    ASSERT_THROW(toDatabaseDataType("unknown"), ConfigException);
 }
 
+TEST(DatabaseMetadataType, shouldNotAcceptTimestamp) {
+   using ::testing::HasSubstr;
+   using ::testing::ThrowsMessage;
+   ASSERT_THAT(
+      [] { (void)toDatabaseDataType("timestamp"); },
+      ThrowsMessage<ConfigException>(HasSubstr("The metadata type timestamp is not supported"))
+   );
+}
+
 TEST(DatabaseMetadataType, shouldBeWrittenWithItsCanonicalName) {
    const DatabaseConfig config = DatabaseConfig::getValidatedConfig(R"(
 schema:
