@@ -32,6 +32,7 @@ class ScalarExpression {
       OR,
       AT,
       CONCAT,
+      COALESCE,
       ISO_WEEK,
       HASH,
       CAST,

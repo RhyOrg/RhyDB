@@ -49,6 +49,7 @@
 #include "rhydb/query_engine/scalar_expressions/and.h"
 #include "rhydb/query_engine/scalar_expressions/at.h"
 #include "rhydb/query_engine/scalar_expressions/cast.h"
+#include "rhydb/query_engine/scalar_expressions/coalesce.h"
 #include "rhydb/query_engine/scalar_expressions/comparison.h"
 #include "rhydb/query_engine/scalar_expressions/concat.h"
 #include "rhydb/query_engine/scalar_expressions/date_between.h"
@@ -84,7 +85,9 @@ using rhydb::query_engine::filter::operators::Comparator;
 using rhydb::query_engine::saneql::ast::BinaryOp;
 using rhydb::query_engine::saneql::ast::TypeCast;
 using rhydb::query_engine::scalar_expressions::castConstant;
+using rhydb::query_engine::scalar_expressions::Coalesce;
 using rhydb::query_engine::scalar_expressions::isCastSupported;
+using rhydb::query_engine::scalar_expressions::NullLiteral;
 using rhydb::query_engine::scalar_expressions::ScalarExpression;
 using rhydb::schema::DataType;
 using rhydb::schema::DataTypePtr;
@@ -336,7 +339,7 @@ std::unique_ptr<ScalarExpression> convertTypeCast(
    const DataTypePtr target_type = resolveCastTargetType(cast, location);
 
    if (ast::isNullLiteral(*cast.operand)) {
-      return std::make_unique<scalar_expressions::NullLiteral>(target_type);
+      return std::make_unique<NullLiteral>(target_type);
    }
    if (
       target_type == DataType::DATE32 &&
@@ -575,10 +578,10 @@ ScalarExpressionPtr handleIs(
    ScalarExpressionPtr right =
       right_is_null ? nullptr : convertToScalar(right_ast, schema, "is() right argument", context);
    if (left_is_null) {
-      left = std::make_unique<scalar_expressions::NullLiteral>(right->type()->getPlainType());
+      left = std::make_unique<NullLiteral>(right->type()->getPlainType());
    }
    if (right_is_null) {
-      right = std::make_unique<scalar_expressions::NullLiteral>(left->type()->getPlainType());
+      right = std::make_unique<NullLiteral>(left->type()->getPlainType());
    }
    return std::make_unique<scalar_expressions::Is>(std::move(left), std::move(right));
 }
@@ -778,6 +781,73 @@ ScalarExpressionPtr handleConcat(
       dataTypeToString(right->type())
    );
    return std::make_unique<scalar_expressions::Concat>(std::move(left), std::move(right));
+}
+
+/// Integer literals are width-agnostic (int64). When the other side of a coalesce is an int32 or a
+/// float, the literal takes that type, so e.g. `age.coalesce(0)` stays an int32.
+ScalarExpressionPtr adaptIntegerLiteral(ScalarExpressionPtr literal, const DataTypePtr& target) {
+   const bool is_target_numeric = target == DataType::INT32 || target == DataType::FLOAT;
+   if (
+      !scalar_expressions::isA<scalar_expressions::Int64Literal>(literal.get()) ||
+      !is_target_numeric
+   ) {
+      return literal;
+   }
+   auto adapted = castConstant(*literal, target);
+   CHECK_RHYDB_QUERY(
+      adapted.ok(),
+      "coalesce(): cannot cast {} from {} to {}: {}",
+      literal->toString(),
+      dataTypeToString(literal->type()),
+      dataTypeToString(target),
+      adapted.status().message()
+   );
+   return std::move(adapted).ValueOrDie();
+}
+
+// NOLINTNEXTLINE(misc-no-recursion)
+ScalarExpressionPtr handleCoalesce(
+   const BoundArguments& args,
+   const std::vector<schema::ColumnIdentifier>& schema,
+   const ScalarConversionContext& context
+) {
+   const auto& left_ast = args.at("left");
+   const auto& right_ast = args.at("right");
+   const bool left_is_null = isNullLiteral(left_ast);
+   const bool right_is_null = isNullLiteral(right_ast);
+   CHECK_RHYDB_QUERY(
+      !(left_is_null && right_is_null),
+      "coalesce(): at least one argument must have a type, e.g. null::int32"
+   );
+
+   // Unlike in a comparison, a bare `null` is allowed. It takes the type of the other side.
+   ScalarExpressionPtr left =
+      left_is_null ? nullptr
+                   : convertToScalar(left_ast, schema, "coalesce() left argument", context);
+   ScalarExpressionPtr right =
+      right_is_null ? nullptr
+                    : convertToScalar(right_ast, schema, "coalesce() right argument", context);
+   if (left_is_null) {
+      left = std::make_unique<NullLiteral>(right->type()->getPlainType());
+   }
+   if (right_is_null) {
+      right = std::make_unique<NullLiteral>(left->type()->getPlainType());
+   }
+
+   const auto left_type = left->type()->getPlainType();
+   const auto right_type = right->type()->getPlainType();
+   left = adaptIntegerLiteral(std::move(left), right_type);
+   right = adaptIntegerLiteral(std::move(right), left_type);
+   CHECK_RHYDB_QUERY(
+      left->type()->getPlainType() == right->type()->getPlainType(),
+      "coalesce(): the arguments must have the same type, but {} is of type {} and {} is of type "
+      "{}",
+      left_ast.toString(),
+      dataTypeToString(left_type),
+      right_ast.toString(),
+      dataTypeToString(right_type)
+   );
+   return std::make_unique<Coalesce>(std::move(left), std::move(right));
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
@@ -2235,6 +2305,7 @@ ScalarFunctionRegistry::ScalarFunctionRegistry() {
    registerFunction("isoWeek", {{pos("input")}}, handleIsoWeek);
    registerFunction("concat", {{pos("left"), pos("right")}}, handleConcat);
    registerFunction("hash", {{pos("input")}}, handleHash);
+   registerFunction("coalesce", {{pos("left"), pos("right")}}, handleCoalesce);
 
    auto symbol_equals_sig =
       FunctionSignature{{named("position"), named("symbol"), named("sequenceName")}};

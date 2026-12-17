@@ -1019,6 +1019,30 @@ data.map({h := age.hash()})
 data.withOrdinality(as:=row).map({h := row.hash()}).order(by:={h})
 ```
 
+### `coalesce(left, right)`
+
+Returns the first non-`null` value.
+
+| `left` | `right` | `left.coalesce(right)` |
+|--------|---------|------------------------|
+| `'a'`  | `'b'`   | `'a'`                  |
+| `'a'`  | null    | `'a'`                  |
+| null   | `'b'`   | `'b'`                  |
+| null   | null    | null                   |
+
+Rules:
+- Both arguments must have the same type.
+- An integer literal takes the type of the other argument if that is an `int32` or a `float`, so
+  `age.coalesce(0)` is an `int32` for an `int32` column.
+- A bare `null` takes the type of the other argument.
+- To take the first non-null value of more than two arguments, nest the calls:
+  `coalesce(a, coalesce(b, c))`.
+
+```
+data.map({country := country.coalesce('unknown')})
+data.map({age := age.coalesce(0)}).filter(age > 3)
+```
+
 ### `between(column, from, to)`
 
 True if `column` is between `from` and `to` (both bounds inclusive). Use `null` for an open bound. Works for dates, integers, and floats.
