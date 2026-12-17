@@ -14,6 +14,7 @@
 #include "rhydb/query_engine/operators/order_by_node.h"
 #include "rhydb/query_engine/operators/project_node.h"
 #include "rhydb/query_engine/scalar_expressions/at.h"
+#include "rhydb/query_engine/scalar_expressions/bitwise_xor.h"
 #include "rhydb/query_engine/scalar_expressions/cast.h"
 #include "rhydb/query_engine/scalar_expressions/coalesce.h"
 #include "rhydb/query_engine/scalar_expressions/concat.h"
@@ -28,6 +29,7 @@ namespace rhydb::query_engine::optimizer {
 namespace {
 
 using scalar_expressions::At;
+using scalar_expressions::BitwiseXor;
 using scalar_expressions::Cast;
 using scalar_expressions::Coalesce;
 using scalar_expressions::Concat;
@@ -74,6 +76,14 @@ std::unique_ptr<ScalarExpression> substituteColumns(
          const auto& hash = static_cast<const Hash&>(expression);
          auto input = substituteColumns(*hash.input, produced);
          return input == nullptr ? nullptr : std::make_unique<Hash>(std::move(input));
+      }
+      case Kind::BITWISE_XOR: {
+         const auto& bitwise_xor = static_cast<const BitwiseXor&>(expression);
+         auto left = substituteColumns(*bitwise_xor.left, produced);
+         auto right = substituteColumns(*bitwise_xor.right, produced);
+         return (left == nullptr || right == nullptr)
+                   ? nullptr
+                   : std::make_unique<BitwiseXor>(std::move(left), std::move(right));
       }
       case Kind::CAST: {
          const auto& cast = static_cast<const Cast&>(expression);
