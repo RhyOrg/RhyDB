@@ -803,7 +803,7 @@ ScalarExpressionPtr adaptIntegerLiteral(ScalarExpressionPtr literal, const DataT
 ScalarExpressionPtr handleCoalesce(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    const auto& left_ast = args.at("left");
    const auto& right_ast = args.at("right");
