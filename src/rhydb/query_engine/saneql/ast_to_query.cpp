@@ -776,6 +776,15 @@ ScalarExpressionPtr handleBitwiseXor(
    };
    auto left = convert_integer("left");
    auto right = convert_integer("right");
+   // BitwiseXor needs two operands of the same type: widen an int32 operand next to an int64 one
+   const auto widen_to_int64 = [](ScalarExpressionPtr& operand) {
+      operand = std::make_unique<scalar_expressions::Cast>(std::move(operand), DataType::INT64);
+   };
+   const auto left_type = left->type()->getPlainType();
+   const auto right_type = right->type()->getPlainType();
+   if (left_type != right_type) {
+      widen_to_int64(left_type == DataType::INT32 ? left : right);
+   }
    return std::make_unique<scalar_expressions::BitwiseXor>(std::move(left), std::move(right));
 }
 

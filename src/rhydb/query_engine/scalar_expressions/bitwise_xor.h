@@ -11,8 +11,8 @@
 namespace rhydb::query_engine::scalar_expressions {
 
 /// A scalar expression that evaluates to the bitwise "exclusive or" of the integers its two child
-/// expressions evaluate to. Both children are an int32 or an int64. The result is an int32 if both
-/// are int32 and an int64 otherwise. The result is null where either child is null.
+/// expressions evaluate to. Both children must have the same type, an int32 or an int64, which is
+/// also the type of the result. The result is null where either child is null.
 class BitwiseXor : public ScalarExpression {
   public:
    std::unique_ptr<ScalarExpression> left;

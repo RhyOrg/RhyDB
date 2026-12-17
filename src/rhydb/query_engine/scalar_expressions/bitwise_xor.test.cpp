@@ -11,6 +11,7 @@
 #include <nlohmann/json.hpp>
 
 #include "rhydb/query_engine/exec_node/arrow_util.h"
+#include "rhydb/query_engine/scalar_expressions/cast.h"
 #include "rhydb/query_engine/scalar_expressions/field_ref.h"
 #include "rhydb/query_engine/scalar_expressions/literal.h"
 #include "rhydb/schema/database_schema.h"
@@ -20,6 +21,7 @@ namespace {
 using rhydb::ReferenceGenomes;
 using rhydb::query_engine::exec_node::columnTypeToArrowType;
 using rhydb::query_engine::scalar_expressions::BitwiseXor;
+using rhydb::query_engine::scalar_expressions::Cast;
 using rhydb::query_engine::scalar_expressions::FieldRef;
 using rhydb::query_engine::scalar_expressions::Int32Literal;
 using rhydb::query_engine::scalar_expressions::Int64Literal;
@@ -302,6 +304,10 @@ std::unique_ptr<ScalarExpression> column(
    return std::make_unique<FieldRef>(ColumnIdentifier{.name = name, .type = type});
 }
 
+std::unique_ptr<ScalarExpression> widenToInt64(std::unique_ptr<ScalarExpression> expression) {
+   return std::make_unique<Cast>(std::move(expression), DataType::INT64);
+}
+
 // Binds the Arrow expression of `expression` to a schema with an int32 and an int64 column, which
 // gives the type of the values Arrow computes, and expects it to be the type `expression` declares.
 void expectDeclaredTypeIsComputedType(const BitwiseXor& expression) {
@@ -332,32 +338,28 @@ TEST(BitwiseXor, isAnInt64OfTwoInt64) {
    expectDeclaredTypeIsComputedType(expression);
 }
 
-TEST(BitwiseXor, isAnInt64OfInt32AndInt64) {
-   const BitwiseXor int32_on_left{
-      column("int32_column", DataType::INT32), column("int64_column", DataType::INT64)
-   };
-   EXPECT_EQ(int32_on_left.type(), DataType::INT64);
-   expectDeclaredTypeIsComputedType(int32_on_left);
-
-   const BitwiseXor int32_on_right{
-      column("int64_column", DataType::INT64), column("int32_column", DataType::INT32)
-   };
-   EXPECT_EQ(int32_on_right.type(), DataType::INT64);
-   expectDeclaredTypeIsComputedType(int32_on_right);
-}
-
-// Arrow narrows an integer literal that fits a smaller type before it picks the kernel.
-TEST(BitwiseXor, isAnInt64OfInt32ColumnAndSmallInt64Literal) {
+// The planner widens an int32 operand with a cast, so the expression gets two int64 operands.
+TEST(BitwiseXor, isAnInt64OfWidenedInt32ColumnAndInt64Column) {
    const BitwiseXor expression{
-      column("int32_column", DataType::INT32), std::make_unique<Int64Literal>(1)
+      widenToInt64(column("int32_column", DataType::INT32)), column("int64_column", DataType::INT64)
    };
    EXPECT_EQ(expression.type(), DataType::INT64);
    expectDeclaredTypeIsComputedType(expression);
 }
 
-TEST(BitwiseXor, isAnInt64OfInt32ColumnAndLargeInt64Literal) {
+// Arrow narrows an integer literal that fits a smaller type before it picks the kernel.
+TEST(BitwiseXor, isAnInt64OfWidenedInt32ColumnAndSmallInt64Literal) {
    const BitwiseXor expression{
-      column("int32_column", DataType::INT32), std::make_unique<Int64Literal>(3'000'000'000)
+      widenToInt64(column("int32_column", DataType::INT32)), std::make_unique<Int64Literal>(1)
+   };
+   EXPECT_EQ(expression.type(), DataType::INT64);
+   expectDeclaredTypeIsComputedType(expression);
+}
+
+TEST(BitwiseXor, isAnInt64OfWidenedInt32ColumnAndLargeInt64Literal) {
+   const BitwiseXor expression{
+      widenToInt64(column("int32_column", DataType::INT32)),
+      std::make_unique<Int64Literal>(3'000'000'000)
    };
    EXPECT_EQ(expression.type(), DataType::INT64);
    expectDeclaredTypeIsComputedType(expression);
@@ -371,9 +373,10 @@ TEST(BitwiseXor, isAnInt32OfInt32ColumnAndInt32Literal) {
    expectDeclaredTypeIsComputedType(expression);
 }
 
-TEST(BitwiseXor, isAnInt64OfInt32ColumnAndInt64Null) {
+TEST(BitwiseXor, isAnInt64OfWidenedInt32ColumnAndInt64Null) {
    const BitwiseXor expression{
-      column("int32_column", DataType::INT32), std::make_unique<NullLiteral>(DataType::INT64)
+      widenToInt64(column("int32_column", DataType::INT32)),
+      std::make_unique<NullLiteral>(DataType::INT64)
    };
    EXPECT_EQ(expression.type(), DataType::INT64);
    expectDeclaredTypeIsComputedType(expression);
@@ -389,9 +392,9 @@ TEST(BitwiseXor, isAnInt64OfInt64ColumnAndSmallInt64Literal) {
 
 TEST(BitwiseXor, printsItsArguments) {
    const BitwiseXor expression{
-      column("int32_column", DataType::INT32), std::make_unique<Int64Literal>(1)
+      column("int64_column", DataType::INT64), std::make_unique<Int64Literal>(1)
    };
-   EXPECT_EQ(expression.toString(), "bitwiseXor(int32_column, 1)");
+   EXPECT_EQ(expression.toString(), "bitwiseXor(int64_column, 1)");
    EXPECT_EQ(expression.freeIUs().size(), 1U);
    EXPECT_EQ(expression.clone()->toString(), expression.toString());
 }

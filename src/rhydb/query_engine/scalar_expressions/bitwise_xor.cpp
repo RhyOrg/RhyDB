@@ -34,13 +34,11 @@ BitwiseXor::BitwiseXor(
    RHYDB_ASSERT(this->left != nullptr);
    RHYDB_ASSERT(this->right != nullptr);
    RHYDB_ASSERT(isInteger(this->left->type()));
-   RHYDB_ASSERT(isInteger(this->right->type()));
+   RHYDB_ASSERT(this->left->type()->getPlainType() == this->right->type()->getPlainType());
 }
 
 schema::DataTypePtr BitwiseXor::type() const {
-   const bool both_int32 = left->type()->getPlainType() == schema::DataType::INT32 &&
-                           right->type()->getPlainType() == schema::DataType::INT32;
-   return both_int32 ? schema::DataType::INT32 : schema::DataType::INT64;
+   return left->type()->getPlainType();
 }
 
 std::string BitwiseXor::toString() const {
@@ -56,17 +54,6 @@ std::vector<schema::ColumnIdentifier> BitwiseXor::freeIUs() const {
 arrow::Result<arrow::compute::Expression> BitwiseXor::toArrowExpression() const {
    ARROW_ASSIGN_OR_RAISE(auto left_expression, left->toArrowExpression());
    ARROW_ASSIGN_OR_RAISE(auto right_expression, right->toArrowExpression());
-   // Arrow narrows an integer literal to the smallest type that holds it before it picks a kernel,
-   // so an int32 xor an int64 literal would be computed as an int32. Widening the int32 side makes
-   // both sides int64, so that Arrow computes the type that type() declares.
-   const bool is_left_int32 = left->type()->getPlainType() == schema::DataType::INT32;
-   const bool is_right_int32 = right->type()->getPlainType() == schema::DataType::INT32;
-   if (is_left_int32 != is_right_int32) {
-      auto& int32_expression = is_left_int32 ? left_expression : right_expression;
-      int32_expression = arrow::compute::call(
-         "cast", {std::move(int32_expression)}, arrow::compute::CastOptions::Safe(arrow::int64())
-      );
-   }
    return arrow::compute::call(
       "bit_wise_xor", {std::move(left_expression), std::move(right_expression)}
    );
