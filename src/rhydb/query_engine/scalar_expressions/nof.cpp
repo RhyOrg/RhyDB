@@ -8,10 +8,9 @@
 #include <vector>
 
 #include <arrow/compute/api.h>
-#include <arrow/scalar.h>
-#include <arrow/type.h>
 
 #include "rhydb/common/string_utils.h"
+#include "rhydb/query_engine/exec_node/n_of_expression.h"
 #include "rhydb/query_engine/filter/operators/complement.h"
 #include "rhydb/query_engine/filter/operators/empty.h"
 #include "rhydb/query_engine/filter/operators/full.h"
@@ -135,51 +134,6 @@ std::unique_ptr<Operator> toOperator(
    );
 }
 
-/// Sums the children, each counted as 1 if it is true, 0 if it is false and `null_count` if it is
-/// null. Summing the plain casts would propagate null, so one null child would make the whole sum
-/// null.
-arrow::compute::Expression countChildren(
-   const std::vector<arrow::compute::Expression>& children,
-   const int32_t null_count
-) {
-   auto sum = arrow::compute::literal(0);
-   for (const auto& child : children) {
-      const auto as_int =
-         arrow::compute::call("cast", {child}, arrow::compute::CastOptions::Safe(arrow::int32()));
-      const auto count =
-         arrow::compute::call("coalesce", {as_int, arrow::compute::literal(null_count)});
-      sum = arrow::compute::call("add", {std::move(sum), count});
-   }
-   return sum;
-}
-
-/// Three-valued "at least n children are true": true if enough children are certainly true,
-/// null if enough children are true or null, false otherwise. The threshold is 64 bit, so that
-/// callers can pass `INT32_MAX + 1` without overflow; Arrow widens the 32 bit sums to compare.
-arrow::compute::Expression atLeastToArrowExpression(
-   const std::vector<arrow::compute::Expression>& children,
-   const int64_t number_of_matchers
-) {
-   const auto required = arrow::compute::literal(number_of_matchers);
-   const auto certainly_true = countChildren(children, /*null_count=*/0);
-   const auto possibly_true = countChildren(children, /*null_count=*/1);
-   return arrow::compute::call(
-      "if_else",
-      {
-         arrow::compute::greater_equal(certainly_true, required),
-         arrow::compute::literal(true),
-         arrow::compute::call(
-            "if_else",
-            {
-               arrow::compute::greater_equal(possibly_true, required),
-               arrow::compute::literal(arrow::MakeNullScalar(arrow::boolean())),
-               arrow::compute::literal(false),
-            }
-         ),
-      }
-   );
-}
-
 }  // namespace
 
 namespace rhydb::query_engine::scalar_expressions {
@@ -218,15 +172,10 @@ arrow::Result<arrow::compute::Expression> NOf::toArrowExpression() const {
       ARROW_ASSIGN_OR_RAISE(auto child_expression, child->toArrowExpression());
       child_expressions.push_back(std::move(child_expression));
    }
-   const auto threshold = static_cast<int64_t>(number_of_matchers);
-   auto at_least = atLeastToArrowExpression(child_expressions, threshold);
-   if (!match_exactly) {
-      return at_least;
-   }
-   // Like `compile`: exactly-n is `atLeast(n) && !atLeast(n + 1)`
-   return arrow::compute::and_(
-      std::move(at_least),
-      arrow::compute::not_(atLeastToArrowExpression(child_expressions, threshold + 1))
+   // A single call that takes each child once: expanding exactly-n into `atLeast(n) &&
+   // !atLeast(n + 1)` would evaluate the children several times, exponentially often when nested
+   return exec_node::NOfExpression::make(
+      std::move(child_expressions), number_of_matchers, match_exactly
    );
 }
 

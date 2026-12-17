@@ -201,6 +201,17 @@ void selectAvx512(
 namespace {
 
 template <typename Count>
+void addBitset(detail::BitsetWords words, detail::Counts<Count> counts, Count delta) {
+#ifdef RHYDB_HAS_X86_SIMD
+   if (common::cpuHasAvx512()) {
+      detail::addBitsetAvx512(words, counts, delta);
+      return;
+   }
+#endif
+   detail::addBitsetScalar(words, counts, delta);
+}
+
+template <typename Count>
 void addValues(RoaringContainerView values, detail::Counts<Count> counts, Count delta) {
    if (values.empty()) {
       return;
@@ -210,14 +221,7 @@ void addValues(RoaringContainerView values, detail::Counts<Count> counts, Count 
       case BITSET_CONTAINER_TYPE: {
          const auto* bitset =
             static_cast<const roaring::internal::bitset_container_t*>(container.get());
-         const detail::BitsetWords words{bitset->words, BITSET_CONTAINER_WORDS};
-#ifdef RHYDB_HAS_X86_SIMD
-         if (common::cpuHasAvx512()) {
-            detail::addBitsetAvx512(words, counts, delta);
-            return;
-         }
-#endif
-         detail::addBitsetScalar(words, counts, delta);
+         addBitset(detail::BitsetWords{bitset->words, BITSET_CONTAINER_WORDS}, counts, delta);
          return;
       }
       case ARRAY_CONTAINER_TYPE: {
@@ -265,28 +269,43 @@ void ValueCounts<Count>::subtract(RoaringContainerView values) {
 }
 
 template <typename Count>
+void ValueCounts<Count>::addBits(std::span<const uint64_t, BITSET_CONTAINER_WORDS> words) {
+   addBitset(words, detail::Counts<Count>{counts.data(), CONTAINER_VALUES}, Count{1});
+}
+
+template <typename Count>
 RoaringContainer ValueCounts<Count>::select(
    Count count,
    CountComparison comparison,
    uint32_t universe_size
 ) const {
+   return RoaringContainer::bitsetFilledBy([&](std::span<uint64_t, BITSET_CONTAINER_WORDS> words) {
+      selectBits(count, comparison, universe_size, words);
+   });
+}
+
+template <typename Count>
+void ValueCounts<Count>::selectBits(
+   Count count,
+   CountComparison comparison,
+   uint32_t universe_size,
+   std::span<uint64_t, BITSET_CONTAINER_WORDS> words
+) const {
    RHYDB_ASSERT_LE(universe_size, CONTAINER_VALUES);
    const detail::Counts<const Count> all_counts{counts.data(), CONTAINER_VALUES};
    const size_t word_count = (size_t{universe_size} + 63) / 64;
-   return RoaringContainer::bitsetFilledBy([&](std::span<uint64_t, BITSET_CONTAINER_WORDS> words) {
 #ifdef RHYDB_HAS_X86_SIMD
-      if (common::cpuHasAvx512()) {
-         detail::selectAvx512(all_counts, count, comparison, words, word_count);
-      } else {
-         detail::selectScalar(all_counts, count, comparison, words, word_count);
-      }
-#else
+   if (common::cpuHasAvx512()) {
+      detail::selectAvx512(all_counts, count, comparison, words, word_count);
+   } else {
       detail::selectScalar(all_counts, count, comparison, words, word_count);
+   }
+#else
+   detail::selectScalar(all_counts, count, comparison, words, word_count);
 #endif
-      if (universe_size % 64 != 0) {
-         words[word_count - 1] &= (uint64_t{1} << (universe_size % 64)) - 1;
-      }
-   });
+   if (universe_size % 64 != 0) {
+      words[word_count - 1] &= (uint64_t{1} << (universe_size % 64)) - 1;
+   }
 }
 
 template class ValueCounts<uint16_t>;

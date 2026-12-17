@@ -828,6 +828,29 @@ const QueryTestScenario ARROW_NOF_WITH_SINGLE_CHILD_SCENARIO = arrowScenario(
    {true, true, true, false, false, false, NUL, NUL, NUL}
 );
 
+const QueryTestScenario ARROW_NOF_EXACTLY_WITH_CONSTANT_CHILD_SCENARIO = arrowScenario(
+   "ARROW_NOF_EXACTLY_WITH_CONSTANT_CHILD_SCENARIO",
+   "1, {x > 0, true}" + EXACTLY,
+   {false, false, false, true, true, true, NUL, NUL, NUL}
+);
+
+/// `[exactly-1-of: [exactly-1-of: ... x > 0 ..., y > 0], y > 0]`, `depth` levels deep
+std::string nestedExactlyOneOfArguments(int depth) {
+   std::string expression = "x > 0";
+   for (int level = 1; level < depth; ++level) {
+      expression = "nOf(1, {" + expression + ", y > 0}" + EXACTLY + ")";
+   }
+   return "1, {" + expression + ", y > 0}" + EXACTLY;
+}
+
+// Exactly one of two children is their xor, so with an even depth the result is `x > 0` where
+// `y > 0` is not null. Expanding each level into two thresholds would not finish.
+const QueryTestScenario ARROW_NOF_DEEPLY_NESTED_EXACTLY_SCENARIO = arrowScenario(
+   "ARROW_NOF_DEEPLY_NESTED_EXACTLY_SCENARIO",
+   nestedExactlyOneOfArguments(40),
+   {true, true, NUL, false, false, NUL, NUL, NUL, NUL}
+);
+
 }  // namespace
 
 QUERY_TEST(
@@ -844,7 +867,9 @@ QUERY_TEST(
       ARROW_NOF_AT_LEAST_WITH_THREE_CHILDREN_SCENARIO,
       ARROW_NOF_EXACTLY_WITH_THREE_CHILDREN_SCENARIO,
       ARROW_NOF_EXACTLY_INT32_MAX_SCENARIO,
-      ARROW_NOF_WITH_SINGLE_CHILD_SCENARIO
+      ARROW_NOF_WITH_SINGLE_CHILD_SCENARIO,
+      ARROW_NOF_EXACTLY_WITH_CONSTANT_CHILD_SCENARIO,
+      ARROW_NOF_DEEPLY_NESTED_EXACTLY_SCENARIO
    )
 );
 
