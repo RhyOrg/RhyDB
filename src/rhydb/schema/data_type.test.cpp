@@ -87,15 +87,17 @@ TEST(DataType, survivesSerialization) {
    EXPECT_EQ(roundTrip(DictionaryType::STRING), DictionaryType::STRING);
    EXPECT_EQ(roundTrip(DictionaryType::DATE32), DictionaryType::DATE32);
    EXPECT_EQ(roundTrip(DataType::BINARY), DataType::BINARY);
+   EXPECT_EQ(roundTrip(DataType::TIMESTAMP), DataType::TIMESTAMP);
 }
 
 TEST(DataType, hasDisplayNames) {
    EXPECT_EQ(dataTypeToString(DataType::ZSTD_COMPRESSED_STRING), "ZSTD_COMPRESSED_STRING");
    EXPECT_EQ(dataTypeToString(DictionaryType::STRING), "DICTIONARY_ENCODED(STRING)");
    EXPECT_EQ(dataTypeToString(DataType::BINARY), "BINARY");
+   EXPECT_EQ(dataTypeToString(DataType::TIMESTAMP), "TIMESTAMP");
 }
 
-TEST(DataType, hasSchemaTypeNames) {
+TEST(DataType, schemaTypeNamesRoundTrip) {
    using rhydb::schema::fromSchemaTypeName;
    using rhydb::schema::toSchemaTypeName;
    for (const Kind kind : {
@@ -109,10 +111,17 @@ TEST(DataType, hasSchemaTypeNames) {
            Kind::AMINO_ACID_SEQUENCE,
            Kind::ZSTD_COMPRESSED_STRING,
            Kind::BINARY,
+           Kind::TIMESTAMP,
         }) {
       EXPECT_EQ(fromSchemaTypeName(toSchemaTypeName(kind)), kind);
    }
+}
+
+TEST(DataType, hasSchemaTypeNames) {
+   using rhydb::schema::fromSchemaTypeName;
+   using rhydb::schema::toSchemaTypeName;
    EXPECT_EQ(toSchemaTypeName(Kind::BINARY), "binary");
+   EXPECT_EQ(toSchemaTypeName(Kind::TIMESTAMP), "timestamp");
    EXPECT_EQ(toSchemaTypeName(Kind::INT32), "int32");
    EXPECT_EQ(fromSchemaTypeName("int"), Kind::INT32);
    EXPECT_EQ(fromSchemaTypeName("unknown"), std::nullopt);
@@ -122,6 +131,7 @@ TEST(DataType, onlyNonParameterizedKindsHaveATypeOfTheirOwn) {
    using rhydb::schema::nonParameterizedDataType;
    EXPECT_EQ(nonParameterizedDataType(Kind::INT64), DataType::INT64);
    EXPECT_EQ(nonParameterizedDataType(Kind::BINARY), DataType::BINARY);
+   EXPECT_EQ(nonParameterizedDataType(Kind::TIMESTAMP), DataType::TIMESTAMP);
    EXPECT_EQ(nonParameterizedDataType(Kind::NUCLEOTIDE_SEQUENCE), nullptr);
    EXPECT_EQ(nonParameterizedDataType(Kind::DICTIONARY_ENCODED), nullptr);
 }

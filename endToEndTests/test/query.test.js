@@ -43,6 +43,13 @@ function arrowTableToObjects(table) {
         // Arrow JS reads Date32 columns as epoch-millisecond numbers (UTC midnight);
         // In ndjson, RhyDB emits date columns as YYYY-MM-DD strings, so normalize to match.
         obj[field.name] = new Date(value).toISOString().slice(0, 10);
+      } else if (DataType.isTimestamp(field.type)) {
+        // Arrow JS reads timestamp columns as epoch-millisecond numbers, so microseconds are lost.
+        // In ndjson, RhyDB emits timestamps as ISO 8601 strings in UTC with six fractional digits,
+        // so normalize to match (the test cases only use whole milliseconds).
+        obj[field.name] = new Date(value)
+          .toISOString()
+          .replace(/\.(\d{3})Z$/, (_, millis) => `.${millis}000Z`);
       } else if (typeof value === 'bigint') {
         obj[field.name] = Number(value);
       } else if (value instanceof Uint8Array) {

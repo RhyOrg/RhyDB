@@ -280,8 +280,8 @@ DataTypePtr resolveCastTargetType(const TypeCast& cast, const SourceLocation& lo
    const bool is_value_type = type != nullptr && type != DataType::ZSTD_COMPRESSED_STRING;
    CHECK_RHYDB_QUERY(
       is_value_type,
-      "cannot cast to unknown type '{}' at {}:{}; supported types are string, date, boolean, "
-      "int32, int64, float, binary",
+      "cannot cast to unknown type '{}' at {}:{}; supported types are string, date, timestamp, "
+      "boolean, int32, int64, float, binary",
       cast.target_type,
       location.line,
       location.column
@@ -298,6 +298,7 @@ bool isLiteral(const ScalarExpression& expression) {
       case Kind::STRING_LITERAL:
       case Kind::BOOL_LITERAL:
       case Kind::DATE_LITERAL:
+      case Kind::TIMESTAMP_LITERAL:
       case Kind::BINARY_LITERAL:
       case Kind::NULL_LITERAL:
          return true;
@@ -459,11 +460,21 @@ ScalarExpressionPtr handleBetween(
    const auto& from_expr = args.at("from");
    const auto& to_expr = args.at("to");
 
+   const auto column = resolveColumn(column_name, schema);
+   // TODO(#1868): support timestamp columns in between() by rewriting to >= and <=
+   // The between expressions below compare with dates and numbers directly, which Arrow would
+   // silently accept for a timestamp column
+   CHECK_RHYDB_QUERY(
+      column.type->getPlainType() != DataType::TIMESTAMP,
+      "between() does not support the timestamp column '{}'; use '{} >= from && {} <= to'",
+      column.name,
+      column.name,
+      column.name
+   );
+
    if (isDateExpression(from_expr) || isDateExpression(to_expr)) {
       return std::make_unique<scalar_expressions::DateBetween>(
-         resolveColumn(column_name, schema),
-         extractOptionalDateValue(from_expr),
-         extractOptionalDateValue(to_expr)
+         column, extractOptionalDateValue(from_expr), extractOptionalDateValue(to_expr)
       );
    }
    if (isFloatLiteral(from_expr) || isFloatLiteral(to_expr)) {
@@ -475,9 +486,7 @@ ScalarExpressionPtr handleBetween(
       if (!isNullLiteral(to_expr)) {
          to_val = extractNumericAsFloatLiteral(to_expr);
       }
-      return std::make_unique<scalar_expressions::FloatBetween>(
-         resolveColumn(column_name, schema), from_val, to_val
-      );
+      return std::make_unique<scalar_expressions::FloatBetween>(column, from_val, to_val);
    }
    if (isIntLiteral(from_expr) || isIntLiteral(to_expr)) {
       std::optional<int64_t> from_val;
@@ -488,9 +497,7 @@ ScalarExpressionPtr handleBetween(
       if (!isNullLiteral(to_expr)) {
          to_val = extractInt64Literal(to_expr);
       }
-      return std::make_unique<scalar_expressions::IntBetween>(
-         resolveColumn(column_name, schema), from_val, to_val
-      );
+      return std::make_unique<scalar_expressions::IntBetween>(column, from_val, to_val);
    }
    throw IllegalQueryException(
       "Could not infer type of between expression. From-value or to-value needs to be a typed "
@@ -1210,7 +1217,8 @@ void validateSumArguments(
 bool isOrderedColumnType(const DataTypePtr& type) {
    const DataTypePtr plain_type = type->getPlainType();
    return isNumericColumnType(plain_type) || plain_type == DataType::DATE32 ||
-          plain_type == DataType::STRING || plain_type == DataType::BOOL;
+          plain_type == DataType::TIMESTAMP || plain_type == DataType::STRING ||
+          plain_type == DataType::BOOL;
 }
 
 /// Checks the arguments of `min(column)` / `max(column)`: exactly one source column, whose
@@ -1229,7 +1237,8 @@ void validateMinMaxArguments(
    );
    CHECK_RHYDB_QUERY(
       isOrderedColumnType(source_column->type),
-      "aggregate '{}': {} requires a numeric, date, string or boolean column, but '{}' has type {}",
+      "aggregate '{}': {} requires a numeric, date, timestamp, string or boolean column, but '{}' "
+      "has type {}",
       field.name,
       func.function_name,
       source_column->name,

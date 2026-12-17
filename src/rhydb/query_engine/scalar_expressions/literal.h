@@ -5,6 +5,7 @@
 #include <string>
 
 #include "rhydb/common/date32.h"
+#include "rhydb/common/timestamp.h"
 #include "rhydb/query_engine/filter/operators/operator.h"
 #include "rhydb/query_engine/scalar_expressions/scalar_expression.h"
 #include "rhydb/schema/database_schema.h"
@@ -179,6 +180,37 @@ class DateLiteral : public ScalarExpression {
 
    [[nodiscard]] std::unique_ptr<ScalarExpression> clone() const override {
       return std::make_unique<DateLiteral>(value);
+   }
+
+   [[nodiscard]] arrow::Result<arrow::compute::Expression> toArrowExpression() const override;
+
+   [[nodiscard]] std::string toString() const override;
+
+   [[nodiscard]] std::unique_ptr<ScalarExpression> rewrite(
+      const storage::Table& table,
+      AmbiguityMode mode
+   ) const override;
+
+   [[nodiscard]] std::unique_ptr<filter::operators::Operator> compile(
+      const storage::Table& table,
+      bool with_null_rows
+   ) const override;
+};
+
+/// A point in time, e.g. `'2026-12-16T09:03:15Z'::timestamp`
+class TimestampLiteral : public ScalarExpression {
+  public:
+   common::Timestamp value;
+
+   explicit TimestampLiteral(common::Timestamp value);
+
+   [[nodiscard]] schema::DataTypePtr type() const override { return schema::DataType::TIMESTAMP; }
+
+   static constexpr Kind KIND = Kind::TIMESTAMP_LITERAL;
+   [[nodiscard]] Kind kind() const override { return KIND; }
+
+   [[nodiscard]] std::unique_ptr<ScalarExpression> clone() const override {
+      return std::make_unique<TimestampLiteral>(value);
    }
 
    [[nodiscard]] arrow::Result<arrow::compute::Expression> toArrowExpression() const override;

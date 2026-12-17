@@ -20,6 +20,8 @@ std::shared_ptr<arrow::DataType> columnTypeToArrowType(const schema::DataTypePtr
          return arrow::int64();
       case Kind::FLOAT:
          return arrow::float64();
+      case Kind::TIMESTAMP:
+         return arrow::timestamp(arrow::TimeUnit::MICRO, "UTC");
       case Kind::AMINO_ACID_SEQUENCE:
       case Kind::NUCLEOTIDE_SEQUENCE:
       case Kind::ZSTD_COMPRESSED_STRING:

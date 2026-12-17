@@ -102,6 +102,12 @@ ColumnDefinition parseColumnDefinition(
    }
 
    const auto kind = schema::fromSchemaTypeName(type_name);
+   CHECK_RHYDB_QUERY(
+      kind != DataType::Kind::TIMESTAMP,
+      "createTable(): column '{}' cannot have the type timestamp, as it is not supported as a "
+      "column type",
+      column_name
+   );
    // Null for the parameterized sequence kinds, whose type is only known once their reference is
    // looked up
    const auto data_type =
@@ -330,6 +336,8 @@ std::shared_ptr<ColumnMetadata> createColumnMetadata(
       case Kind::FLOAT:
       case Kind::BINARY:
          return std::make_shared<ColumnMetadata>(column.name);
+      case Kind::TIMESTAMP:
+         RHYDB_UNREACHABLE();
       case Kind::NUCLEOTIDE_SEQUENCE: {
          auto reference = getReferenceSequence(
             reference_genomes, column, schema::REFERENCE_GENOMES_NUCLEOTIDE_TYPE

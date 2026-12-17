@@ -146,6 +146,16 @@ for (const variant of variants) {
             assert.equal(rows.length, 1);
             assert.equal(rows[0].count, EXPECTED_SEQUENCE_COUNT);
 
+            // Timestamps must not need a time zone database, which the WebAssembly file system lacks
+            const timestampNdjson = module.query(
+                handle,
+                "table({{t := '2026-12-16T09:03:15.123456Z'::timestamp}}).map({micros := t::int64})"
+            );
+            assert.deepEqual(JSON.parse(timestampNdjson.trim()), {
+                t: "2026-12-16T09:03:15.123456Z",
+                micros: 1797411795123456,
+            });
+
             mkdirp(module, "/output");
             module.save(handle, "/output");
             // save() creates a versioned data directory under /output (e.g. /output/<version>/),
