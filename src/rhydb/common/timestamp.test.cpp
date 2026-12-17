@@ -1,8 +1,21 @@
 #include "rhydb/common/timestamp.h"
 
+#include <chrono>
+
 #include <gtest/gtest.h>
 
+using rhydb::common::currentTimestamp;
 using rhydb::common::timestampToString;
+
+TEST(Timestamp, currentTimestampIsMicrosecondsSinceTheEpoch) {
+   using std::chrono::microseconds;
+   using std::chrono::system_clock;
+   const auto before = std::chrono::floor<microseconds>(system_clock::now());
+   const auto now = currentTimestamp();
+   const auto after = std::chrono::floor<microseconds>(system_clock::now());
+   EXPECT_LE(before.time_since_epoch().count(), now);
+   EXPECT_LE(now, after.time_since_epoch().count());
+}
 
 TEST(Timestamp, formatsTheEpoch) {
    EXPECT_EQ(timestampToString(0), "1970-01-01T00:00:00.000000Z");

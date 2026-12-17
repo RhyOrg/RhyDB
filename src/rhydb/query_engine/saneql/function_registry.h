@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "rhydb/common/timestamp.h"
 #include "rhydb/query_engine/operators/query_node.h"
 #include "rhydb/query_engine/saneql/ast.h"
 #include "rhydb/query_engine/scalar_expressions/scalar_expression.h"
@@ -16,9 +17,14 @@ namespace rhydb::query_engine::saneql {
 using Tables = std::map<schema::TableName, std::shared_ptr<storage::Table>>;
 
 /// The state of one query while it is converted: the database's tables, against which relational
-/// arguments (e.g. a subquery) are converted. A handler that needs none of it ignores this.
+/// arguments (e.g. a subquery) are converted, and the time the query started. A handler that needs
+/// none of it ignores this.
+/// Create one context per request and pass it down, so that all parts of the request (e.g.
+/// subqueries) see the same start time.
 struct QueryContext {
    const Tables& tables;
+   /// Returned by every `currentTime()` call of the query
+   common::Timestamp start_time = common::currentTimestamp();
 };
 
 struct ParameterDefinition {
