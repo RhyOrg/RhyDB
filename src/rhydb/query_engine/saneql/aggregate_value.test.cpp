@@ -304,6 +304,16 @@ const QueryTestScenario CORRELATED_IN_DEFINITION = {
       "unknown column 'age' at 2:19)",
 };
 
+// between() infers its type from the written bounds, so it does not accept aggregate() yet. Expect
+// this to change with the rework of between()
+const QueryTestScenario BETWEEN_NOT_SUPPORTED_YET = {
+   .name = "BETWEEN_NOT_SUPPORTED_YET",
+   .query = "data.filter(age.between(data.aggregate(min(age)), data.aggregate(max(age))))",
+   .expected_error_message =
+      "Could not infer type of between expression. From-value or to-value needs to be a typed "
+      "non-null value, got from: 'aggregate(data, min(age))' to: 'aggregate(data, max(age))'",
+};
+
 }  // namespace
 
 QUERY_TEST(
@@ -334,7 +344,8 @@ QUERY_TEST(
       CORRELATED_IN_ARGUMENT,
       CORRELATED_PROJECT,
       UNKNOWN_COLUMN_IN_SUBQUERY,
-      CORRELATED_IN_DEFINITION
+      CORRELATED_IN_DEFINITION,
+      BETWEEN_NOT_SUPPORTED_YET
    )
 );
 
