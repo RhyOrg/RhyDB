@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>
 
 #include "rhydb/database.h"
+#include "rhydb/query_engine/catalog.h"
 #include "rhydb/query_engine/planner.h"
 #include "rhydb/query_engine/saneql/ast_to_query.h"
 #include "rhydb/schema/database_schema.h"
@@ -308,7 +309,13 @@ std::shared_ptr<rhydb::Database> makeDatabase() {
 
 nlohmann::json optimizedTree(const rhydb::Database& database, const std::string& query) {
    return rhydb::query_engine::Planner::optimize(
-             rhydb::query_engine::saneql::parseAndConvertToQueryTree(query, database.tables), "test"
+             rhydb::query_engine::saneql::parseAndConvertToQueryTree(
+                query,
+                rhydb::query_engine::saneql::QueryContext{
+                   .catalog = rhydb::query_engine::Catalog::fromTables(database.tables),
+                }
+             ),
+             "test"
    )
       ->toJson();
 }

@@ -82,13 +82,8 @@ class LiteralCollectingVisitor : public arrow::ArrayVisitor {
    }
 
    arrow::Status Visit(const arrow::TimestampArray& array) override {
-      for (int64_t i = 0; i < array.length(); ++i) {
-         if (!array.IsNull(i)) {
-            // Timestamps are always `timestamp[us, UTC]`, the storage of common::Timestamp
-            add<se::TimestampLiteral>(array.Value(i));
-         }
-      }
-      return arrow::Status::OK();
+      // Timestamps are always `timestamp[us, UTC]`, the storage of common::Timestamp
+      return addAll<se::TimestampLiteral>(array, [&](int64_t row) { return array.Value(row); });
    }
 
    arrow::Status Visit(const arrow::BooleanArray& array) override {

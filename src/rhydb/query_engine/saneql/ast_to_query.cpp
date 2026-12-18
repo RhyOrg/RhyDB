@@ -1619,7 +1619,7 @@ operators::QueryNodePtr handleGroupBy(const BoundArguments& args, const QueryCon
 /// `T.aggregate(agg)` as a relation: `T.group(by:={}, aggs:={<agg> := agg})`, a single row whose
 /// single column is named after the source text of `agg` (as a group key, see groupByColumnName)
 // NOLINTNEXTLINE(misc-no-recursion)
-operators::QueryNodePtr handleAggregate(const BoundArguments& args, const Tables& tables) {
+operators::QueryNodePtr handleAggregate(const BoundArguments& args, const QueryContext& context) {
    const auto& aggregate = args.at("aggregate");
    CHECK_RHYDB_QUERY(
       std::holds_alternative<ast::FunctionCall>(aggregate.value),
@@ -1627,7 +1627,7 @@ operators::QueryNodePtr handleAggregate(const BoundArguments& args, const Tables
       aggregate.toString(),
       aggregate.location.toString()
    );
-   auto child = convertExpression(args.at("input"), tables);
+   auto child = convertExpression(args.at("input"), context);
    auto definition =
       parseAggregateDefinition(groupByColumnName(aggregate), aggregate, child->getOutputSchema());
    return std::make_unique<operators::AggregateNode>(
@@ -1665,16 +1665,18 @@ void checkNotCorrelated(
 ScalarExpressionPtr handleAggregateValue(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    operators::QueryNodePtr subquery;
    try {
-      subquery = handleAggregate(args, context.tables);
+      subquery = handleAggregate(args, context);
    } catch (const IllegalQueryException& exception) {
       checkNotCorrelated(exception, schema);
       throw;
    }
-   return materializeSubqueryValue(std::move(subquery), context.tables, "aggregate_subquery");
+   return materializeSubqueryValue(
+      std::move(subquery), context.catalog.tables(), "aggregate_subquery"
+   );
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
