@@ -48,6 +48,7 @@
 #include "rhydb/query_engine/saneql/lineage_from_tables.h"
 #include "rhydb/query_engine/saneql/table_literal_builder.h"
 #include "rhydb/query_engine/scalar_expressions/and.h"
+#include "rhydb/query_engine/scalar_expressions/arithmetic.h"
 #include "rhydb/query_engine/scalar_expressions/at.h"
 #include "rhydb/query_engine/scalar_expressions/bitwise_xor.h"
 #include "rhydb/query_engine/scalar_expressions/cast.h"
@@ -825,7 +826,11 @@ ScalarExpressionPtr handleConcat(
 
 /// Integer literals are width-agnostic (int64). When the other side of a coalesce is an int32 or a
 /// float, the literal takes that type, so e.g. `age.coalesce(0)` stays an int32.
-ScalarExpressionPtr adaptIntegerLiteral(ScalarExpressionPtr literal, const DataTypePtr& target) {
+ScalarExpressionPtr adaptIntegerLiteral(
+   ScalarExpressionPtr literal,
+   const DataTypePtr& target,
+   std::string_view function
+) {
    const bool is_target_numeric = target == DataType::INT32 || target == DataType::FLOAT;
    if (
       !scalar_expressions::isA<scalar_expressions::Int64Literal>(literal.get()) ||
@@ -836,7 +841,8 @@ ScalarExpressionPtr adaptIntegerLiteral(ScalarExpressionPtr literal, const DataT
    auto adapted = castConstant(*literal, target);
    CHECK_RHYDB_QUERY(
       adapted.ok(),
-      "coalesce(): cannot cast {} from {} to {}: {}",
+      "{}: cannot cast {} from {} to {}: {}",
+      function,
       literal->toString(),
       dataTypeToString(literal->type()),
       dataTypeToString(target),
@@ -876,8 +882,8 @@ ScalarExpressionPtr handleCoalesce(
 
    const auto left_type = left->type()->getPlainType();
    const auto right_type = right->type()->getPlainType();
-   left = adaptIntegerLiteral(std::move(left), right_type);
-   right = adaptIntegerLiteral(std::move(right), left_type);
+   left = adaptIntegerLiteral(std::move(left), right_type, "coalesce()");
+   right = adaptIntegerLiteral(std::move(right), left_type, "coalesce()");
    CHECK_RHYDB_QUERY(
       left->type()->getPlainType() == right->type()->getPlainType(),
       "coalesce(): the arguments must have the same type, but {} is of type {} and {} is of type "
@@ -888,6 +894,78 @@ ScalarExpressionPtr handleCoalesce(
       dataTypeToString(right_type)
    );
    return std::make_unique<Coalesce>(std::move(left), std::move(right));
+}
+
+/// The cast that makes `operand` match an operand of type `target`, written as it would be in a
+/// query, e.g. `age::int64`
+std::string castHint(const ast::Expression& operand, const DataTypePtr& target) {
+   const auto source = operand.toSource();
+   return fmt::format(
+      "{}::{}",
+      std::holds_alternative<ast::Identifier>(operand.value) ? source : fmt::format("({})", source),
+      schema::toSchemaTypeName(target->getKind())
+   );
+}
+
+/// The operand of `+`, which must be a number
+// NOLINTNEXTLINE(misc-no-recursion)
+ScalarExpressionPtr convertNumericOperand(
+   const ast::Expression& operand_ast,
+   std::string_view side,
+   const std::vector<schema::ColumnIdentifier>& schema,
+   const QueryContext& context
+) {
+   auto operand =
+      convertToScalar(operand_ast, schema, fmt::format("'+' {} operand", side), context);
+   const auto type = operand->type()->getPlainType();
+   CHECK_RHYDB_QUERY(
+      scalar_expressions::Arithmetic::isNumeric(type),
+      "'+': the {} operand {} must be an int32, int64 or float, but is of type {}{}",
+      side,
+      operand_ast.toSource(),
+      dataTypeToString(operand->type()),
+      type == DataType::STRING ? "; use concat() to concatenate strings" : ""
+   );
+   return operand;
+}
+
+// NOLINTNEXTLINE(misc-no-recursion)
+ScalarExpressionPtr handleAddition(
+   const BoundArguments& args,
+   const std::vector<schema::ColumnIdentifier>& schema,
+   const QueryContext& context
+) {
+   const auto& left_ast = args.at("left");
+   const auto& right_ast = args.at("right");
+   auto left = convertNumericOperand(left_ast, "left", schema, context);
+   auto right = convertNumericOperand(right_ast, "right", schema, context);
+
+   const auto left_type = left->type()->getPlainType();
+   const auto right_type = right->type()->getPlainType();
+   left = adaptIntegerLiteral(std::move(left), right_type, "'+'");
+   right = adaptIntegerLiteral(std::move(right), left_type, "'+'");
+   if (left->type()->getPlainType() != right->type()->getPlainType()) {
+      // Suggest casting the narrower operand to the wider type
+      const auto rank = [](const DataTypePtr& type) {
+         if (type == DataType::FLOAT) {
+            return 2;
+         }
+         return type == DataType::INT64 ? 1 : 0;
+      };
+      const bool left_is_narrower = rank(left_type) < rank(right_type);
+      throw IllegalQueryException(
+         "'+': the operands must have the same type, but {} is of type {} and {} is of type {}; "
+         "cast one of them, e.g. {}",
+         left_ast.toSource(),
+         dataTypeToString(left_type),
+         right_ast.toSource(),
+         dataTypeToString(right_type),
+         left_is_narrower ? castHint(left_ast, right_type) : castHint(right_ast, left_type)
+      );
+   }
+   return std::make_unique<scalar_expressions::Arithmetic>(
+      scalar_expressions::Arithmetic::Operation::ADD, std::move(left), std::move(right)
+   );
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
@@ -2342,6 +2420,9 @@ ScalarFunctionRegistry::ScalarFunctionRegistry() {
    registerFunction("hash", {{pos("input")}}, handleHash);
    registerFunction("bitwiseXor", {{pos("left"), pos("right")}}, handleBitwiseXor);
    registerFunction("coalesce", {{pos("left"), pos("right")}}, handleCoalesce);
+   registerFunction(
+      std::string{ast::ADDITION_FUNCTION}, {{pos("left"), pos("right")}}, handleAddition
+   );
    registerFunction("currentTime", {{}}, handleCurrentTime);
 
    auto symbol_equals_sig =
