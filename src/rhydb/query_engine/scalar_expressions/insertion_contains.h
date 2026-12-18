@@ -41,6 +41,7 @@ class InsertionContains : public ScalarExpression {
                                    ? Kind::INSERTION_CONTAINS_NUCLEOTIDE
                                    : Kind::INSERTION_CONTAINS_AMINO_ACID;
    [[nodiscard]] Kind kind() const override { return KIND; }
+   [[nodiscard]] size_t nodeCount() const override { return 1; }
 
    [[nodiscard]] std::vector<schema::ColumnIdentifier> freeIUs() const override;
 

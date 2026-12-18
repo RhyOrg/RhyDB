@@ -39,6 +39,8 @@ class And : public ScalarExpression {
    [[nodiscard]] ScalarExpressionVector takeChildren() { return std::move(children); }
 
    [[nodiscard]] std::string toString() const override;
+
+   [[nodiscard]] size_t nodeCount() const override { return 1 + nodeCountOf(children); }
    static constexpr Kind KIND = Kind::AND;
    [[nodiscard]] Kind kind() const override { return KIND; }
 

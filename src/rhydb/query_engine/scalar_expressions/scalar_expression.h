@@ -100,6 +100,9 @@ class ScalarExpression {
 
    [[nodiscard]] virtual std::unique_ptr<ScalarExpression> clone() const = 0;
 
+   /// The number of expressions in the tree rooted at this expression, including itself
+   [[nodiscard]] virtual size_t nodeCount() const = 0;
+
    /// Compiles the operator selecting the rows on which this filter evaluates to true and, if
    /// `with_null_rows`, also those on which it evaluates to null. Filters follow three-valued
    /// (Kleene) logic like SQL and Arrow: on a row, a filter evaluates to true, false or null (e.g.
@@ -141,5 +144,8 @@ void appendVectorToVector(
 }
 
 using ScalarExpressionVector = std::vector<std::unique_ptr<ScalarExpression>>;
+
+/// The summed `ScalarExpression::nodeCount` of `expressions`
+[[nodiscard]] size_t nodeCountOf(const ScalarExpressionVector& expressions);
 
 }  // namespace rhydb::query_engine::scalar_expressions
