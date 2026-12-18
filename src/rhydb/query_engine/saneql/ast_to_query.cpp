@@ -942,8 +942,13 @@ ScalarExpressionPtr handleAddition(
 
    const auto left_type = left->type()->getPlainType();
    const auto right_type = right->type()->getPlainType();
-   left = adaptIntegerLiteral(std::move(left), right_type, "'+'");
-   right = adaptIntegerLiteral(std::move(right), left_type, "'+'");
+   // Only an integer literal written without a type adapts; `1::int64` keeps its type
+   if (std::holds_alternative<ast::IntLiteral>(left_ast.value)) {
+      left = adaptIntegerLiteral(std::move(left), right_type, "'+'");
+   }
+   if (std::holds_alternative<ast::IntLiteral>(right_ast.value)) {
+      right = adaptIntegerLiteral(std::move(right), left_type, "'+'");
+   }
    if (left->type()->getPlainType() != right->type()->getPlainType()) {
       // Suggest casting the narrower operand to the wider type
       const auto rank = [](const DataTypePtr& type) {

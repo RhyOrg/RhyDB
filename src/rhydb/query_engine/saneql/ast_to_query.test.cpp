@@ -1104,6 +1104,31 @@ TEST(AstToQueryMap, sumOfDifferentTypedLiteralsThrows) {
    );
 }
 
+TEST(AstToQueryMap, castIntegerLiteralKeepsItsTypeInASum) {
+   expectSumThrows(
+      "1::int64 + 2::int32",
+      "'+': the operands must have the same type, but 1::int64 is of type INT64 and 2::int32 is of "
+      "type INT32; cast one of them, e.g. (2::int32)::int64"
+   );
+   expectSumThrows(
+      "2::int32 + 1::int64",
+      "'+': the operands must have the same type, but 2::int32 is of type INT32 and 1::int64 is of "
+      "type INT64; cast one of them, e.g. (2::int32)::int64"
+   );
+   expectSumThrows(
+      "id::int32 + 1::int64",
+      "'+': the operands must have the same type, but id::int32 is of type INT32 and 1::int64 is "
+      "of type INT64"
+   );
+   expectSumThrows(
+      "-1::int64 + id::float",
+      "'+': the operands must have the same type, but -1::int64 is of type INT64 and id::float is "
+      "of type FLOAT"
+   );
+   EXPECT_EQ(sumType("1::int64 + 2"), rhydb::schema::DataType::INT64);
+   EXPECT_EQ(sumType("-1 + id::int32"), rhydb::schema::DataType::INT32);
+}
+
 TEST(AstToQueryMap, sumOfStringsThrowsWithAHintAtConcat) {
    expectSumThrows(
       "id + 'x'",
