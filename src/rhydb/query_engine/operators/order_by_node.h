@@ -1,8 +1,6 @@
 #pragma once
 
-#include <cstdint>
 #include <map>
-#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -20,13 +18,8 @@ class OrderByNode final : public QueryNode {
   public:
    QueryNodePtr child;
    std::vector<OrderByField> fields;
-   std::optional<uint32_t> randomize_seed;
 
-   OrderByNode(
-      QueryNodePtr child,
-      std::vector<OrderByField> fields,
-      std::optional<uint32_t> randomize_seed
-   );
+   OrderByNode(QueryNodePtr child, std::vector<OrderByField> fields);
 
    [[nodiscard]] std::vector<schema::ColumnIdentifier> getOutputSchema() const override;
 

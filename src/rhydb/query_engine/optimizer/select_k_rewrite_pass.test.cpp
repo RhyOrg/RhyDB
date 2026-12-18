@@ -53,11 +53,8 @@ std::vector<OrderByField> idAscending() {
    return {OrderByField{.field = {.name = "id", .type = DataType::STRING}, .ascending = true}};
 }
 
-operators::QueryNodePtr makeOrderBy(
-   std::vector<OrderByField> fields,
-   std::optional<uint32_t> randomize_seed = std::nullopt
-) {
-   return std::make_unique<operators::OrderByNode>(makeScan(), std::move(fields), randomize_seed);
+operators::QueryNodePtr makeOrderBy(std::vector<OrderByField> fields) {
+   return std::make_unique<operators::OrderByNode>(makeScan(), std::move(fields));
 }
 
 }  // namespace
@@ -95,21 +92,6 @@ TEST(SelectKRewritePass, doesNotCombineOffsetOnlyFetch) {
    auto result = SelectKRewritePass::run(std::move(fetch));
 
    EXPECT_EQ(result->kind(), operators::NodeKind::FETCH);
-}
-
-TEST(SelectKRewritePass, combinesRandomizeOrderBy) {
-   auto fetch = std::make_unique<operators::FetchNode>(
-      makeOrderBy(std::vector<OrderByField>{}, /*randomize_seed=*/42U), 5, std::nullopt
-   );
-
-   auto result = SelectKRewritePass::run(std::move(fetch));
-
-   ASSERT_EQ(result->kind(), operators::NodeKind::ORDER_BY_WITH_LIMIT);
-   auto* combined = dynamic_cast<operators::OrderByWithLimitNode*>(result.get());
-   ASSERT_NE(combined, nullptr);
-   EXPECT_EQ(combined->limit, 5);
-   EXPECT_TRUE(combined->fields.empty());
-   EXPECT_EQ(combined->randomize_seed, 42U);
 }
 
 TEST(SelectKRewritePass, doesNotCombineOrderByWithoutFields) {

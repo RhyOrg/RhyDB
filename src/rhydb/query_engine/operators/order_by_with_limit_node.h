@@ -20,24 +20,18 @@ namespace rhydb::query_engine::operators {
 /// sorting the entire input and then discarding all but a small window, it runs a heap-based
 /// select-k stage (see `addSelectKNode`) that selects the `offset + limit` best rows. The
 /// `SelectKRewritePass` rewrites `Fetch(OrderBy(...))` into this node.
-///
-/// Like `OrderByNode`, a `randomize_seed` orders rows by a per-row random hash (as an extra,
-/// lowest-priority sort key when `fields` are also present), so a randomized query followed by a
-/// limit selects a random sample via the same top-k path.
 class OrderByWithLimitNode final : public QueryNode {
   public:
    QueryNodePtr child;
    std::vector<OrderByField> fields;
    uint32_t limit;
    std::optional<uint32_t> offset;
-   std::optional<uint32_t> randomize_seed;
 
    OrderByWithLimitNode(
       QueryNodePtr child,
       std::vector<OrderByField> fields,
       uint32_t limit,
-      std::optional<uint32_t> offset,
-      std::optional<uint32_t> randomize_seed
+      std::optional<uint32_t> offset
    );
 
    [[nodiscard]] std::vector<schema::ColumnIdentifier> getOutputSchema() const override;

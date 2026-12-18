@@ -162,9 +162,8 @@ operators::QueryNodePtr pullMapAboveOrderBy(
    operators::OrderByNode& order_by
 ) {
    auto& map = static_cast<operators::MapNode&>(*map_owner);
-   map.child = std::make_unique<operators::OrderByNode>(
-      std::move(map.child), std::move(order_by.fields), order_by.randomize_seed
-   );
+   map.child =
+      std::make_unique<operators::OrderByNode>(std::move(map.child), std::move(order_by.fields));
    return map_owner;
 }
 
