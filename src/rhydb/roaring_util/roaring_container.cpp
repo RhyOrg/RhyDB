@@ -1,5 +1,6 @@
 #include "rhydb/roaring_util/roaring_container.h"
 
+#include <algorithm>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -21,18 +22,27 @@ namespace rhydb::roaring_util {
 using detail::ContainerAccess;
 
 RoaringContainer RoaringContainer::withCapacity(int32_t capacity) {
-   roaring::internal::container_t* container;
-   uint8_t typecode;
-   // roaring::internal::DEFAULT_MAX_SIZE is the maximum size for array containers.
-   if (capacity <= roaring::internal::DEFAULT_MAX_SIZE) {
-      container = roaring::internal::array_container_create_given_capacity(capacity);
-      typecode = ARRAY_CONTAINER_TYPE;
-   } else {
-      container = roaring::internal::bitset_container_create();
-      typecode = BITSET_CONTAINER_TYPE;
-   }
+   // Always an array container, even for a capacity beyond the array container limit
+   // (`DEFAULT_MAX_SIZE`): roaring assumes that a bitset container holds more values than that
+   // limit, and its operations write past the end of their buffers if it does not (#1869). `add`
+   // turns the array into a bitset once it grows past the limit.
+   auto* container = roaring::internal::array_container_create_given_capacity(
+      std::min(capacity, int32_t{roaring::internal::DEFAULT_MAX_SIZE})
+   );
    RHYDB_ASSERT(container != nullptr);
-   return RoaringContainer{container, 0, typecode};
+   return RoaringContainer{container, 0, ARRAY_CONTAINER_TYPE};
+}
+
+void RoaringContainer::convertSmallBitsetToArray() {
+   if (typecode != BITSET_CONTAINER_TYPE || cardinality > roaring::internal::DEFAULT_MAX_SIZE) {
+      return;
+   }
+   auto* bitset = static_cast<roaring::internal::bitset_container_t*>(container);
+   auto* array = roaring::internal::array_container_from_bitset(bitset);
+   RHYDB_ASSERT(array != nullptr);
+   roaring::internal::bitset_container_free(bitset);
+   container = array;
+   typecode = ARRAY_CONTAINER_TYPE;
 }
 
 RoaringContainer RoaringContainer::ofRange(uint32_t start, uint32_t end) {

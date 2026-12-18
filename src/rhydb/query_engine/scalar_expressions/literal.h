@@ -5,6 +5,7 @@
 #include <string>
 
 #include "rhydb/common/date32.h"
+#include "rhydb/common/timestamp.h"
 #include "rhydb/query_engine/filter/operators/operator.h"
 #include "rhydb/query_engine/scalar_expressions/scalar_expression.h"
 #include "rhydb/schema/database_schema.h"
@@ -26,6 +27,7 @@ class Int32Literal : public ScalarExpression {
 
    static constexpr Kind KIND = Kind::INT32_LITERAL;
    [[nodiscard]] Kind kind() const override { return KIND; }
+   [[nodiscard]] size_t nodeCount() const override { return 1; }
 
    [[nodiscard]] std::unique_ptr<ScalarExpression> clone() const override {
       return std::make_unique<Int32Literal>(value);
@@ -56,6 +58,7 @@ class Int64Literal : public ScalarExpression {
 
    static constexpr Kind KIND = Kind::INT64_LITERAL;
    [[nodiscard]] Kind kind() const override { return KIND; }
+   [[nodiscard]] size_t nodeCount() const override { return 1; }
 
    [[nodiscard]] std::unique_ptr<ScalarExpression> clone() const override {
       return std::make_unique<Int64Literal>(value);
@@ -86,6 +89,7 @@ class FloatLiteral : public ScalarExpression {
 
    static constexpr Kind KIND = Kind::FLOAT_LITERAL;
    [[nodiscard]] Kind kind() const override { return KIND; }
+   [[nodiscard]] size_t nodeCount() const override { return 1; }
 
    [[nodiscard]] std::unique_ptr<ScalarExpression> clone() const override {
       return std::make_unique<FloatLiteral>(value);
@@ -116,6 +120,7 @@ class StringLiteral : public ScalarExpression {
 
    static constexpr Kind KIND = Kind::STRING_LITERAL;
    [[nodiscard]] Kind kind() const override { return KIND; }
+   [[nodiscard]] size_t nodeCount() const override { return 1; }
 
    [[nodiscard]] std::unique_ptr<ScalarExpression> clone() const override {
       return std::make_unique<StringLiteral>(value);
@@ -146,6 +151,7 @@ class BoolLiteral : public ScalarExpression {
 
    static constexpr Kind KIND = Kind::BOOL_LITERAL;
    [[nodiscard]] Kind kind() const override { return KIND; }
+   [[nodiscard]] size_t nodeCount() const override { return 1; }
 
    [[nodiscard]] std::unique_ptr<ScalarExpression> clone() const override {
       return std::make_unique<BoolLiteral>(value);
@@ -176,9 +182,42 @@ class DateLiteral : public ScalarExpression {
 
    static constexpr Kind KIND = Kind::DATE_LITERAL;
    [[nodiscard]] Kind kind() const override { return KIND; }
+   [[nodiscard]] size_t nodeCount() const override { return 1; }
 
    [[nodiscard]] std::unique_ptr<ScalarExpression> clone() const override {
       return std::make_unique<DateLiteral>(value);
+   }
+
+   [[nodiscard]] arrow::Result<arrow::compute::Expression> toArrowExpression() const override;
+
+   [[nodiscard]] std::string toString() const override;
+
+   [[nodiscard]] std::unique_ptr<ScalarExpression> rewrite(
+      const storage::Table& table,
+      AmbiguityMode mode
+   ) const override;
+
+   [[nodiscard]] std::unique_ptr<filter::operators::Operator> compile(
+      const storage::Table& table,
+      bool with_null_rows
+   ) const override;
+};
+
+/// A point in time, e.g. `'2026-12-16T09:03:15Z'::timestamp`
+class TimestampLiteral : public ScalarExpression {
+  public:
+   common::Timestamp value;
+
+   explicit TimestampLiteral(common::Timestamp value);
+
+   [[nodiscard]] schema::DataTypePtr type() const override { return schema::DataType::TIMESTAMP; }
+
+   static constexpr Kind KIND = Kind::TIMESTAMP_LITERAL;
+   [[nodiscard]] Kind kind() const override { return KIND; }
+   [[nodiscard]] size_t nodeCount() const override { return 1; }
+
+   [[nodiscard]] std::unique_ptr<ScalarExpression> clone() const override {
+      return std::make_unique<TimestampLiteral>(value);
    }
 
    [[nodiscard]] arrow::Result<arrow::compute::Expression> toArrowExpression() const override;
@@ -207,6 +246,7 @@ class BinaryLiteral : public ScalarExpression {
 
    static constexpr Kind KIND = Kind::BINARY_LITERAL;
    [[nodiscard]] Kind kind() const override { return KIND; }
+   [[nodiscard]] size_t nodeCount() const override { return 1; }
 
    [[nodiscard]] std::unique_ptr<ScalarExpression> clone() const override {
       return std::make_unique<BinaryLiteral>(value);
@@ -240,6 +280,7 @@ class NullLiteral : public ScalarExpression {
 
    static constexpr Kind KIND = Kind::NULL_LITERAL;
    [[nodiscard]] Kind kind() const override { return KIND; }
+   [[nodiscard]] size_t nodeCount() const override { return 1; }
 
    [[nodiscard]] std::unique_ptr<ScalarExpression> clone() const override {
       return std::make_unique<NullLiteral>(value_type);

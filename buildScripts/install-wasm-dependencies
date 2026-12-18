@@ -11,23 +11,18 @@ case "${WASM_ARCH}" in
   *) echo "Unsupported WASM_ARCH='${WASM_ARCH}' (expected 'wasm' or 'wasm64')" >&2; exit 1 ;;
 esac
 
+# The Emscripten profile passes -pthread/-fexceptions via tools.build:*flags, which
+# Conan leaves out of the package_id by default. Include them, so that cached
+# binaries built with different flags are never reused and --build=missing suffices.
+package_id_confs=(
+  --conf 'tools.info.package_id:confs=["tools.build:cflags","tools.build:cxxflags","tools.build:sharedlinkflags","tools.build:exelinkflags"]'
+)
+
 # TODO(#986) remove setting 'arrow/*:compiler.cppstd=20' when arrow compilation for C++23 is fixed
-uv run --project buildScripts conan install . --update \
+uv run --project buildScripts conan install . --lockfile conan.lock \
   -o '&:wasm=True' \
   --build=missing \
-  '--build=abseil/*' \
-  '--build=arrow/*' \
-  '--build=boost/*' \
-  '--build=bzip2/*' \
-  '--build=fmt/*' \
-  '--build=re2/*' \
-  '--build=roaring/*' \
-  '--build=simdjson/*' \
-  '--build=simdutf/*' \
-  '--build=spdlog/*' \
-  '--build=yaml-cpp/*' \
-  '--build=zlib/*' \
-  '--build=zstd/*' \
+  "${package_id_confs[@]}" \
   --profile:host "${BUILD_DIR}/conanprofile-emscripten" \
   --profile:build ./conanprofile \
   --settings 'arrow/*:compiler.cppstd=20' \

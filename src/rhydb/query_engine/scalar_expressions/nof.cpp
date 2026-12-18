@@ -1,5 +1,6 @@
 #include "rhydb/query_engine/scalar_expressions/nof.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -34,6 +35,20 @@ using rhydb::query_engine::filter::operators::OperatorVector;
 using rhydb::query_engine::filter::operators::Threshold;
 using rhydb::query_engine::filter::operators::Union;
 using rhydb::storage::column::RowLayout;
+
+/// Rewriting exactly-n-of duplicates its children (see `NOf::rewriteToNonExact`), so that the
+/// filter doubles with every nesting level. Children larger than this are not duplicated, which
+/// bounds the work of rewriting and compiling nested exactly-n-of.
+constexpr size_t MAX_DUPLICATED_NODE_COUNT = 10'000;
+
+void checkDuplicatedNodeCount(size_t node_count) {
+   CHECK_RHYDB_QUERY(
+      node_count <= MAX_DUPLICATED_NODE_COUNT,
+      "The filter is too large: an exactly-n-of expression (nOf with matchExactly:=true) expands "
+      "to more than {} nodes. Reduce the nesting of exactly-n-of expressions.",
+      MAX_DUPLICATED_NODE_COUNT
+   );
+}
 
 std::unique_ptr<Operator> handleTrivialCases(
    const int updated_number_of_matchers,
@@ -117,33 +132,6 @@ std::unique_ptr<Operator> toOperator(
       updated_number_of_matchers,
       /*match_exactly=*/false,
       row_layout
-   );
-}
-
-/// `selected && !excluded`
-std::unique_ptr<Operator> intersectWithComplement(
-   std::unique_ptr<Operator> selected,
-   std::unique_ptr<Operator> excluded,
-   const RowLayout& row_layout
-) {
-   if (
-      selected->type() == rhydb::query_engine::filter::operators::EMPTY ||
-      excluded->type() == rhydb::query_engine::filter::operators::FULL
-   ) {
-      return std::make_unique<Empty>(row_layout);
-   }
-   if (excluded->type() == rhydb::query_engine::filter::operators::EMPTY) {
-      return selected;
-   }
-   if (selected->type() == rhydb::query_engine::filter::operators::FULL) {
-      return Operator::negate(std::move(excluded));
-   }
-   OperatorVector children;
-   children.push_back(std::move(selected));
-   OperatorVector negated_children;
-   negated_children.push_back(std::move(excluded));
-   return std::make_unique<Intersection>(
-      std::move(children), std::move(negated_children), row_layout
    );
 }
 
@@ -291,17 +279,34 @@ ScalarExpressionVector NOf::rewriteChildren(
    return rewritten_children;
 }
 
+/// Exactly-n is `atLeast(n) && !atLeast(n + 1)`: true where exactly n children are true and none is
+/// null, false where more than n are true or fewer than n are true or null, and null otherwise.
 std::unique_ptr<ScalarExpression> NOf::rewriteToNonExact(
    const storage::Table& table,
    ScalarExpression::AmbiguityMode mode
 ) const {
+   ScalarExpressionVector at_least_k_children;
+   at_least_k_children.reserve(children.size());
+   size_t node_count = 0;
+   for (const auto& child : children) {
+      at_least_k_children.push_back(child->rewrite(table, mode));
+      // Checked after every child, so that wide expressions are rejected before all their
+      // children are rewritten
+      node_count += at_least_k_children.back()->nodeCount();
+      checkDuplicatedNodeCount(node_count);
+   }
+   ScalarExpressionVector at_least_k_plus_one_children;
+   at_least_k_plus_one_children.reserve(at_least_k_children.size());
+   for (const auto& child : at_least_k_children) {
+      at_least_k_plus_one_children.push_back(child->clone());
+   }
    auto at_least_k = std::make_unique<NOf>(
-      rewriteChildren(table, mode),
+      std::move(at_least_k_children),
       this->number_of_matchers,
       /*match_exactly=*/false
    );
    auto at_least_k_plus_one = std::make_unique<NOf>(
-      rewriteChildren(table, mode),
+      std::move(at_least_k_plus_one_children),
       this->number_of_matchers + 1,
       /*match_exactly=*/false
    );
@@ -315,9 +320,16 @@ std::unique_ptr<ScalarExpression> NOf::rewrite(
    const storage::Table& table,
    AmbiguityMode mode
 ) const {
-   // We cannot easily map ambiguity modes through an exact NOf expression -> rewrite without exact
-   if (mode != NONE && match_exactly && std::cmp_less(number_of_matchers, children.size())) {
-      return rewriteToNonExact(table, mode);
+   // Exact NOf is always rewritten away: ambiguity modes cannot easily be mapped through it, and
+   // compiling it directly would compile its children twice per nesting level
+   if (match_exactly) {
+      if (std::cmp_less(number_of_matchers, children.size())) {
+         return rewriteToNonExact(table, mode);
+      }
+      // No more than all children can be true, so exactly n of them is at least n of them
+      return std::make_unique<NOf>(
+         rewriteChildren(table, mode), number_of_matchers, /*match_exactly=*/false
+      );
    }
 
    return std::make_unique<NOf>(rewriteChildren(table, mode), number_of_matchers, match_exactly);
@@ -344,16 +356,10 @@ std::unique_ptr<Operator> NOf::compile(const storage::Table& table, bool with_nu
    if (!match_exactly) {
       return compileAtLeast(table, number_of_matchers, with_null_rows);
    }
-   // Exactly-n is `atLeast(n) && !atLeast(n + 1)`: true where exactly n children are true and none
-   // is null, false where more than n are true or fewer than n are true or null, and null
-   // otherwise. The negated `atLeast(n + 1)` is true or null where `atLeast(n + 1)` is not true
-   // and it is true where `atLeast(n + 1)` is neither true nor null, so it is compiled with the
-   // opposite option.
-   return intersectWithComplement(
-      compileAtLeast(table, number_of_matchers, with_null_rows),
-      compileAtLeast(table, number_of_matchers + 1, !with_null_rows),
-      table.row_layout
-   );
+   // Exactly-n is rewritten to `atLeast(n) && !atLeast(n + 1)`. Compiling it here directly would
+   // compile each child twice, once per `atLeast`, which is exponential in the nesting depth even
+   // where the compiled filter folds to a constant.
+   return rewrite(table, NONE)->compile(table, with_null_rows);
 }
 
 }  // namespace rhydb::query_engine::scalar_expressions

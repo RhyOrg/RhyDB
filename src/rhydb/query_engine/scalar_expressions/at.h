@@ -32,6 +32,8 @@ class At : public ScalarExpression {
 
    [[nodiscard]] std::string toString() const override;
 
+   [[nodiscard]] size_t nodeCount() const override { return 1 + input->nodeCount(); }
+
    [[nodiscard]] std::vector<schema::ColumnIdentifier> freeIUs() const override;
 
    [[nodiscard]] arrow::Result<arrow::compute::Expression> toArrowExpression() const override;

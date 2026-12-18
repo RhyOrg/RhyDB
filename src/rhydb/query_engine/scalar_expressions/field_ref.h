@@ -28,6 +28,7 @@ class FieldRef : public ScalarExpression {
    [[nodiscard]] std::string toString() const override;
    static constexpr Kind KIND = Kind::FIELD_REF;
    [[nodiscard]] Kind kind() const override { return KIND; }
+   [[nodiscard]] size_t nodeCount() const override { return 1; }
 
    [[nodiscard]] std::vector<schema::ColumnIdentifier> freeIUs() const override;
 

@@ -7,7 +7,7 @@
 #include "rhydb/query_engine/command/write_command.h"
 #include "rhydb/query_engine/saneql/function_registry.h"
 #include "rhydb/query_engine/scalar_expressions/scalar_expression.h"
-#include "rhydb/schema/database_schema.h"
+#include "rhydb/storage/table.h"
 
 namespace rhydb {
 class Database;
@@ -18,7 +18,7 @@ namespace rhydb::query_engine::command {
 /// Builds the command of a `delete` statement from its bound `table` and `where` arguments.
 [[nodiscard]] WriteCommandPtr buildDelete(
    const saneql::BoundArguments& args,
-   const saneql::Tables& tables
+   const saneql::QueryContext& context
 );
 
 /// `delete(<table>, where := <predicate>)`, modelled after SQL's `DELETE FROM <table> WHERE
@@ -27,12 +27,12 @@ namespace rhydb::query_engine::command {
 /// (see `storage::column::RowCompaction`). The rows are selected before anything is removed, so a
 /// failing predicate leaves the table unchanged.
 class DeleteCommand : public WriteCommand {
-   schema::TableName table_name_;
+   std::shared_ptr<storage::Table> table_;
    std::unique_ptr<scalar_expressions::ScalarExpression> predicate_;
 
   public:
    DeleteCommand(
-      schema::TableName table_name,
+      std::shared_ptr<storage::Table> table,
       std::unique_ptr<scalar_expressions::ScalarExpression> predicate
    );
 

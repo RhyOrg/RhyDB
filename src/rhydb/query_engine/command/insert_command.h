@@ -1,9 +1,12 @@
 #pragma once
 
+#include <memory>
+#include <string_view>
+
 #include "rhydb/config/runtime_config.h"
 #include "rhydb/query_engine/command/write_command.h"
 #include "rhydb/query_engine/operators/query_node.h"
-#include "rhydb/schema/database_schema.h"
+#include "rhydb/storage/table.h"
 
 namespace rhydb {
 class Database;
@@ -16,10 +19,13 @@ namespace rhydb::query_engine::command {
 /// name.
 class InsertCommand : public WriteCommand {
    operators::QueryNodePtr source_query_;
-   schema::TableName target_table_;
+   std::shared_ptr<storage::Table> target_table_;
 
   public:
-   InsertCommand(operators::QueryNodePtr source_query, schema::TableName target_table);
+   InsertCommand(
+      operators::QueryNodePtr source_query,
+      std::shared_ptr<storage::Table> target_table
+   );
 
    [[nodiscard]] arrow::Result<std::shared_ptr<arrow::Table>> execute(
       Database& database,

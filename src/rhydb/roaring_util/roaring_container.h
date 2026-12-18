@@ -176,20 +176,26 @@ class RoaringContainer {
    friend class RoaringContainerView;
    friend struct detail::ContainerAccess;
 
+   /// Converts a bitset container holding no more values than an array container can into an array
+   /// container. Roaring's operations assume that every bitset container holds more.
+   void convertSmallBitsetToArray();
+
   public:
    /// Constructs an empty array container.
    RoaringContainer()
        : RoaringContainer(withCapacity(0)) {}
 
-   /// Creates an empty container sized for `capacity` elements
+   /// Creates an empty array container sized for `capacity` elements, at most for as many as an
+   /// array container holds. It grows into a bitset container only once values are added past that.
    static RoaringContainer withCapacity(int32_t capacity);
 
    /// Creates a container holding exactly the values in `[start, end)`, with `end <= 2^16`
    static RoaringContainer ofRange(uint32_t start, uint32_t end);
 
-   /// Creates a bitset container whose 64-bit words (all zero initially) are written by
+   /// Creates a container from a bitset whose 64-bit words (all zero initially) are written by
    /// `fill(std::span<uint64_t, BITSET_CONTAINER_WORDS>)`; bit `i % 64` of word `i / 64`
-   /// holds value `i`. The cardinality is computed afterwards.
+   /// holds value `i`. The cardinality is computed afterwards, and a bitset holding no more values
+   /// than an array container can is converted to one, as roaring requires.
    template <typename Fill>
    static RoaringContainer bitsetFilledBy(Fill&& fill) {
       auto* bitset = roaring::internal::bitset_container_create();
@@ -201,6 +207,7 @@ class RoaringContainer {
       );
       bitset->cardinality = roaring::internal::bitset_container_compute_cardinality(bitset);
       result.cardinality = static_cast<uint32_t>(bitset->cardinality);
+      result.convertSmallBitsetToArray();
       return result;
    }
 

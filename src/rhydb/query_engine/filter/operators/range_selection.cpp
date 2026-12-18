@@ -26,13 +26,33 @@ RangeSelection::Range::Range(RowId start, RowId end)
 RangeSelection::RangeSelection(std::vector<Range>&& ranges, storage::column::RowLayout row_layout)
     : Operator(std::move(row_layout)),
       ranges(std::move(ranges)) {
+   const auto is_valid_position = [this](RowId row_id) {
+      return (row_id.chunk_id < this->row_layout.numChunks() &&
+              row_id.row_in_chunk < this->row_layout.chunkSize(row_id.chunk_id)) ||
+             (row_id.chunk_id == this->row_layout.numChunks() && row_id.row_in_chunk == 0);
+   };
    for (const auto& range : this->ranges) {
-      RHYDB_ASSERT(
-         (range.end.chunk_id < this->row_layout.numChunks() &&
-          range.end.row_in_chunk < this->row_layout.chunkSize(range.end.chunk_id)) ||
-         (range.end.chunk_id == this->row_layout.numChunks() && range.end.row_in_chunk == 0)
-      );
+      RHYDB_ASSERT(is_valid_position(range.start));
+      RHYDB_ASSERT(is_valid_position(range.end));
    }
+
+   // The ranges may come in any order and overlap. They are sorted, merged and stripped of empty
+   // ones, so evaluating a chunk only looks at the ranges that reach into it.
+   std::erase_if(this->ranges, [](const Range& range) {
+      return range.start.toGlobal() >= range.end.toGlobal();
+   });
+   std::ranges::sort(this->ranges, {}, [](const Range& range) { return range.start.toGlobal(); });
+   std::vector<Range> merged;
+   for (const auto& range : this->ranges) {
+      if (!merged.empty() && range.start.toGlobal() <= merged.back().end.toGlobal()) {
+         if (range.end.toGlobal() > merged.back().end.toGlobal()) {
+            merged.back().end = range.end;
+         }
+      } else {
+         merged.push_back(range);
+      }
+   }
+   this->ranges = std::move(merged);
 }
 
 RangeSelection::~RangeSelection() noexcept = default;
@@ -63,10 +83,15 @@ roaring_util::CopyOnWriteContainer RangeSelection::evaluateChunk(uint16_t chunk_
    // row ids between them, which this intersection drops.
    const uint32_t chunk_start = RowId::chunkStart(chunk_id);
    const uint32_t chunk_end = chunk_start + row_layout.chunkSize(chunk_id);
+   // The ranges are sorted and disjoint, so their ends are sorted too
+   const auto first_range = std::ranges::partition_point(ranges, [&](const Range& range) {
+      return range.end.toGlobal() <= chunk_start;
+   });
    roaring_util::CopyOnWriteContainer result;
-   for (const auto& [start, end] : ranges) {
-      const uint32_t range_start = std::max(start.toGlobal(), chunk_start);
-      const uint32_t range_end = std::min(end.toGlobal(), chunk_end);
+   for (auto range = first_range; range != ranges.end() && range->start.toGlobal() < chunk_end;
+        ++range) {
+      const uint32_t range_start = std::max(range->start.toGlobal(), chunk_start);
+      const uint32_t range_end = std::min(range->end.toGlobal(), chunk_end);
       if (range_start < range_end) {
          result |= roaring_util::RoaringContainerView{roaring_util::RoaringContainer::ofRange(
             range_start - chunk_start, range_end - chunk_start

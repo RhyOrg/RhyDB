@@ -73,6 +73,8 @@ constexpr std::string_view SEQUENCE_COLUMN_NDJSON = "sequence_column_sequences.n
 constexpr std::string_view MUTATION_READS_NDJSON = "mutation_reads.ndjson";
 constexpr std::string_view STRING_EQUALS_NDJSON = "string_equals_records.ndjson";
 constexpr std::string_view CO_OCCURRENCE_NDJSON = "co_occurrence_sequences.ndjson";
+constexpr std::string_view NOF_DENSITY_NDJSON = "nof_density_sequences.ndjson";
+constexpr std::string_view NOF_DENSITY_WIDE_NDJSON = "nof_density_wide_sequences.ndjson";
 // The one downloaded dataset: a `.zst` that InputStreamWrapper decompresses on the fly.
 constexpr std::string_view WASAP_MUTATION_COVERAGE_ZST = "wasap_mutation_coverage.ndjson.zst";
 
@@ -525,6 +527,53 @@ inline void writeCoOccurrenceNdjson(std::ostream& out, const std::string& refere
                 R"({{"primaryKey":"id_{}","main":{{"sequence":"{}","insertions":[]}}}})",
                 row,
                 sequence
+             )
+          << '\n';
+   }
+}
+
+// --- n-of density benchmark data (independent mutations in bands of fixed density) ---
+
+/// The reference has `band_length` positions per band, all `A`. In band `b`, every sequence has a
+/// `T` at each position independently with probability `densities[b]`, so the rows that
+/// `nucleotideEquals(position, 'T')` matches have that density.
+struct NOfDensityLayout {
+   std::vector<double> densities;
+   size_t band_length;
+   size_t sequence_count;
+
+   [[nodiscard]] std::string reference() const {
+      return std::string(densities.size() * band_length, 'A');
+   }
+};
+
+/// Four densities and up to 1000 children per query, over 100 000 sequences (~400 MB)
+inline NOfDensityLayout nofDensityLayout() {
+   return {.densities = {0.5, 0.05, 0.01, 0.001}, .band_length = 1000, .sequence_count = 100'000};
+}
+
+/// Up to 30 000 children per query, over 20 000 sequences (~1.8 GB)
+inline NOfDensityLayout nofDensityWideLayout() {
+   return {.densities = {0.5, 0.01, 0.001}, .band_length = 30'000, .sequence_count = 20'000};
+}
+
+inline void writeNOfDensityNdjson(std::ostream& out, const NOfDensityLayout& layout) {
+   const std::string reference = layout.reference();
+   std::mt19937 rng{1903};
+   std::string sequence;
+   for (size_t row = 0; row < layout.sequence_count; ++row) {
+      sequence.assign(reference);
+      for (size_t band = 0; band < layout.densities.size(); ++band) {
+         // The gaps between mutated positions of a band are geometrically distributed
+         std::geometric_distribution<size_t> gap(layout.densities.at(band));
+         const size_t band_end = (band + 1) * layout.band_length;
+         for (size_t position = (band * layout.band_length) + gap(rng); position < band_end;
+              position += 1 + gap(rng)) {
+            sequence[position] = 'T';
+         }
+      }
+      out << fmt::format(
+                R"({{"key":"{}","main":{{"sequence":"{}","insertions":[]}}}})", row, sequence
              )
           << '\n';
    }

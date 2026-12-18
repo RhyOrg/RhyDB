@@ -81,6 +81,16 @@ class LiteralCollectingVisitor : public arrow::ArrayVisitor {
       return addAll<se::DateLiteral>(array, [&](int64_t row) { return array.Value(row); });
    }
 
+   arrow::Status Visit(const arrow::TimestampArray& array) override {
+      for (int64_t i = 0; i < array.length(); ++i) {
+         if (!array.IsNull(i)) {
+            // Timestamps are always `timestamp[us, UTC]`, the storage of common::Timestamp
+            add<se::TimestampLiteral>(array.Value(i));
+         }
+      }
+      return arrow::Status::OK();
+   }
+
    arrow::Status Visit(const arrow::BooleanArray& array) override {
       return addAll<se::BoolLiteral>(array, [&](int64_t row) { return array.Value(row); });
    }
@@ -119,6 +129,7 @@ bool isSupportedScalarType(const schema::DataTypePtr& type) {
       case Kind::INT64:
       case Kind::FLOAT:
       case Kind::DATE32:
+      case Kind::TIMESTAMP:
       case Kind::BOOL:
          return true;
       default:

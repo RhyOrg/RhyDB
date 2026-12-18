@@ -189,6 +189,8 @@ bool isGroupableScalarType(const schema::DataTypePtr& type) {
       case Kind::NUCLEOTIDE_SEQUENCE:
       case Kind::ZSTD_COMPRESSED_STRING:
       case Kind::BINARY:
+      // The bitmap aggregation has no value traits for timestamps (see buildDimensionIndex)
+      case Kind::TIMESTAMP:
          return false;
    }
    return false;

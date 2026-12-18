@@ -17,8 +17,11 @@
 #include "rhydb/query_engine/operators/table_scan_node.h"
 #include "rhydb/query_engine/order_by_field.h"
 #include "rhydb/query_engine/scalar_expressions/at.h"
+#include "rhydb/query_engine/scalar_expressions/bitwise_xor.h"
+#include "rhydb/query_engine/scalar_expressions/coalesce.h"
 #include "rhydb/query_engine/scalar_expressions/comparison.h"
 #include "rhydb/query_engine/scalar_expressions/field_ref.h"
+#include "rhydb/query_engine/scalar_expressions/hash.h"
 #include "rhydb/query_engine/scalar_expressions/literal.h"
 #include "rhydb/query_engine/scalar_expressions/zstd_decompress_scalar.h"
 #include "rhydb/schema/database_schema.h"
@@ -254,6 +257,132 @@ TEST(MapPullupPass, mergesAtOverDecompressIntoOneMap) {
    );
    ASSERT_NE(decompress, nullptr);
    EXPECT_TRUE(scalar_expressions::isA<scalar_expressions::FieldRef>(decompress->input.get()));
+}
+
+// --- Two stacked maps are contracted into one: the upper `hash` over the lower column `x := 3`
+// becomes a single map whose `h` assignment holds hash(3). ---
+
+TEST(MapPullupPass, mergesHashOverMappedColumnIntoOneMap) {
+   std::vector<operators::MapNode::Assignment> upper_assignments;
+   upper_assignments.push_back({
+      .output_column = {.name = "h", .type = DataType::INT64},
+      .expression =
+         std::make_unique<scalar_expressions::Hash>(std::make_unique<scalar_expressions::FieldRef>(
+            ColumnIdentifier{.name = "x", .type = DataType::INT64}
+         )),
+   });
+   auto upper_map =
+      std::make_unique<operators::MapNode>(makeMap(makeScan()), std::move(upper_assignments));
+
+   auto result = MapPullupPass::run(std::move(upper_map));
+
+   ASSERT_EQ(result->kind(), operators::NodeKind::MAP);
+   auto* merged = dynamic_cast<operators::MapNode*>(result.get());
+   EXPECT_EQ(merged->child->kind(), operators::NodeKind::TABLE_SCAN);
+
+   const auto hash_assignment =
+      std::ranges::find_if(merged->assignments, [](const auto& assignment) {
+         return assignment.output_column.name == "h";
+      });
+   ASSERT_NE(hash_assignment, merged->assignments.end());
+   const auto* hash_expression =
+      scalar_expressions::dynCast<scalar_expressions::Hash>(hash_assignment->expression.get());
+   ASSERT_NE(hash_expression, nullptr);
+   EXPECT_TRUE(
+      scalar_expressions::isA<scalar_expressions::Int64Literal>(hash_expression->input.get())
+   );
+}
+
+// --- A `bitwiseXor` in the upper map is merged too: both sides are substituted, so the lower
+// column `x := 3` is inlined as the literal. ---
+
+TEST(MapPullupPass, mergesBitwiseXorOverMappedColumnIntoOneMap) {
+   std::vector<operators::MapNode::Assignment> upper_assignments;
+   upper_assignments.push_back({
+      .output_column = {.name = "r", .type = DataType::INT64},
+      .expression = std::make_unique<scalar_expressions::BitwiseXor>(
+         std::make_unique<scalar_expressions::FieldRef>(
+            ColumnIdentifier{.name = "x", .type = DataType::INT64}
+         ),
+         std::make_unique<scalar_expressions::Int64Literal>(1)
+      ),
+   });
+   auto upper_map =
+      std::make_unique<operators::MapNode>(makeMap(makeScan()), std::move(upper_assignments));
+
+   auto result = MapPullupPass::run(std::move(upper_map));
+
+   ASSERT_EQ(result->kind(), operators::NodeKind::MAP);
+   auto* merged = dynamic_cast<operators::MapNode*>(result.get());
+   EXPECT_EQ(merged->child->kind(), operators::NodeKind::TABLE_SCAN);
+
+   const auto xor_assignment =
+      std::ranges::find_if(merged->assignments, [](const auto& assignment) {
+         return assignment.output_column.name == "r";
+      });
+   ASSERT_NE(xor_assignment, merged->assignments.end());
+   const auto* bitwise_xor =
+      scalar_expressions::dynCast<scalar_expressions::BitwiseXor>(xor_assignment->expression.get());
+   ASSERT_NE(bitwise_xor, nullptr);
+   EXPECT_TRUE(scalar_expressions::isA<scalar_expressions::Int64Literal>(bitwise_xor->left.get()));
+   EXPECT_TRUE(scalar_expressions::isA<scalar_expressions::Int64Literal>(bitwise_xor->right.get()));
+}
+
+// --- A `coalesce` in the upper map is merged too: its left side is substituted with the lower
+// map's expression and its right side is kept. ---
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST(MapPullupPass, mergesCoalesceOverDecompressIntoOneMap) {
+   const auto seq_column =
+      ColumnIdentifier{.name = "seq", .type = DataType::nucleotideSequence(100)};
+
+   std::vector<operators::MapNode::Assignment> lower_assignments;
+   lower_assignments.push_back({
+      .output_column = {.name = "seq", .type = DataType::STRING},
+      .expression = std::make_unique<scalar_expressions::ZstdDecompressScalar>(
+         std::make_unique<scalar_expressions::FieldRef>(seq_column), "A"
+      ),
+   });
+   auto lower_map = std::make_unique<operators::MapNode>(
+      std::make_unique<operators::TableScanNode>(
+         makeTable(), trueFilter(), std::vector<ColumnIdentifier>{seq_column}
+      ),
+      std::move(lower_assignments)
+   );
+
+   std::vector<operators::MapNode::Assignment> upper_assignments;
+   upper_assignments.push_back({
+      .output_column = {.name = "filled", .type = DataType::STRING},
+      .expression = std::make_unique<scalar_expressions::Coalesce>(
+         std::make_unique<scalar_expressions::FieldRef>(
+            ColumnIdentifier{.name = "seq", .type = DataType::STRING}
+         ),
+         std::make_unique<scalar_expressions::StringLiteral>("N")
+      ),
+   });
+   auto upper_map =
+      std::make_unique<operators::MapNode>(std::move(lower_map), std::move(upper_assignments));
+
+   auto result = MapPullupPass::run(std::move(upper_map));
+
+   ASSERT_EQ(result->kind(), operators::NodeKind::MAP);
+   auto* merged = dynamic_cast<operators::MapNode*>(result.get());
+   EXPECT_EQ(merged->child->kind(), operators::NodeKind::TABLE_SCAN);
+
+   const auto filled = std::ranges::find_if(merged->assignments, [](const auto& assignment) {
+      return assignment.output_column.name == "filled";
+   });
+   ASSERT_NE(filled, merged->assignments.end());
+   const auto* coalesce =
+      scalar_expressions::dynCast<scalar_expressions::Coalesce>(filled->expression.get());
+   ASSERT_NE(coalesce, nullptr);
+   EXPECT_TRUE(
+      scalar_expressions::isA<scalar_expressions::ZstdDecompressScalar>(coalesce->left.get())
+   );
+   const auto* literal =
+      scalar_expressions::dynCast<scalar_expressions::StringLiteral>(coalesce->right.get());
+   ASSERT_NE(literal, nullptr);
+   EXPECT_EQ(literal->value, "N");
 }
 
 // --- The merge safely declines when an upper expression references a lower-produced column through

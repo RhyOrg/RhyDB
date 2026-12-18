@@ -56,6 +56,7 @@ data
 | Boolean | `true` / `false`                            | `true`                         |
 | Null    | `null`                                      | `null`                         |
 | Date    | `'YYYY-MM-DD'::date`                        | `'2021-03-15'::date`           |
+| Timestamp | `'YYYY-MM-DDThh:mm:ssZ'::timestamp`       | `'2021-03-15T09:03:15Z'::timestamp` |
 | Set     | `{elem1, elem2, ...}`                       | `{'A', 'B', 'C'}`              |
 | Record  | `{field1 := value1, field2 := value2, ...}` | `{x := 'A', y := 'B', z := 3}` |
 | Table   | `table({{col1 := v, ...}, {v, ...}, ...})`  | `table({{a := 1, b := 2}, {3, 4}})` |
@@ -78,12 +79,13 @@ Any Unicode white space (e.g. the non-breaking space) separates tokens.
 |----------|---------|------------------------|
 | `=` | equals | all |
 | `<>` | not equals | all |
-| `<`, `<=`, `>`, `>=` | ordering | int32, int64, float, date, string (lexicographic), binary (byte-wise lexicographic) |
+| `<`, `<=`, `>`, `>=` | ordering | int32, int64, float, date, timestamp, string (lexicographic), binary (byte-wise lexicographic) |
 
 Notes:
 - One side must be a column identifier; the other a literal value. The column may
   be on either side (`age > 30` equals `30 < age`).
 - The literal operand must **not** be `null`; use `isNull()` or `isNotNull()` instead.
+- To compare so that nulls are equal to each other, use [`is()`](#isleft-right) instead of `=`.
 - Ordering operators are **not** supported for boolean columns.
 - Comparisons **exclude** null values: a null cell never matches any comparison,
   including `<>`. So `country <> 'Germany'` does not return rows where `country`
@@ -96,6 +98,8 @@ Notes:
   dictionary-encoded string columns.
 - A `binary` column is compared to a binary literal, written as a cast of a string, e.g.
   `payload = 'ACGT'::binary`. Comparing it to a string literal is an error.
+- A `timestamp` is compared with a `timestamp`, e.g. `t > '2021-03-15T00:00:00Z'::timestamp`.
+  Comparing it with a string is an error.
 
 Examples:
 ```
@@ -111,14 +115,16 @@ date <= '2021-12-31'::date
 applies to any expression and can be chained (`age::string::int64`).
 
 Type names are those of the database config: `string`, `date`, `boolean`, `int32`, `int64`,
-`float`, `binary` (`int` is an alias of `int32`). Dictionary-encoded columns cast like plain ones.
+`float`, `binary` (`int` is an alias of `int32`), and additionally `timestamp`, which is not a type of
+database columns. Dictionary-encoded columns cast like plain ones.
 
 | From                      | To                                           |
 |---------------------------|----------------------------------------------|
 | `int32`, `int64`, `float` | each other, and `string`                     |
 | `date`, `boolean`         | `string`                                     |
-| `string`                  | `int32`, `int64`, `float`, `date`, `boolean`, `binary` |
+| `string`                  | `int32`, `int64`, `float`, `date`, `timestamp`, `boolean`, `binary` |
 | `binary`                  | `string`                                     |
+| `timestamp`               | `int64`                                      |
 
 Every other combination is an error, e.g. `date::int32` or `boolean::int32`. Casting to the
 type an expression already has does nothing.
@@ -130,6 +136,12 @@ Rules:
 - Strings are parsed strictly: no surrounding whitespace, `'5'::int32` works but `'5.0'::int32`
   does not. A date must be exactly `YYYY-MM-DD`, and a boolean exactly `true` or `false`.
 - Casting a number to a string gives its plain decimal form, e.g. `5::string` is `'5'`.
+- A `timestamp` is a point in time with microsecond resolution. A string is cast to it as
+  `YYYY-MM-DDThh:mm:ss[.ffffff]Z` (the `T` can also be a space, the seconds can be left out, and
+  up to six fractional digits are allowed). The time zone is required: it is `Z` or an offset
+  such as `+01:00`, and the timestamp is converted to UTC. A string without a time zone, or
+  with only a date, is an error.
+- A `timestamp` cast to `int64` is the number of microseconds since 1970-01-01T00:00:00Z.
 - Casting between `string` and `binary` keeps the bytes: `'foo'::binary` is the three bytes of
   `foo` (not a base64 decoding), and a binary value cast to a string must be valid UTF-8.
 - A cast of a literal is evaluated when the query is read, so it can be used wherever a
@@ -222,6 +234,9 @@ precedence.
 | Definition                                                    | Result                                                                                    |
 |---------------------------------------------------------------|-------------------------------------------------------------------------------------------|
 | `reference(reference_name, reference_type := 'nucleotide')`   | The sequence of `reference_genomes` with this name and type, as a one-column table `sequence` |
+| `lineageEdges(lineages, aliases)`, `lineageEdgesWithRecombinants(lineages, aliases)`, `lineageEdgesWithContainedRecombinants(lineages, aliases)` | The graph of a lineage system as an edge table, see [`cladeOf`](#cladeofedges-lineagename-and-lineage-edges) |
+| `cladeOf(edges, lineageName)` | The lineages reachable from `lineageName` in such a graph, see [`cladeOf`](#cladeofedges-lineagename-and-lineage-edges) |
+| `groupBy(input, by, aggs)` | Another name for `group(input, by, aggs)` |
 
 ```
 data.filter(sequence_text.in(reference('main')))
@@ -252,7 +267,7 @@ Currently supported aggregate functions:
 | `count()` | The number of rows in the group (an `int64`). |
 | `count(column)` | The number of rows in the group whose value in `column` is not null (an `int64`). |
 | `sum(column)` | The sum of a numeric column over the rows in the group. Sums of `int32` and `int64` columns are `int64`, sums of `float` columns are `float`. Null values are skipped; a group with no non-null value (or no rows at all, when there are no `by` columns) sums to null. |
-| `min(column)` / `max(column)` | The smallest / largest value of a numeric, date, string or boolean column over the rows in the group, of the column's type. Null values are skipped; a group with no non-null value is null. |
+| `min(column)` / `max(column)` | The smallest / largest value of a numeric, date, timestamp, string or boolean column over the rows in the group, of the column's type. Null values are skipped; a group with no non-null value is null. |
 
 ```
 data.group(by:={}, aggs:={count:=count()})
@@ -295,7 +310,7 @@ data.project(division)
 
 Sequence data columns use the naming convention `<sequenceName>` for aligned sequences and `unaligned_<sequenceName>` for unaligned sequences.
 
-**Output:** one row per input row containing only the projected columns. Values reflect the column type: strings, integers, floats, booleans, dates (`"YYYY-MM-DD"` string in ndjson output), binary values (base64-encoded string in ndjson output, raw `large_binary` in Arrow output), or `null`.
+**Output:** one row per input row containing only the projected columns. Values reflect the column type: strings, integers, floats, booleans, dates (`"YYYY-MM-DD"` string in ndjson output), timestamps (`"YYYY-MM-DDThh:mm:ss.ffffffZ"` string in UTC in ndjson output, `timestamp[us, UTC]` in Arrow output), binary values (base64-encoded string in ndjson output, raw `large_binary` in Arrow output), or `null`.
 
 ```json
 {"primary_key": "key_31", "country": "Switzerland", "date": "2021-03-21", "pango_lineage": "B.1.1.7", "qc_value": 0.96}
@@ -354,6 +369,23 @@ Skips the first `count` rows. Passes all input columns through unchanged.
 
 ```
 data.order(by:={primary_key}).offset(10).limit(10)
+```
+
+### `withOrdinality([as:=name])`
+
+Appends a column holding the 1-based position of each row in its input, so later operators can
+reference the row number. The optional `as` argument names the output column (defaults
+to `ordinality`). Passes all input columns through unchanged. Fails if the input already has a column
+with the chosen name. The rows are numbered densely (1, 2, 3, …, no gaps) in input order.
+
+The numbering is deterministic when the input order is: after a scan, `filter`, `map`, `project`, or
+an `order` on a unique key. On an unordered input (for example the result of `group`), the rows are
+still numbered densely, but which row receives which number is arbitrary — put an `order` before
+`withOrdinality` if a specific numbering is required.
+
+```
+data.withOrdinality()
+data.order(by:={date}).withOrdinality(as:=row_number)
 ```
 
 ### `randomize([seed:=n])`
@@ -635,7 +667,7 @@ data.mutations(minProportion:=0.1).schema()
 | Field       | Type   | Description                                                                                          |
 |-------------|--------|------------------------------------------------------------------------------------------------------|
 | `fieldName` | string | Name of the field                                                                                    |
-| `type`      | string | Type of the field (e.g. `STRING`, `INT32`, `INT64`, `DATE32`, `BOOL`, `FLOAT`, `BINARY`, `DICTIONARY_ENCODED(STRING)`) |
+| `type`      | string | Type of the field (e.g. `STRING`, `INT32`, `INT64`, `DATE32`, `BOOL`, `FLOAT`, `BINARY`, `TIMESTAMP`, `DICTIONARY_ENCODED(STRING)`) |
 
 ```json lines
 {"fieldName": "age", "type": "INT32"}
@@ -996,9 +1028,69 @@ data.map({full_name := concat(concat(first_name, ' '), last_name)})
 data.map({greeting := 'Hi '.concat(first_name)})
 ```
 
+### `hash(input)`
+
+Hashes the integer `input` to a pseudo-random 64-bit integer, e.g. to order rows deterministically but
+without a visible pattern. `input` must be an `int32` or `int64`; a number gives the same hash in both
+types. The result is an `int64` and can be negative. A `null` value yields `null`.
+
+The hash is deterministic, but its values may change between RhyDB versions: do not store them or rely
+on specific values.
+
+```
+data.map({h := age.hash()})
+data.withOrdinality(as:=row).map({h := row.hash()}).order(by:={h})
+```
+
+### `bitwiseXor(left, right)`
+
+The bitwise "exclusive or" of the integers `left` and `right`: each bit of the result is set if exactly one
+of the two bits is set. Both arguments must be an `int32` or an `int64`. The result is an `int32` if both
+arguments are `int32`, and an `int64` otherwise. If either argument is `null`, the result is `null`.
+
+```
+data.map({x := age.bitwiseXor(1)})
+data.withOrdinality(as:=row).map({h := hash(bitwiseXor(row, 42))})
+```
+
+### `coalesce(left, right)`
+
+Returns the first non-`null` value.
+
+| `left` | `right` | `left.coalesce(right)` |
+|--------|---------|------------------------|
+| `'a'`  | `'b'`   | `'a'`                  |
+| `'a'`  | null    | `'a'`                  |
+| null   | `'b'`   | `'b'`                  |
+| null   | null    | null                   |
+
+Rules:
+- Both arguments must have the same type.
+- An integer literal takes the type of the other argument if that is an `int32` or a `float`, so
+  `age.coalesce(0)` is an `int32` for an `int32` column.
+- A bare `null` takes the type of the other argument.
+- To take the first non-null value of more than two arguments, nest the calls:
+  `coalesce(a, coalesce(b, c))`.
+
+```
+data.map({country := country.coalesce('unknown')})
+data.map({age := age.coalesce(0)}).filter(age > 3)
+```
+
+### `currentTime()`
+
+The time the query started, as a `timestamp` in UTC with microsecond resolution. Every call in a query,
+including calls in subqueries, returns the same value. `currentTime()` takes no arguments, so it cannot
+be called with the method call syntax.
+
+```
+data.map({queried_at := currentTime()})
+table({{now := currentTime(), micros := currentTime()::int64}})
+```
+
 ### `between(column, from, to)`
 
-True if `column` is between `from` and `to` (both bounds inclusive). Use `null` for an open bound. Works for dates, integers, and floats.
+True if `column` is between `from` and `to` (both bounds inclusive). Use `null` for an open bound. Works for dates, integers, and floats. It does not work for timestamps; use comparison operators instead.
 
 ```
 date.between('2021-01-01'::date, '2021-12-31'::date)
@@ -1013,7 +1105,7 @@ date >= '2021-01-01'::date && date <= '2021-12-31'::date
 
 ### `in(column, {values})` / `in(column, subquery)`
 
-True if the column value is one of the given values. Works for string, integer, float, date, and boolean columns; every value must be a literal of the column's type. An empty set `{}` matches no rows.
+True if the column value is one of the given values. Works for string, integer, float, date, timestamp, and boolean columns; every value must be a literal of the column's type. An empty set `{}` matches no rows.
 
 ```
 country.in({'Germany', 'France', 'Italy'})
@@ -1026,6 +1118,31 @@ Instead of a set literal, the values may be given by a subquery: any table expre
 
 ```
 data.filter(country.in(data.filter(region = 'Asia').project({country})))
+```
+
+### `is(left, right)`
+
+Null-safe equality (SQL `IS NOT DISTINCT FROM`): like `left = right`, but it is never null. Two
+nulls are equal, and a null is not equal to any other value.
+
+| `left` | `right` | `left = right` | `left.is(right)` |
+|--------|---------|----------------|------------------|
+| `'a'`  | `'a'`   | true           | true             |
+| `'a'`  | `'b'`   | false          | false            |
+| `'a'`  | null    | null           | false            |
+| null   | null    | null           | true             |
+
+So `!(country.is('Germany'))` also returns the rows where `country` is null, and
+`country.is(null)` is the same as `country.isNull()`. A bare `null` operand takes the type of the
+other side.
+
+In a `filter` directly on a table, one side must be a column and the other a literal value, as for
+`=`. In `map` and in filters on computed columns, both sides can be any expression.
+
+```
+country.is('Germany')
+!(country.is('Germany'))
+data.map({sameCountry := country.is(origin_country)})
 ```
 
 ### `isNull(column)`
@@ -1094,6 +1211,31 @@ which compute the result when the query runs.
 for every lineage in the input data. But they can also be manually maintained. `lineages` stores the hierarchical lineage
 relation and requires the columns `lineage` and `parent`. `aliases` stores the alias relation and requires the columns
 `lineage` and `alias`.
+
+### `cladeOf(edges, lineageName)` and lineage edges
+
+[Standard library](#standard-library) helpers for filtering by a lineage and its sublineages.
+
+The edge helpers turn a lineage table and its alias table (see `lineageFromTables`) into the graph
+of the lineage system, as a table with the columns `edge_from` and `edge_to`: an edge from each
+parent to its child, from each lineage to itself, and in both directions between a lineage and
+each alias. `lineages` needs the columns `lineage`, `parent` and `is_recombinant_edge` (and
+`recombinant_clade_ancestor` for `lineageEdgesWithContainedRecombinants`), `aliases` the columns
+`lineage` and `alias`. The helpers differ in the edges to recombinants, one per recombinant mode:
+
+| Edges                                                      | Same as `recombinantFollowingMode` |
+|------------------------------------------------------------|------------------------------------|
+| `lineageEdges(lineages, aliases)`                          | `'doNotFollow'`                    |
+| `lineageEdgesWithRecombinants(lineages, aliases)`          | `'alwaysFollow'`                   |
+| `lineageEdgesWithContainedRecombinants(lineages, aliases)` | `'followIfFullyContainedInClade'`  |
+
+`cladeOf(edges, lineageName)` is every lineage reachable from `lineageName` along `edges` (the
+lineage, its sublineages and their aliases), as a one-column table for `column.in(...)`:
+
+```
+let pango := lineageEdges(pango_lineage, pango_lineage_aliases),
+data.filter(pango_lineage.in(pango.cladeOf('B.1.1.7')))
+```
 
 ### `phyloDescendantOf(column, node)`
 
@@ -1170,6 +1312,8 @@ exact(nucleotideEquals(position:=300, symbol:='G', sequenceName:='main'))
 ### `nOf(count, {children} [, matchExactly:=bool])`
 
 True if at least `count` of the child expressions are true. If `matchExactly` is `true`, returns true if exactly `count` child expressions are true.
+
+An `nOf` with `matchExactly:=true` is evaluated as two filters over its children, so nesting it doubles the filter with every level. A query is rejected when the children of one such `nOf` expand to more than 10000 filter nodes, which happens at a nesting depth of about 12.
 
 ```
 nOf(2, {

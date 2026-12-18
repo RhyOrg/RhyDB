@@ -14,26 +14,12 @@
 #include <arrow/util/async_generator_fwd.h>
 #include <spdlog/spdlog.h>
 
-#include "rhydb/common/panic.h"
+#include "rhydb/common/murmur_hash.h"
 #include "rhydb/query_engine/exec_node/stop_forwarding_node.h"
 
 namespace rhydb::query_engine::operators {
 
 const std::string RANDOMIZE_HASH_FIELD_NAME{"__RHYDB_RANDOMIZE_HASH"};
-
-namespace {
-
-uint64_t hash64(uint64_t value, uint64_t seed) {
-   value ^= seed;
-   value ^= value >> 33;
-   value *= 0xff51afd7ed558ccdULL;
-   value ^= value >> 33;
-   value *= 0xc4ceb9fe1a85ec53ULL;
-   value ^= value >> 33;
-   return value;
-}
-
-}  // namespace
 
 arrow::Result<arrow::acero::ExecNode*> removeRandomizeColumn(
    arrow::acero::ExecPlan& plan,
@@ -92,13 +78,13 @@ arrow::Result<arrow::acero::ExecNode*> addRandomizeColumn(
             }
 
             const auto& input_batch = maybe_input_batch.value();
-            RHYDB_ASSERT(!input_batch.values.empty());
-            auto rows_in_batch = input_batch.values.at(0).length();
-            RHYDB_ASSERT_NE(rows_in_batch, arrow::Datum::kUnknownLength);
+            // Not the length of the first column: projection pushdown leaves no columns at all
+            // when nothing above the randomize needs one, e.g. for a count
+            const int64_t rows_in_batch = input_batch.length;
 
             arrow::UInt64Builder randomize_column_builder;
             for (int64_t i = 0; i < rows_in_batch; ++i) {
-               const uint64_t hash_val = hash64(start_of_batch + i, randomize_seed);
+               const uint64_t hash_val = common::murmur64((start_of_batch + i) ^ randomize_seed);
                ARROW_RETURN_NOT_OK(randomize_column_builder.Append(hash_val));
             }
 

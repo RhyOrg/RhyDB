@@ -14,9 +14,12 @@
 #include "rhydb/query_engine/operators/order_by_node.h"
 #include "rhydb/query_engine/operators/project_node.h"
 #include "rhydb/query_engine/scalar_expressions/at.h"
+#include "rhydb/query_engine/scalar_expressions/bitwise_xor.h"
 #include "rhydb/query_engine/scalar_expressions/cast.h"
+#include "rhydb/query_engine/scalar_expressions/coalesce.h"
 #include "rhydb/query_engine/scalar_expressions/concat.h"
 #include "rhydb/query_engine/scalar_expressions/field_ref.h"
+#include "rhydb/query_engine/scalar_expressions/hash.h"
 #include "rhydb/query_engine/scalar_expressions/iso_week.h"
 #include "rhydb/query_engine/scalar_expressions/scalar_expression.h"
 #include "rhydb/query_engine/scalar_expressions/zstd_decompress_scalar.h"
@@ -26,12 +29,36 @@ namespace rhydb::query_engine::optimizer {
 namespace {
 
 using scalar_expressions::At;
+using scalar_expressions::BitwiseXor;
 using scalar_expressions::Cast;
+using scalar_expressions::Coalesce;
 using scalar_expressions::Concat;
 using scalar_expressions::FieldRef;
+using scalar_expressions::Hash;
 using scalar_expressions::IsoWeek;
 using scalar_expressions::ScalarExpression;
 using scalar_expressions::ZstdDecompressScalar;
+
+std::unique_ptr<ScalarExpression> substituteColumns(
+   const ScalarExpression& expression,
+   const std::unordered_map<std::string, const ScalarExpression*>& produced
+);
+
+/// `substituteColumns` for an expression with a `left` and a `right` operand. Returns nullptr if
+/// either operand cannot be inlined.
+template <typename BinaryExpression>
+// NOLINTNEXTLINE(misc-no-recursion)
+std::unique_ptr<ScalarExpression> substituteBinaryOperands(
+   const BinaryExpression& expression,
+   const std::unordered_map<std::string, const ScalarExpression*>& produced
+) {
+   auto left = substituteColumns(*expression.left, produced);
+   auto right = substituteColumns(*expression.right, produced);
+   if (left == nullptr || right == nullptr) {
+      return nullptr;
+   }
+   return std::make_unique<BinaryExpression>(std::move(left), std::move(right));
+}
 
 /// Rebuilds `expression` with every `FieldRef` to a column in `produced` replaced by a clone of
 /// that column's defining expression, inlining a lower map's assignments into an upper map's
@@ -66,20 +93,23 @@ std::unique_ptr<ScalarExpression> substituteColumns(
          auto input = substituteColumns(*iso_week.input, produced);
          return input == nullptr ? nullptr : std::make_unique<IsoWeek>(std::move(input));
       }
+      case Kind::HASH: {
+         const auto& hash = static_cast<const Hash&>(expression);
+         auto input = substituteColumns(*hash.input, produced);
+         return input == nullptr ? nullptr : std::make_unique<Hash>(std::move(input));
+      }
+      case Kind::BITWISE_XOR:
+         return substituteBinaryOperands(static_cast<const BitwiseXor&>(expression), produced);
       case Kind::CAST: {
          const auto& cast = static_cast<const Cast&>(expression);
          auto input = substituteColumns(*cast.input, produced);
          return input == nullptr ? nullptr
                                  : std::make_unique<Cast>(std::move(input), cast.target_type);
       }
-      case Kind::CONCAT: {
-         const auto& concat = static_cast<const Concat&>(expression);
-         auto left = substituteColumns(*concat.left, produced);
-         auto right = substituteColumns(*concat.right, produced);
-         return (left == nullptr || right == nullptr)
-                   ? nullptr
-                   : std::make_unique<Concat>(std::move(left), std::move(right));
-      }
+      case Kind::CONCAT:
+         return substituteBinaryOperands(static_cast<const Concat&>(expression), produced);
+      case Kind::COALESCE:
+         return substituteBinaryOperands(static_cast<const Coalesce&>(expression), produced);
       case Kind::ZSTD_DECOMPRESS_SCALAR: {
          const auto& zstd = static_cast<const ZstdDecompressScalar&>(expression);
          auto input = substituteColumns(*zstd.input, produced);

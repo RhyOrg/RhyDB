@@ -8,6 +8,7 @@
 
 #include "rhydb/config/runtime_config.h"
 #include "rhydb/query_engine/saneql/ast.h"
+#include "rhydb/query_engine/saneql/function_registry.h"
 #include "rhydb/query_engine/scalar_expressions/scalar_expression.h"
 #include "rhydb/schema/database_schema.h"
 
@@ -34,7 +35,7 @@ struct ColumnAssignment {
    const std::shared_ptr<storage::Table>& table,
    const schema::ColumnIdentifier& column,
    const saneql::ast::Expression& value,
-   const std::map<schema::TableName, std::shared_ptr<storage::Table>>& tables
+   const saneql::QueryContext& context
 );
 
 /// Computes the value of every assignment for each row of `table` matched by `predicate`, a filter

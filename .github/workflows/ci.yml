@@ -118,7 +118,7 @@ jobs:
 
       - name: Generate dependency files hash
         run: |
-          DIR_HASH=$(echo -n ${{ hashFiles('conanfile.py', 'buildScripts/install-dependencies', 'buildScripts/create-conanprofile', './Dockerfile_dependencies') }})
+          DIR_HASH=$(echo -n ${{ hashFiles('conanfile.py', 'conan.lock', 'buildScripts/install-dependencies', 'buildScripts/create-conanprofile', './Dockerfile_dependencies') }})
           echo "DIR_HASH=$DIR_HASH" >> $GITHUB_ENV
 
       - name: Check if dependency image exists
@@ -141,8 +141,8 @@ jobs:
           file: Dockerfile_dependencies
           push: true
           tags: ${{ env.DOCKER_DEPENDENCY_IMAGE_NAME }}:filehash-${{ env.DIR_HASH }}-${{ matrix.arch }}
-          cache-from: type=gha,ref=dependency-image-cache-${{ matrix.arch }}-${{ hashFiles('conanfile.py', 'Dockerfile_dependencies') }}
-          cache-to: type=gha,mode=min,ref=dependency-image-cache-${{ hashFiles('conanfile.py', 'Dockerfile_dependencies') }}
+          cache-from: type=gha,ref=dependency-image-cache-${{ matrix.arch }}-${{ hashFiles('conanfile.py', 'conan.lock', 'Dockerfile_dependencies') }}
+          cache-to: type=gha,mode=min,ref=dependency-image-cache-${{ matrix.arch }}-${{ hashFiles('conanfile.py', 'conan.lock', 'Dockerfile_dependencies') }}
 
       - name: Tag dependency image with commit hash
         run: |
@@ -483,26 +483,35 @@ jobs:
             bash --login -c "mv /src/conanprofile . && make test"
 
   pythonTests:
-    needs: dependencyImage
+    # Tests the wheels from buildWheelsLinux instead of compiling RhyDB again.
+    needs: buildWheelsLinux
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
-      - name: Determine HEAD_SHA
-        run: |
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            echo "HEAD_SHA=${{ github.event.pull_request.head.sha }}" >> $GITHUB_ENV
-          else
-            echo "HEAD_SHA=${{ github.sha }}" >> $GITHUB_ENV
-          fi
+      - uses: astral-sh/setup-uv@v7
 
-      - name: Run Python tests in Docker
+      - name: Download wheels
+        uses: actions/download-artifact@v7
+        with:
+          name: wheel-linux-amd64
+          path: wheelhouse
+
+      # 3.15 is skipped while it is a pre-release: dependencies like pyarrow
+      # don't publish wheels for it yet.
+      - name: Run Python tests against each wheel
         run: |
-          docker run --rm \
-            -v ${{ github.workspace }}:/workspace \
-            -w /workspace \
-            ${{ env.DOCKER_DEPENDENCY_IMAGE_NAME }}:commit-${{ env.HEAD_SHA }}-amd64 \
-            bash --login -c "mv /src/conanprofile . && mv /src/build . && make python-tests"
+          set -euo pipefail
+          for pyversion in 3.11 3.12 3.13 3.14; do
+            echo "--- Python $pyversion ---"
+            venv=".venv-$pyversion"
+            uv venv --python "$pyversion" "$venv"
+            uv pip install --python "$venv/bin/python" \
+              "wheelhouse/rhydb-"*"-cp${pyversion/./}-"*.whl pytest
+            # importlib mode keeps python/ off sys.path, so the tests import the
+            # installed wheel rather than the uncompiled sources in python/rhydb.
+            "$venv/bin/python" -m pytest --import-mode=importlib -v python/tests
+          done
 
   buildWheelsLinux:
     name: Build wheel (linux-${{ matrix.arch }})
@@ -582,6 +591,11 @@ jobs:
   buildWheelsMacos:
     name: Build wheel (macos-${{ matrix.arch }})
     needs: release-please
+    # macOS runners are the slowest part of CI, so only build on main (which
+    # includes releases) or when a PR is labeled with 'trigger-macos'.
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'trigger-macos'))
     strategy:
       matrix:
         include:
@@ -604,7 +618,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.conan2
-          key: conan-macos-${{ matrix.arch }}-${{ hashFiles('conanfile.py', 'Dockerfile_dependencies') }}
+          key: conan-macos-${{ matrix.arch }}-${{ hashFiles('conanfile.py', 'conan.lock', 'Dockerfile_dependencies') }}
           restore-keys: |
             conan-macos-${{ matrix.arch }}-
 
@@ -725,7 +739,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.conan2
-          key: conan-wasm-${{ hashFiles('conanfile.py', 'buildScripts/install-wasm-dependencies', 'buildScripts/create-wasm-conanprofile') }}
+          key: conan-wasm-${{ hashFiles('conanfile.py', 'conan.lock', 'buildScripts/install-wasm-dependencies', 'buildScripts/create-wasm-conanprofile') }}
           restore-keys: |
             conan-wasm-
 

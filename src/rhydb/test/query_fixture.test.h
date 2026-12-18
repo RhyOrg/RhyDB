@@ -10,12 +10,15 @@
 #include "rhydb/append/table_inserter.h"
 #include "rhydb/common/lineage_tree.h"
 #include "rhydb/common/phylo_tree.h"
+#include "rhydb/common/timestamp.h"
 #include "rhydb/config/database_config.h"
 #include "rhydb/database.h"
 #include "rhydb/initialize/initializer.h"
+#include "rhydb/query_engine/catalog.h"
 #include "rhydb/query_engine/exec_node/ndjson_sink.h"
 #include "rhydb/query_engine/planner.h"
 #include "rhydb/query_engine/query_plan.h"
+#include "rhydb/query_engine/saneql/ast_to_query.h"
 #include "rhydb/storage/reference_genomes.h"
 
 namespace rhydb::test {
@@ -68,6 +71,8 @@ struct QueryTestScenario {
    nlohmann::json expected_query_result;
    std::string expected_error_message;
    std::optional<config::QueryOptions> query_options;
+   /// The query's start time (returned by `currentTime()`); the current time if not set
+   std::optional<common::Timestamp> start_time;
 };
 
 std::string printScenarioName(const ::testing::TestParamInfo<QueryTestScenario>& scenario);
@@ -116,20 +121,28 @@ class QueryTestFixture : public ::testing::TestWithParam<QueryTestScenario> {
       }
       const auto query_options =
          scenario.query_options.value_or(config::RuntimeConfig::withDefaults().query_options);
+      auto plan_query = [&] {
+         const auto catalog = query_engine::Catalog::fromTables(shared_database->tables);
+         query_engine::saneql::QueryContext context{.catalog = catalog};
+         if (scenario.start_time.has_value()) {
+            context.start_time = *scenario.start_time;
+         }
+         auto query_node =
+            query_engine::saneql::parseAndConvertToQueryTree(scenario.query, context);
+         return query_engine::Planner::planQuery(
+            std::move(query_node), shared_database->tables, query_options, "some_id"
+         );
+      };
       if (!scenario.expected_error_message.empty()) {
          try {
-            auto query_plan = query_engine::Planner::planSaneqlQuery(
-               scenario.query, shared_database->tables, query_options, "some_id"
-            );
+            auto query_plan = plan_query();
             executeQueryToJsonArray(query_plan);
             FAIL() << "Expected an error in test case, but nothing was thrown";
          } catch (const std::exception& e) {
             EXPECT_EQ(std::string(e.what()), scenario.expected_error_message);
          }
       } else {
-         auto query_plan = query_engine::Planner::planSaneqlQuery(
-            scenario.query, shared_database->tables, query_options, "some_id"
-         );
+         auto query_plan = plan_query();
          auto actual_ndjson_result_as_array = executeQueryToJsonArray(query_plan);
          ASSERT_EQ(actual_ndjson_result_as_array, scenario.expected_query_result);
       }

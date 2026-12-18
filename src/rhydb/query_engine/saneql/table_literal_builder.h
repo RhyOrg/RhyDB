@@ -9,6 +9,9 @@ namespace rhydb::query_engine::saneql {
 /// row is a record that names the columns; every later row is positional. Each cell must be a
 /// constant expression, and all non-null cells of a column must share the same type. The Arrow
 /// table is materialized here so cell evaluation errors surface as query errors at plan time.
-operators::QueryNodePtr buildTableLiteralNode(const BoundArguments& args, const Tables& tables);
+operators::QueryNodePtr buildTableLiteralNode(
+   const BoundArguments& args,
+   const QueryContext& context
+);
 
 }  // namespace rhydb::query_engine::saneql

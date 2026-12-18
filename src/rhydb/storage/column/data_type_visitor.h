@@ -54,6 +54,9 @@ static decltype(auto) visit(
          return func.template operator()<ZstdCompressedStringColumn>(std::forward<Args>(args)...);
       case Kind::BINARY:
          return func.template operator()<BinaryColumn>(std::forward<Args>(args)...);
+      case Kind::TIMESTAMP:
+         // Only query results and expressions have this type, there are no columns of it
+         break;
    }
    RHYDB_UNREACHABLE();
 }

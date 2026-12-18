@@ -71,6 +71,18 @@ const QueryTestScenario SORTED_DATE_WITH_FROM_ONLY_SCENARIO = {
    .expected_query_result = EXPECTED_RESULT,
 };
 
+const QueryTestScenario SORTED_DATE_WITH_FROM_AFTER_TO_SCENARIO = {
+   .name = "SORTED_DATE_WITH_FROM_AFTER_TO_SCENARIO",
+   .query = "data.filter(sorted_date.between('2021-01-01'::date, '2020-01-01'::date))",
+   .expected_query_result = nlohmann::json::array(),
+};
+
+const QueryTestScenario SORTED_DATE_NEGATED_WITH_FROM_AFTER_TO_SCENARIO = {
+   .name = "SORTED_DATE_NEGATED_WITH_FROM_AFTER_TO_SCENARIO",
+   .query = "data.filter(!(sorted_date.between('2021-01-01'::date, '2020-01-01'::date)))",
+   .expected_query_result = EXPECTED_RESULT,
+};
+
 const QueryTestScenario UNSORTED_DATE_WITH_TO_AND_FROM_SCENARIO = {
    .name = "UNSORTED_DATE_WITH_TO_AND_FROM_SCENARIO",
    .query = "data.filter(unsorted_date.between('2023-01-20'::date, '2023-01-20'::date))",
@@ -241,6 +253,8 @@ QUERY_TEST(
       SORTED_DATE_WITH_TO_AND_FROM_SCENARIO,
       SORTED_DATE_WITH_TO_ONLY_SCENARIO,
       SORTED_DATE_WITH_FROM_ONLY_SCENARIO,
+      SORTED_DATE_WITH_FROM_AFTER_TO_SCENARIO,
+      SORTED_DATE_NEGATED_WITH_FROM_AFTER_TO_SCENARIO,
       UNSORTED_DATE_WITH_TO_AND_FROM_SCENARIO,
       UNSORTED_DATE_WITH_TO_ONLY_SCENARIO,
       UNSORTED_DATE_WITH_FROM_ONLY_SCENARIO,

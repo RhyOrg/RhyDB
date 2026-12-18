@@ -29,6 +29,9 @@ DataTypePtr rhydb::config::toDatabaseDataType(std::string_view type) {
    const auto kind = rhydb::schema::fromSchemaTypeName(type);
    auto data_type =
       kind.has_value() ? rhydb::schema::nonParameterizedDataType(*kind) : DataTypePtr{};
+   if (kind == DataType::Kind::TIMESTAMP) {
+      throw ConfigException("The metadata type timestamp is not supported");
+   }
    // Sequence columns are declared separately, as `nucleotideSequences` etc.
    if (data_type == nullptr || rhydb::schema::isSequenceColumn(data_type)) {
       throw ConfigException("Unknown metadata type: " + std::string(type));

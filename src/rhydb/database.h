@@ -20,7 +20,7 @@ namespace rhydb {
 class Database {
   public:
    schema::DatabaseSchema schema;
-   std::map<schema::TableName, std::shared_ptr<storage::Table>> tables;
+   storage::Tables tables;
 
    void updateDataVersion();
 

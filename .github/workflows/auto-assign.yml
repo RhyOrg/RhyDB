@@ -1,0 +1,58 @@
+name: Auto-assign PR contributors
+
+on:
+  pull_request:
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - ready_for_review
+
+jobs:
+  auto-assign:
+    name: Auto-assign PR contributors
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Auto-assign contributors to PR (excluding bots)
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const prNumber = context.payload.pull_request.number;
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+
+            const commits = await github.paginate(
+              github.rest.pulls.listCommits,
+              {
+                owner,
+                repo,
+                pull_number: prNumber,
+                per_page: 100,
+              }
+            );
+
+            const assignees = [...new Set(
+              commits
+                .filter(commit =>
+                  commit.author &&
+                  commit.author.login &&
+                  commit.author.type !== "Bot" &&
+                  !commit.author.login.endsWith('[bot]')
+                )
+                .map(commit => commit.author.login)
+            )];
+
+            if (assignees.length > 0) {
+              await github.rest.issues.addAssignees({
+                owner,
+                repo,
+                issue_number: prNumber,
+                assignees: assignees.slice(0, 10),
+              });
+              console.log(`Assignees added: ${assignees.slice(0, 10).join(', ')}`);
+            } else {
+              console.log('No assignees to add.');
+            }

@@ -13,6 +13,7 @@
 #include "rhydb/common/base64.h"
 #include "rhydb/common/date32.h"
 #include "rhydb/common/panic.h"
+#include "rhydb/common/timestamp.h"
 #include "rhydb/query_engine/exec_node/arrow_util.h"
 #include "rhydb/query_engine/filter/operators/empty.h"
 #include "rhydb/query_engine/filter/operators/full.h"
@@ -174,6 +175,33 @@ std::unique_ptr<filter::operators::Operator> DateLiteral::
    compileNonBooleanLiteral();
 }
 
+TimestampLiteral::TimestampLiteral(common::Timestamp value)
+    : value(value) {}
+
+std::string TimestampLiteral::toString() const {
+   return fmt::format("'{}'", common::timestampToString(value));
+}
+
+arrow::Result<arrow::compute::Expression> TimestampLiteral::toArrowExpression() const {
+   return arrow::compute::literal(
+      arrow::Datum(
+         std::make_shared<arrow::TimestampScalar>(value, exec_node::columnTypeToArrowType(type()))
+      )
+   );
+}
+
+std::unique_ptr<ScalarExpression> TimestampLiteral::rewrite(
+   const Table& /*table*/,
+   AmbiguityMode /*mode*/
+) const {
+   return std::make_unique<TimestampLiteral>(value);
+}
+
+std::unique_ptr<filter::operators::Operator> TimestampLiteral::
+   compile(const Table& /*table*/, bool /*with_null_rows*/) const {
+   compileNonBooleanLiteral();
+}
+
 BinaryLiteral::BinaryLiteral(std::string value)
     : value(std::move(value)) {}
 
@@ -205,8 +233,14 @@ std::string NullLiteral::toString() const {
 }
 
 arrow::Result<arrow::compute::Expression> NullLiteral::toArrowExpression() const {
-   return arrow::compute::literal(
-      arrow::Datum(arrow::MakeNullScalar(exec_node::columnTypeToArrowType(value_type)))
+   // A cast of an untyped null rather than a typed null literal: when a call has no exact kernel,
+   // Arrow narrows its literal arguments while binding, which crashes on null large string/binary
+   // literals (`int_column = null::string`). A cast is bound by its declared type and is folded
+   // to the typed null only after its parent call is bound.
+   return arrow::compute::call(
+      "cast",
+      {arrow::compute::literal(arrow::Datum(std::make_shared<arrow::NullScalar>()))},
+      arrow::compute::CastOptions::Safe(exec_node::columnTypeToArrowType(value_type))
    );
 }
 

@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "rhydb/common/timestamp.h"
+#include "rhydb/query_engine/catalog.h"
 #include "rhydb/query_engine/operators/query_node.h"
 #include "rhydb/query_engine/saneql/ast.h"
 #include "rhydb/query_engine/scalar_expressions/scalar_expression.h"
@@ -13,7 +15,18 @@
 
 namespace rhydb::query_engine::saneql {
 
-using Tables = std::map<schema::TableName, std::shared_ptr<storage::Table>>;
+using storage::Tables;
+
+/// The state of one query while it is converted: the catalog, i.e. the relations that the names of
+/// the query (e.g. the input of a pipeline or a subquery) resolve against, and the time the query
+/// started. A handler that needs none of it ignores this.
+/// Create one context per request and pass it down, so that all parts of the request (e.g.
+/// subqueries) see the same start time.
+struct QueryContext {
+   const Catalog& catalog;
+   /// Returned by every `currentTime()` call of the query
+   common::Timestamp start_time = common::currentTimestamp();
+};
 
 struct ParameterDefinition {
    std::string name;
@@ -64,7 +77,7 @@ BoundArguments bindArguments(
 
 /// A pipeline handler converts its relational arguments (e.g. its input) with convertExpression.
 using FunctionHandler =
-   std::function<operators::QueryNodePtr(const BoundArguments& args, const Tables& tables)>;
+   std::function<operators::QueryNodePtr(const BoundArguments& args, const QueryContext& context)>;
 
 class FunctionRegistry {
   public:
@@ -89,17 +102,10 @@ class FunctionRegistry {
 
 using ScalarExpressionPtr = std::unique_ptr<scalar_expressions::ScalarExpression>;
 
-/// Ambient state a scalar handler may need beyond its arguments and input schema: the database's
-/// tables, against which relational arguments (e.g. a subquery) are converted. A scalar handler
-/// that needs none of it ignores this.
-struct ScalarConversionContext {
-   const Tables& tables;
-};
-
 using ScalarFunctionHandler = std::function<ScalarExpressionPtr(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 )>;
 
 class ScalarFunctionRegistry {

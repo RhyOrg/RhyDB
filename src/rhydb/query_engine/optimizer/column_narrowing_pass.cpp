@@ -13,6 +13,7 @@
 #include "rhydb/query_engine/operators/table_scan_node.h"
 #include "rhydb/query_engine/operators/transitive_closure_node.h"
 #include "rhydb/query_engine/operators/union_all_node.h"
+#include "rhydb/query_engine/operators/with_ordinality_node.h"
 
 namespace rhydb::query_engine::optimizer {
 
@@ -223,6 +224,24 @@ operators::QueryNodePtr ColumnNarrowingPass::operator()(operators::JoinNode& nod
    };
    left_pass.propagateToNode(node.left);
    right_pass.propagateToNode(node.right);
+   return nullptr;
+}
+
+// NOLINTNEXTLINE(misc-no-recursion)
+operators::QueryNodePtr ColumnNarrowingPass::operator()(operators::WithOrdinalityNode& node) {
+   // The ordinality column is produced by this node, not by its child, so the child cannot be asked
+   // for it. Drop it from `required` before recursing. If nobody downstream needs the column, the
+   // node itself is redundant and is removed.
+   const bool ordinality_required = std::ranges::any_of(required, [&](const auto& column) {
+      return column.name == node.column_name;
+   });
+   std::erase_if(required, [&](const auto& column) { return column.name == node.column_name; });
+
+   propagateToNode(node.child);
+
+   if (!ordinality_required) {
+      return std::move(node.child);
+   }
    return nullptr;
 }
 
