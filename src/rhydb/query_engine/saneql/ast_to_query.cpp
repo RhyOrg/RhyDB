@@ -119,17 +119,13 @@ auto withDefinitionInErrors(const ast::Expression& ast, const Convert& convert) 
       fmt::format("in {}(...) at {}: ", ast.expanded_from, ast.location.toString());
    try {
       return convert();
-   } catch (const UnknownColumnException& exception) {
-      // Keep the type, so that callers still see the column (see checkNotCorrelated)
-      const std::string_view message = exception.what();
-      if (message.starts_with(context)) {
-         throw;
-      }
-      throw UnknownColumnException(exception.columnName(), "{}{}", context, message);
    } catch (const IllegalQueryException& exception) {
       const std::string_view message = exception.what();
       if (message.starts_with(context)) {
          throw;
+      }
+      if (const auto* unknown_column = dynamic_cast<const UnknownColumnException*>(&exception)) {
+         throw UnknownColumnException(unknown_column->columnName(), "{}{}", context, message);
       }
       throw IllegalQueryException(fmt::format("{}{}", context, message));
    }
@@ -1646,9 +1642,7 @@ operators::QueryNodePtr handleAggregate(const BoundArguments& args, const QueryC
    auto definition =
       parseAggregateDefinition(groupByColumnName(aggregate), aggregate, child->getOutputSchema());
    return std::make_unique<AggregateNode>(
-      std::move(child),
-      std::vector<schema::ColumnIdentifier>{},
-      std::vector{std::move(definition)}
+      std::move(child), std::vector<schema::ColumnIdentifier>{}, std::vector{std::move(definition)}
    );
 }
 
