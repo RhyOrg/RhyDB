@@ -29,6 +29,7 @@ enum class TokenType : uint8_t {
    OR,
    NOT,
    MINUS,
+   PLUS,
    LEFT_PAREN,
    RIGHT_PAREN,
    LEFT_BRACE,

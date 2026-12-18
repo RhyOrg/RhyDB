@@ -46,6 +46,8 @@ std::string tokenTypeToString(TokenType type) {
          return "Not";
       case TokenType::MINUS:
          return "Minus";
+      case TokenType::PLUS:
+         return "Plus";
       case TokenType::LEFT_PAREN:
          return "LeftParen";
       case TokenType::RIGHT_PAREN:

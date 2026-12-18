@@ -502,6 +502,51 @@ TEST(SaneQLLexer, disambiguatesMinusFromNegative) {
    EXPECT_EQ(tokens[2].getIntValue(), 42);
 }
 
+TEST(SaneQLLexer, tokenizesPlus) {
+   Lexer lexer("a + b");
+   auto tokens = lexer.tokenizeAll();
+   ASSERT_EQ(tokens.size(), 4);
+   EXPECT_EQ(tokens[0].type, TokenType::IDENTIFIER);
+   EXPECT_EQ(tokens[1].type, TokenType::PLUS);
+   EXPECT_EQ(tokens[2].type, TokenType::IDENTIFIER);
+}
+
+TEST(SaneQLLexer, tokenizesPlusWithoutWhitespace) {
+   Lexer lexer("1+2");
+   auto tokens = lexer.tokenizeAll();
+   ASSERT_EQ(tokens.size(), 4);
+   EXPECT_EQ(tokens[0].type, TokenType::INT_LITERAL);
+   EXPECT_EQ(tokens[0].getIntValue(), 1);
+   EXPECT_EQ(tokens[1].type, TokenType::PLUS);
+   EXPECT_EQ(tokens[2].type, TokenType::INT_LITERAL);
+   EXPECT_EQ(tokens[2].getIntValue(), 2);
+}
+
+TEST(SaneQLLexer, keepsThePlusOfAnExponentInTheFloat) {
+   Lexer lexer("1e+5");
+   auto tokens = lexer.tokenizeAll();
+   ASSERT_EQ(tokens.size(), 2);
+   EXPECT_EQ(tokens[0].type, TokenType::FLOAT_LITERAL);
+   EXPECT_DOUBLE_EQ(tokens[0].getFloatValue(), 1e5);
+}
+
+TEST(SaneQLLexer, tokenizesPlusAfterAFloat) {
+   Lexer lexer("1.5+2.5");
+   auto tokens = lexer.tokenizeAll();
+   ASSERT_EQ(tokens.size(), 4);
+   EXPECT_EQ(tokens[0].type, TokenType::FLOAT_LITERAL);
+   EXPECT_EQ(tokens[1].type, TokenType::PLUS);
+   EXPECT_EQ(tokens[2].type, TokenType::FLOAT_LITERAL);
+}
+
+TEST(SaneQLLexer, tokenizesQuotedPlusAsIdentifier) {
+   Lexer lexer("\"+\"");
+   auto tokens = lexer.tokenizeAll();
+   ASSERT_EQ(tokens.size(), 2);
+   EXPECT_EQ(tokens[0].type, TokenType::IDENTIFIER);
+   EXPECT_EQ(tokens[0].getStringValue(), "+");
+}
+
 TEST(SaneQLLexer, tokenizesEmptyStringLiteral) {
    Lexer lexer("''");
    auto tokens = lexer.tokenizeAll();
