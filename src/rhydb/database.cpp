@@ -30,6 +30,7 @@
 #include "rhydb/persistence/exception.h"
 #include "rhydb/query_engine/arrow_compute.h"
 #include "rhydb/query_engine/catalog.h"
+#include "rhydb/query_engine/command/view_commands.h"
 #include "rhydb/query_engine/command/write_command.h"
 #include "rhydb/query_engine/exec_node/arrow_ipc_sink.h"
 #include "rhydb/query_engine/exec_node/ndjson_sink.h"
@@ -393,6 +394,15 @@ Database Database::loadDatabaseState(const RhyDBDataSource& rhydb_data_source) {
    );
 
    SPDLOG_INFO("Database info after loading: {}", database.getDatabaseInfo());
+
+   // A stored view may break by a change of the language, which only fails the queries that use
+   // it, so it is reported but does not fail the load.
+   const auto catalog = query_engine::Catalog::fromTables(database.tables);
+   for (const auto& [view_name, error] : query_engine::command::findUnparsableViews(catalog)) {
+      SPDLOG_WARN(
+         "The view '{}' does not parse, queries that use it will fail: {}", view_name, error
+      );
+   }
 
    return database;
 }

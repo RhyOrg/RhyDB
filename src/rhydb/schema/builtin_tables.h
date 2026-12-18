@@ -25,6 +25,15 @@ inline constexpr std::string_view LINEAGE_DEFINITIONS_TABLE_NAME = "lineage_defi
 inline constexpr std::string_view LINEAGE_DEFINITIONS_COLUMN_NAME_COLUMN = "column_name";
 inline constexpr std::string_view LINEAGE_DEFINITIONS_DEFINITION_COLUMN = "definition";
 
+/// The name of the built-in table holding the views, one row per view (see
+/// query_engine/catalog.h).
+inline constexpr std::string_view VIEW_DEFINITIONS_TABLE_NAME = "view_definitions";
+
+/// The columns of the view definitions table: the name of the view (its primary key), and its
+/// query as SaneQL source.
+inline constexpr std::string_view VIEW_DEFINITIONS_NAME_COLUMN = "name";
+inline constexpr std::string_view VIEW_DEFINITIONS_QUERY_COLUMN = "query";
+
 /// Built-in tables are ordinary tables (persisted, queryable and writable like any other) that
 /// every database is guaranteed to contain. They are created empty together with the database, and
 /// are added to databases loaded from a state that predates them.

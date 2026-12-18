@@ -152,7 +152,8 @@ db.append_data_from_string(
 
 **`query(query_string)`** → `pyarrow.Table`
 Executes a [SaneQL](query_documentation.md) query. The leading identifier is the table name.
-Write statements (`createTable(...)`, `<query>.insertInto(<table>)`, `update(...)`, `delete(...)`) are applied to
+Write statements (`createTable(...)`, `<query>.insertInto(<table>)`, `update(...)`, `delete(...)`,
+`createView(...)`, `dropView(...)`) are applied to
 the in-memory database in place and return a single-row summary, e.g. `{createdTable: "sequences"}`.
 
 ```python
