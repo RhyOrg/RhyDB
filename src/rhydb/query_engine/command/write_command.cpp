@@ -1,5 +1,6 @@
 #include "rhydb/query_engine/command/write_command.h"
 
+#include <string>
 #include <utility>
 #include <variant>
 
@@ -7,6 +8,7 @@
 #include <arrow/compute/exec.h>
 #include <arrow/table.h>
 
+#include "rhydb/query_engine/catalog.h"
 #include "rhydb/query_engine/command/create_table_command.h"
 #include "rhydb/query_engine/command/delete_command.h"
 #include "rhydb/query_engine/command/insert_command.h"
@@ -16,6 +18,7 @@
 #include "rhydb/query_engine/saneql/ast_to_query.h"
 #include "rhydb/query_engine/saneql/function_definitions.h"
 #include "rhydb/query_engine/scalar_expressions/literal.h"
+#include "rhydb/storage/table.h"
 
 namespace rhydb::query_engine::command {
 
@@ -67,14 +70,10 @@ namespace {
 
 WriteCommandPtr buildInsertInto(const BoundArguments& args, const QueryContext& context) {
    const std::string target_name = saneql::ast::extractIdentifierName(args.at("target"));
-   auto target_table = schema::TableName(target_name);
-   CHECK_RHYDB_QUERY(
-      context.tables.contains(target_table),
-      "insertInto() target table '{}' not found in database",
-      target_name
-   );
+   auto target_table = context.catalog.findWritableTable(target_name);
+   CHECK_RHYDB_QUERY(target_table.has_value(), "insertInto(): {}", target_table.error());
    auto source_query = saneql::convertExpression(args.at("input"), context);
-   return std::make_unique<InsertCommand>(std::move(source_query), std::move(target_table));
+   return std::make_unique<InsertCommand>(std::move(source_query), std::move(*target_table));
 }
 
 }  // namespace

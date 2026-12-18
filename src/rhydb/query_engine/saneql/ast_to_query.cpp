@@ -20,6 +20,7 @@
 #include "rhydb/common/aa_symbols.h"
 #include "rhydb/common/nucleotide_symbols.h"
 #include "rhydb/common/panic.h"
+#include "rhydb/query_engine/catalog.h"
 #include "rhydb/query_engine/exec_node/arrow_util.h"
 #include "rhydb/query_engine/illegal_query_exception.h"
 #include "rhydb/query_engine/operators/aggregate_node.h"
@@ -549,8 +550,9 @@ ScalarExpressionPtr handleIn(
          values_expr.location.toString()
       );
       auto subquery = convertExpression(values_expr, context);
-      value_literals =
-         materializeSubqueryColumnLiterals(std::move(subquery), context.tables, "in_subquery");
+      value_literals = materializeSubqueryColumnLiterals(
+         std::move(subquery), context.catalog.tables(), "in_subquery"
+      );
    }
    return buildValueSetPredicate(column, std::move(value_literals));
 }
@@ -1557,20 +1559,15 @@ operators::QueryNodePtr wrapWithDecompressIfNeeded(
    return std::make_unique<operators::MapNode>(std::move(node), std::move(assignments));
 }
 
-}  // namespace
-
-operators::QueryNodePtr buildScanNode(
-   const ast::Expression& ast,
-   const std::map<schema::TableName, std::shared_ptr<storage::Table>>& tables
-) {
+/// Converts a name in place of a table: scans the table of that name.
+operators::QueryNodePtr buildScanNode(const ast::Expression& ast, const Catalog& catalog) {
    const auto& name = std::get<ast::Identifier>(ast.value).name;
-   auto table_name = schema::TableName(name);
-   auto iter = tables.find(table_name);
-   CHECK_RHYDB_QUERY(
-      iter != tables.end(), "table '{}' not found in database", table_name.getName()
-   );
-   return makeTableScan(iter->second, std::make_unique<scalar_expressions::BoolLiteral>(true));
+   auto table = catalog.find(name);
+   CHECK_RHYDB_QUERY(table != nullptr, "table '{}' not found in database", name);
+   return makeTableScan(table, std::make_unique<scalar_expressions::BoolLiteral>(true));
 }
+
+}  // namespace
 
 // NOLINTNEXTLINE(misc-no-recursion)
 operators::QueryNodePtr handleFilter(const BoundArguments& args, const QueryContext& context) {
@@ -2139,7 +2136,7 @@ operators::QueryNodePtr convertExpressionWithoutDefinition(
    const QueryContext& context
 ) {
    if (std::holds_alternative<ast::Identifier>(ast.value)) {
-      return buildScanNode(ast, context.tables);
+      return buildScanNode(ast, context.catalog);
    }
 
    CHECK_RHYDB_QUERY(

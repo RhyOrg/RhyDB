@@ -927,7 +927,7 @@ TEST(DatabaseInsertQueryTest, rejectsInvalidInsertQueries) {
          );
       },
       ThrowsMessage<rhydb::query_engine::IllegalQueryException>(
-         ::testing::HasSubstr("target table 'does_not_exist' not found")
+         ::testing::HasSubstr("insertInto(): table 'does_not_exist' not found in database")
       )
    );
 

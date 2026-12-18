@@ -13,6 +13,7 @@
 
 #include "rhydb/common/aa_symbols.h"
 #include "rhydb/config/runtime_config.h"
+#include "rhydb/query_engine/catalog.h"
 #include "rhydb/query_engine/operators/map_node.h"
 #include "rhydb/query_engine/operators/project_node.h"
 #include "rhydb/query_engine/operators/query_node.h"
@@ -23,6 +24,7 @@
 #include "rhydb/storage/column/string_column.h"
 #include "rhydb/storage/table.h"
 
+using rhydb::query_engine::Catalog;
 using rhydb::query_engine::Planner;
 using rhydb::query_engine::saneql::QueryContext;
 namespace operators = rhydb::query_engine::operators;
@@ -92,7 +94,8 @@ tablesWithSequenceColumnFirst() {
 TEST(PlannerOptimize, bareCountOverSequenceFirstTableBecomesCountFilter) {
    auto tables = tablesWithSequenceColumnFirst();
    auto node = rhydb::query_engine::saneql::parseAndConvertToQueryTree(
-      "data.group(by:={}, aggs:={n := count()})", QueryContext{.tables = tables}
+      "data.group(by:={}, aggs:={n := count()})",
+      QueryContext{.catalog = Catalog::fromTables(tables)}
    );
 
    auto optimized = Planner::optimize(std::move(node), "test");
@@ -106,7 +109,8 @@ TEST(PlannerOptimize, bareCountOverSequenceFirstTableBecomesCountFilter) {
 TEST(PlannerOptimize, projectOrderByLimitDecompressesAfterTheLimit) {
    auto tables = tablesWithSequenceColumnFirst();
    auto node = rhydb::query_engine::saneql::parseAndConvertToQueryTree(
-      "data.filter(true).project({id, E}).order(by:={id}).limit(5)", QueryContext{.tables = tables}
+      "data.filter(true).project({id, E}).order(by:={id}).limit(5)",
+      QueryContext{.catalog = Catalog::fromTables(tables)}
    );
 
    auto optimized = Planner::optimize(std::move(node), "test");
@@ -122,7 +126,8 @@ TEST(PlannerOptimize, projectOrderByLimitDecompressesAfterTheLimit) {
 TEST(PlannerOptimize, projectLimitDecompressesAfterTheLimit) {
    auto tables = tablesWithSequenceColumnFirst();
    auto node = rhydb::query_engine::saneql::parseAndConvertToQueryTree(
-      "data.filter(true).project({id, E}).limit(5)", QueryContext{.tables = tables}
+      "data.filter(true).project({id, E}).limit(5)",
+      QueryContext{.catalog = Catalog::fromTables(tables)}
    );
 
    auto optimized = Planner::optimize(std::move(node), "test");

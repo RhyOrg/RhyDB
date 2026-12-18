@@ -3,6 +3,7 @@
 #include <expected>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <string>
 #include <variant>
 
@@ -94,5 +95,8 @@ class Table {
    template <typename Column>
    void validateColumnHasSize(const std::string& name, const Column& column) const;
 };
+
+/// The tables of a database, by name.
+using Tables = std::map<schema::TableName, std::shared_ptr<Table>>;
 
 }  // namespace rhydb::storage
