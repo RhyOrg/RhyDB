@@ -61,7 +61,8 @@ class LiteralCollectingVisitor : public arrow::ArrayVisitor {
    }
 
    arrow::Status Visit(const arrow::Int32Array& array) override {
-      return addAll<se::Int64Literal>(array, [&](int64_t row) { return array.Value(row); });
+      // An int32 literal, so that e.g. `map` assigns an int32 column as for a null value
+      return addAll<se::Int32Literal>(array, [&](int64_t row) { return array.Value(row); });
    }
 
    arrow::Status Visit(const arrow::Int64Array& array) override {

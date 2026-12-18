@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -358,17 +359,32 @@ std::shared_ptr<rhydb::Database> makeDatabase() {
    return database;
 }
 
+rhydb::query_engine::operators::QueryNodePtr queryTree(
+   const rhydb::Database& database,
+   const std::string& query
+) {
+   return rhydb::query_engine::saneql::parseAndConvertToQueryTree(
+      query,
+      rhydb::query_engine::saneql::QueryContext{
+         .catalog = rhydb::query_engine::Catalog::fromTables(database.tables),
+      }
+   );
+}
+
 nlohmann::json optimizedTree(const rhydb::Database& database, const std::string& query) {
-   return rhydb::query_engine::Planner::optimize(
-             rhydb::query_engine::saneql::parseAndConvertToQueryTree(
-                query,
-                rhydb::query_engine::saneql::QueryContext{
-                   .catalog = rhydb::query_engine::Catalog::fromTables(database.tables),
-                }
-             ),
-             "test"
-   )
-      ->toJson();
+   return rhydb::query_engine::Planner::optimize(queryTree(database, query), "test")->toJson();
+}
+
+rhydb::schema::DataTypePtr mapColumnType(
+   const rhydb::Database& database,
+   const std::string& query,
+   const std::string& column_name
+) {
+   const auto schema = queryTree(database, query)->getOutputSchema();
+   const auto found =
+      std::ranges::find_if(schema, [&](const auto& column) { return column.name == column_name; });
+   EXPECT_NE(found, schema.end()) << query;
+   return found == schema.end() ? nullptr : found->type;
 }
 
 }  // namespace
@@ -384,4 +400,20 @@ TEST(AggregateValueTree, isALiteralForTheSequenceIndexRewrite) {
    // Below the map decompressing the sequences
    EXPECT_EQ(with_aggregate["child"]["type"], "TableScan");
    EXPECT_EQ(with_aggregate["child"]["filter"], "And(segment1.at(1) <> 'A' & true)");
+}
+
+// The type of a mapped value does not depend on the data: max of an int32 column is an int32
+// whether it is a value or null
+TEST(AggregateValueTree, keepsTheColumnTypeWhetherNullOrNot) {
+   using rhydb::schema::DataType;
+   const auto database = makeDatabase();
+   EXPECT_EQ(
+      mapColumnType(*database, "data.map({m := data.aggregate(max(age))})", "m"), DataType::INT32
+   );
+   EXPECT_EQ(
+      mapColumnType(
+         *database, "data.map({m := data.filter(country = 'Italy').aggregate(max(age))})", "m"
+      ),
+      DataType::INT32
+   );
 }
