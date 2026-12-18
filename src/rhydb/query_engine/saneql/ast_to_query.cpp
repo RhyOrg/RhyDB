@@ -113,12 +113,19 @@ auto withDefinitionInErrors(const ast::Expression& ast, const Convert& convert) 
    if (ast.expanded_from.empty()) {
       return convert();
    }
+   // The nodes of the body take the location of the call (see expandFunctionDefinitions)
+   const auto context =
+      fmt::format("in {}(...) at {}: ", ast.expanded_from, ast.location.toString());
    try {
       return convert();
+   } catch (const UnknownColumnException& exception) {
+      // Keep the type, so that callers still see the column (see checkNotCorrelated)
+      const std::string_view message = exception.what();
+      if (message.starts_with(context)) {
+         throw;
+      }
+      throw UnknownColumnException(exception.columnName(), "{}{}", context, message);
    } catch (const IllegalQueryException& exception) {
-      // The nodes of the body take the location of the call (see expandFunctionDefinitions)
-      const auto context =
-         fmt::format("in {}(...) at {}: ", ast.expanded_from, ast.location.toString());
       const std::string_view message = exception.what();
       if (message.starts_with(context)) {
          throw;
@@ -127,18 +134,32 @@ auto withDefinitionInErrors(const ast::Expression& ast, const Convert& convert) 
    }
 }
 
+/// Returns the column `column_name` of `schema`. If `schema` has no such column, throws an
+/// UnknownColumnException with the message `fmt_str` formatted with `args`.
+template <typename... Args>
+const schema::ColumnIdentifier& findColumnOrThrow(
+   const std::vector<schema::ColumnIdentifier>& schema,
+   const std::string& column_name,
+   fmt::format_string<Args...> fmt_str,
+   Args&&... args
+) {
+   const auto found =
+      std::ranges::find_if(schema, [&](const auto& col) { return col.name == column_name; });
+   if (found == schema.end()) {
+      throw UnknownColumnException(column_name, fmt_str, std::forward<Args>(args)...);
+   }
+   return *found;
+}
+
 /// Resolves a column name against the input's output schema so that filter leaf
 /// expressions can carry the column's actual {name, type}.
 schema::ColumnIdentifier resolveColumn(
    const std::string& column_name,
    const std::vector<schema::ColumnIdentifier>& schema
 ) {
-   const auto found =
-      std::ranges::find_if(schema, [&](const auto& col) { return col.name == column_name; });
-   CHECK_RHYDB_QUERY(
-      found != schema.end(), "The database does not contain the column '{}'", column_name
+   return findColumnOrThrow(
+      schema, column_name, "The database does not contain the column '{}'", column_name
    );
-   return *found;
 }
 
 /// Builds a scalar Expression from a function call (e.g. `seq.at(3)`) appearing in
@@ -168,10 +189,9 @@ std::unique_ptr<ScalarExpression> convertScalarFunctionCall(
    // Validate that every referenced column actually exists, mirroring the check for
    // a bare column reference.
    for (const auto& referenced : expression->freeIUs()) {
-      const bool exists =
-         std::ranges::any_of(schema, [&](const auto& col) { return col.name == referenced.name; });
-      CHECK_RHYDB_QUERY(
-         exists,
+      (void)findColumnOrThrow(
+         schema,
+         referenced.name,
          "{} references unknown column '{}' at {}:{}",
          error_context,
          referenced.name,
@@ -208,16 +228,15 @@ std::unique_ptr<ScalarExpression> convertToScalarWithoutDefinition(
 
    if (std::holds_alternative<ast::Identifier>(value)) {
       const auto& name = std::get<ast::Identifier>(value).name;
-      auto found = std::ranges::find_if(schema, [&](const auto& col) { return col.name == name; });
-      CHECK_RHYDB_QUERY(
-         found != schema.end(),
+      return std::make_unique<scalar_expressions::FieldRef>(findColumnOrThrow(
+         schema,
+         name,
          "{} references unknown column '{}' at {}:{}",
          error_context,
          name,
          location.line,
          location.column
-      );
-      return std::make_unique<scalar_expressions::FieldRef>(*found);
+      ));
    }
    if (std::holds_alternative<ast::IntLiteral>(value)) {
       // Integer literals are width-agnostic: the value is kept as a full-range int64
@@ -1059,16 +1078,14 @@ ScalarExpressionPtr convertIdentifierToFilter(
    const ast::Expression& ast,
    const std::vector<schema::ColumnIdentifier>& schema
 ) {
-   auto found =
-      std::ranges::find_if(schema, [&](const auto& col) { return col.name == node.name; });
-   CHECK_RHYDB_QUERY(
-      found != schema.end(),
+   return std::make_unique<scalar_expressions::FieldRef>(findColumnOrThrow(
+      schema,
+      node.name,
       "filter references unknown column '{}' at {}:{}",
       node.name,
       ast.location.line,
       ast.location.column
-   );
-   return std::make_unique<scalar_expressions::FieldRef>(*found);
+   ));
 }
 
 /// A cast used directly as a predicate, e.g. `filter(flag::boolean)`; only casts to boolean are
@@ -1296,15 +1313,12 @@ operators::AggregateDefinition parseAggregateDefinition(
    std::optional<schema::ColumnIdentifier> source_column;
    if (!func.positional_arguments.empty()) {
       auto source_column_name = extractIdentifierName(*func.positional_arguments[0].value);
-      auto found = std::ranges::find_if(schema, [&](const auto& col) {
-         return col.name == source_column_name;
-      });
-      CHECK_RHYDB_QUERY(
-         found != schema.end(),
+      source_column = findColumnOrThrow(
+         schema,
+         source_column_name,
          "source column {} is not present in the input's output schema",
          source_column_name
       );
-      source_column = *found;
    }
    if (agg_func == operators::AggregateFunction::COUNT) {
       validateCountArguments(name, func);
@@ -1640,23 +1654,19 @@ operators::QueryNodePtr handleAggregate(const BoundArguments& args, const QueryC
 /// Rejects an error of an aggregate() subquery that stems from a column of the outer table, which
 /// the subquery cannot see: it is evaluated once, before the outer query runs.
 void checkNotCorrelated(
-   const IllegalQueryException& exception,
+   const UnknownColumnException& exception,
    const std::vector<schema::ColumnIdentifier>& outer_schema
 ) {
-   const std::string_view message = exception.what();
-   for (const auto& column : outer_schema) {
-      const bool is_unresolved_outer_column =
-         message.contains(fmt::format("unknown column '{}'", column.name)) ||
-         message.contains(fmt::format("source column {} is not present", column.name)) ||
-         message.contains(fmt::format("does not contain the column '{}'", column.name));
-      CHECK_RHYDB_QUERY(
-         !is_unresolved_outer_column,
-         "aggregate() cannot refer to '{}', a column of the outer table: only uncorrelated "
-         "subqueries are supported ({})",
-         column.name,
-         message
-      );
-   }
+   const bool is_outer_column = std::ranges::any_of(outer_schema, [&](const auto& column) {
+      return column.name == exception.columnName();
+   });
+   CHECK_RHYDB_QUERY(
+      !is_outer_column,
+      "aggregate() cannot refer to '{}', a column of the outer table: only uncorrelated "
+      "subqueries are supported ({})",
+      exception.columnName(),
+      exception.what()
+   );
 }
 
 /// `T.aggregate(agg)` as a value: the uncorrelated subquery is run while the query is converted,
@@ -1670,7 +1680,7 @@ ScalarExpressionPtr handleAggregateValue(
    operators::QueryNodePtr subquery;
    try {
       subquery = handleAggregate(args, context);
-   } catch (const IllegalQueryException& exception) {
+   } catch (const UnknownColumnException& exception) {
       checkNotCorrelated(exception, schema);
       throw;
    }
@@ -1690,14 +1700,10 @@ operators::QueryNodePtr handleProject(const BoundArguments& args, const QueryCon
    auto child_schema = child->getOutputSchema();
    std::vector<schema::ColumnIdentifier> fields;
    for (const auto& name : field_names) {
-      auto found =
-         std::ranges::find_if(child_schema, [&](const auto& col) { return col.name == name; });
-      CHECK_RHYDB_QUERY(
-         found != child_schema.end(),
-         "project field '{}' is not present in the input's output schema",
-         name
+      const auto& found = findColumnOrThrow(
+         child_schema, name, "project field '{}' is not present in the input's output schema", name
       );
-      fields.emplace_back(name, found->type);
+      fields.emplace_back(name, found.type);
    }
    return std::make_unique<operators::ProjectNode>(std::move(child), std::move(fields));
 }
@@ -1712,10 +1718,9 @@ operators::QueryNodePtr handleProjectout(const BoundArguments& args, const Query
    auto child = convertExpression(args.at("input"), context);
    auto child_schema = child->getOutputSchema();
    for (const auto& name : remove_names) {
-      auto found =
-         std::ranges::find_if(child_schema, [&](const auto& col) { return col.name == name; });
-      CHECK_RHYDB_QUERY(
-         found != child_schema.end(),
+      (void)findColumnOrThrow(
+         child_schema,
+         name,
          "projectout field '{}' is not present in the input's output schema",
          name
       );
