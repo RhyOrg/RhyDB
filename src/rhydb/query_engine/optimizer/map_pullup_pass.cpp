@@ -13,6 +13,7 @@
 #include "rhydb/query_engine/operators/map_node.h"
 #include "rhydb/query_engine/operators/order_by_node.h"
 #include "rhydb/query_engine/operators/project_node.h"
+#include "rhydb/query_engine/scalar_expressions/arithmetic.h"
 #include "rhydb/query_engine/scalar_expressions/at.h"
 #include "rhydb/query_engine/scalar_expressions/bitwise_xor.h"
 #include "rhydb/query_engine/scalar_expressions/cast.h"
@@ -28,6 +29,7 @@ namespace rhydb::query_engine::optimizer {
 
 namespace {
 
+using scalar_expressions::Arithmetic;
 using scalar_expressions::At;
 using scalar_expressions::BitwiseXor;
 using scalar_expressions::Cast;
@@ -100,6 +102,17 @@ std::unique_ptr<ScalarExpression> substituteColumns(
       }
       case Kind::BITWISE_XOR:
          return substituteBinaryOperands(static_cast<const BitwiseXor&>(expression), produced);
+      case Kind::ARITHMETIC: {
+         const auto& arithmetic = static_cast<const Arithmetic&>(expression);
+         auto left = substituteColumns(*arithmetic.left, produced);
+         auto right = substituteColumns(*arithmetic.right, produced);
+         if (left == nullptr || right == nullptr) {
+            return nullptr;
+         }
+         return std::make_unique<Arithmetic>(
+            arithmetic.operation, std::move(left), std::move(right)
+         );
+      }
       case Kind::CAST: {
          const auto& cast = static_cast<const Cast&>(expression);
          auto input = substituteColumns(*cast.input, produced);

@@ -406,6 +406,9 @@ Token Lexer::nextToken() {
       case '-':
          advanceByte();
          return makeToken(TokenType::MINUS, start);
+      case '+':
+         advanceByte();
+         return makeToken(TokenType::PLUS, start);
       default:
          if (!isAsciiByte(current)) {
             // Throws for invalid UTF-8; otherwise the character is valid but not allowed here.

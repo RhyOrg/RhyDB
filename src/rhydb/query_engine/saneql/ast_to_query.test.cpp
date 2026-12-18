@@ -1012,6 +1012,185 @@ TEST(AstToQueryMap, bitwiseXorOfBareNullThrows) {
    );
 }
 
+rhydb::schema::DataTypePtr sumType(const std::string& expression) {
+   const auto tables = makeTablesWithDefault();
+   const auto query_tree =
+      parseAndConvertToQueryTree("data.map({r := " + expression + "})", tables);
+   const auto output_schema = query_tree->getOutputSchema();
+   const auto found =
+      std::ranges::find_if(output_schema, [](const auto& col) { return col.name == "r"; });
+   EXPECT_NE(found, output_schema.end());
+   return found != output_schema.end() ? found->type : nullptr;
+}
+
+void expectSumThrows(const std::string& expression, const std::string& message) {
+   const auto tables = makeTablesWithDefault();
+   EXPECT_THAT(
+      [&]() { (void)parseAndConvertToQueryTree("data.map({r := " + expression + "})", tables); },
+      ThrowsMessage<IllegalQueryException>(::testing::HasSubstr(message))
+   );
+}
+
+TEST(AstToQueryMap, sumOfTwoInt32IsInt32) {
+   EXPECT_EQ(sumType("id::int32 + id::int32"), rhydb::schema::DataType::INT32);
+}
+
+TEST(AstToQueryMap, sumOfTwoInt64IsInt64) {
+   EXPECT_EQ(sumType("id::int64 + id::int64"), rhydb::schema::DataType::INT64);
+}
+
+TEST(AstToQueryMap, sumOfTwoFloatsIsFloat) {
+   EXPECT_EQ(sumType("id::float + id::float"), rhydb::schema::DataType::FLOAT);
+}
+
+TEST(AstToQueryMap, integerLiteralTakesTheTypeOfTheOtherOperand) {
+   EXPECT_EQ(sumType("id::int32 + 1"), rhydb::schema::DataType::INT32);
+   EXPECT_EQ(sumType("1 + id::int32"), rhydb::schema::DataType::INT32);
+   EXPECT_EQ(sumType("id::int64 + 1"), rhydb::schema::DataType::INT64);
+   EXPECT_EQ(sumType("1 + id::int64"), rhydb::schema::DataType::INT64);
+   EXPECT_EQ(sumType("id::float + 1"), rhydb::schema::DataType::FLOAT);
+   EXPECT_EQ(sumType("1 + id::float"), rhydb::schema::DataType::FLOAT);
+}
+
+TEST(AstToQueryMap, sumOfLiteralsHasTheTypeOfTheLiterals) {
+   EXPECT_EQ(sumType("1 + 2"), rhydb::schema::DataType::INT64);
+   EXPECT_EQ(sumType("1.5 + 2.5"), rhydb::schema::DataType::FLOAT);
+   EXPECT_EQ(sumType("1 + 2.5"), rhydb::schema::DataType::FLOAT);
+   EXPECT_EQ(sumType("1::int32 + 2"), rhydb::schema::DataType::INT32);
+}
+
+TEST(AstToQueryMap, sumOfTypedNullKeepsTheType) {
+   EXPECT_EQ(sumType("null::int32 + id::int32"), rhydb::schema::DataType::INT32);
+   EXPECT_EQ(sumType("id::float + null::float"), rhydb::schema::DataType::FLOAT);
+}
+
+TEST(AstToQueryMap, sumAcceptsAllSyntaxes) {
+   EXPECT_EQ(sumType("id::int32 + id::int32"), sumType("\"+\"(id::int32, id::int32)"));
+   EXPECT_EQ(sumType("id::int32 + id::int32"), sumType("id::int32.\"+\"(id::int32)"));
+}
+
+TEST(AstToQueryMap, sumChainKeepsTheType) {
+   EXPECT_EQ(sumType("id::int32 + 1 + id::int32 + 2"), rhydb::schema::DataType::INT32);
+}
+
+TEST(AstToQueryMap, sumOfDifferentTypesThrows) {
+   expectSumThrows(
+      "id::int32 + id::int64",
+      "'+': the operands must have the same type, but id::int32 is of type INT32 and id::int64 is "
+      "of type INT64; cast one of them, e.g. (id::int32)::int64"
+   );
+   expectSumThrows(
+      "id::int64 + id::int32",
+      "'+': the operands must have the same type, but id::int64 is of type INT64 and id::int32 is "
+      "of type INT32; cast one of them, e.g. (id::int32)::int64"
+   );
+   expectSumThrows(
+      "id::int32 + id::float",
+      "'+': the operands must have the same type, but id::int32 is of type INT32 and id::float is "
+      "of type FLOAT; cast one of them, e.g. (id::int32)::float"
+   );
+   expectSumThrows(
+      "id::float + id::int64",
+      "'+': the operands must have the same type, but id::float is of type FLOAT and id::int64 is "
+      "of type INT64; cast one of them, e.g. (id::int64)::float"
+   );
+}
+
+TEST(AstToQueryMap, sumOfDifferentTypedLiteralsThrows) {
+   expectSumThrows(
+      "1::int32 + 1.5",
+      "'+': the operands must have the same type, but 1::int32 is of type INT32 and 1.5 is of "
+      "type FLOAT"
+   );
+}
+
+TEST(AstToQueryMap, castIntegerLiteralKeepsItsTypeInASum) {
+   expectSumThrows(
+      "1::int64 + 2::int32",
+      "'+': the operands must have the same type, but 1::int64 is of type INT64 and 2::int32 is of "
+      "type INT32; cast one of them, e.g. (2::int32)::int64"
+   );
+   expectSumThrows(
+      "2::int32 + 1::int64",
+      "'+': the operands must have the same type, but 2::int32 is of type INT32 and 1::int64 is of "
+      "type INT64; cast one of them, e.g. (2::int32)::int64"
+   );
+   expectSumThrows(
+      "id::int32 + 1::int64",
+      "'+': the operands must have the same type, but id::int32 is of type INT32 and 1::int64 is "
+      "of type INT64"
+   );
+   expectSumThrows(
+      "-1::int64 + id::float",
+      "'+': the operands must have the same type, but -1::int64 is of type INT64 and id::float is "
+      "of type FLOAT"
+   );
+   EXPECT_EQ(sumType("1::int64 + 2"), rhydb::schema::DataType::INT64);
+   EXPECT_EQ(sumType("-1 + id::int32"), rhydb::schema::DataType::INT32);
+}
+
+TEST(AstToQueryMap, sumOfStringsThrowsWithAHintAtConcat) {
+   expectSumThrows(
+      "id + 'x'",
+      "'+': the left operand id must be an int32, int64 or float, but is of type STRING; use "
+      "concat() to concatenate strings"
+   );
+   expectSumThrows(
+      "1 + id",
+      "'+': the right operand id must be an int32, int64 or float, but is of type STRING; use "
+      "concat() to concatenate strings"
+   );
+}
+
+TEST(AstToQueryMap, sumOfDateThrows) {
+   expectSumThrows(
+      "date + 1",
+      "'+': the left operand date must be an int32, int64 or float, but is of type DATE32"
+   );
+}
+
+TEST(AstToQueryMap, sumOfBooleanThrows) {
+   expectSumThrows(
+      "true + 1", "'+': the left operand true must be an int32, int64 or float, but is of type BOOL"
+   );
+   expectSumThrows(
+      "1 + id::boolean",
+      "'+': the right operand id::boolean must be an int32, int64 or float, but is of type BOOL"
+   );
+}
+
+TEST(AstToQueryMap, sumOfLiteralThatDoesNotFitThrows) {
+   expectSumThrows("id::int32 + 3000000000", "'+': cannot cast 3000000000 from INT64 to INT32");
+   expectSumThrows("3000000000 + id::int32", "'+': cannot cast 3000000000 from INT64 to INT32");
+}
+
+TEST(AstToQueryMap, sumOfBareNullThrows) {
+   expectSumThrows("id::int32 + null", "'+' right operand must be a literal value");
+   expectSumThrows("null + id::int32", "'+' left operand must be a literal value");
+}
+
+TEST(AstToQueryMap, sumOfUnknownColumnThrows) {
+   expectSumThrows("nope + 1", "'+' left operand references unknown column 'nope'");
+   expectSumThrows("1 + nope", "'+' right operand references unknown column 'nope'");
+}
+
+TEST(AstToQueryMap, sumWithoutRightArgumentThrows) {
+   expectSumThrows("\"+\"(1)", "+() requires argument 'right'");
+}
+
+TEST(AstToQueryMap, sumWithThreeArgumentsThrows) {
+   expectSumThrows("\"+\"(1, 2, 3)", "+() received too many positional arguments");
+}
+
+TEST(AstToQueryFilter, sumRejectedAsFilterPredicate) {
+   EXPECT_THAT(
+      []() { (void)parseFilter("a + 1", {{.name = "a", .type = rhydb::schema::DataType::INT32}}); },
+      ThrowsMessage<IllegalQueryException>(::testing::HasSubstr(
+         "scalar function '+' produces a INT32 value and cannot be used as a filter predicate"
+      ))
+   );
+}
+
 TEST(AstToQueryFilter, bitwiseXorRejectedAsFilterPredicate) {
    EXPECT_THAT(
       []() {

@@ -16,6 +16,7 @@
 #include "rhydb/query_engine/operators/project_node.h"
 #include "rhydb/query_engine/operators/table_scan_node.h"
 #include "rhydb/query_engine/order_by_field.h"
+#include "rhydb/query_engine/scalar_expressions/arithmetic.h"
 #include "rhydb/query_engine/scalar_expressions/at.h"
 #include "rhydb/query_engine/scalar_expressions/bitwise_xor.h"
 #include "rhydb/query_engine/scalar_expressions/coalesce.h"
@@ -326,6 +327,44 @@ TEST(MapPullupPass, mergesBitwiseXorOverMappedColumnIntoOneMap) {
    ASSERT_NE(bitwise_xor, nullptr);
    EXPECT_TRUE(scalar_expressions::isA<scalar_expressions::Int64Literal>(bitwise_xor->left.get()));
    EXPECT_TRUE(scalar_expressions::isA<scalar_expressions::Int64Literal>(bitwise_xor->right.get()));
+}
+
+// --- An `Arithmetic` in the upper map is merged too: both sides are substituted, so the lower
+// column `x := 3` is inlined as the literal and the operation is kept. ---
+
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST(MapPullupPass, mergesArithmeticOverMappedColumnIntoOneMap) {
+   std::vector<operators::MapNode::Assignment> upper_assignments;
+   upper_assignments.push_back({
+      .output_column = {.name = "r", .type = DataType::INT64},
+      .expression = std::make_unique<scalar_expressions::Arithmetic>(
+         scalar_expressions::Arithmetic::Operation::ADD,
+         std::make_unique<scalar_expressions::FieldRef>(
+            ColumnIdentifier{.name = "x", .type = DataType::INT64}
+         ),
+         std::make_unique<scalar_expressions::Int64Literal>(1)
+      ),
+   });
+   auto upper_map =
+      std::make_unique<operators::MapNode>(makeMap(makeScan()), std::move(upper_assignments));
+
+   auto result = MapPullupPass::run(std::move(upper_map));
+
+   ASSERT_EQ(result->kind(), operators::NodeKind::MAP);
+   auto* merged = dynamic_cast<operators::MapNode*>(result.get());
+   EXPECT_EQ(merged->child->kind(), operators::NodeKind::TABLE_SCAN);
+
+   const auto sum_assignment =
+      std::ranges::find_if(merged->assignments, [](const auto& assignment) {
+         return assignment.output_column.name == "r";
+      });
+   ASSERT_NE(sum_assignment, merged->assignments.end());
+   const auto* arithmetic =
+      scalar_expressions::dynCast<scalar_expressions::Arithmetic>(sum_assignment->expression.get());
+   ASSERT_NE(arithmetic, nullptr);
+   EXPECT_EQ(arithmetic->operation, scalar_expressions::Arithmetic::Operation::ADD);
+   EXPECT_TRUE(scalar_expressions::isA<scalar_expressions::Int64Literal>(arithmetic->left.get()));
+   EXPECT_TRUE(scalar_expressions::isA<scalar_expressions::Int64Literal>(arithmetic->right.get()));
 }
 
 // --- A `coalesce` in the upper map is merged too: its left side is substituted with the lower

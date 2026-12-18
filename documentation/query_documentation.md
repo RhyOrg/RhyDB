@@ -109,6 +109,36 @@ date <= '2021-12-31'::date
 !qc_value.isNull()
 ```
 
+### Arithmetic Operators
+
+| Operator | Meaning | Function form |
+|----------|---------|---------------|
+| `a + b`  | sum     | `"+"(a, b)`   |
+
+Notes:
+- Both operands must be an `int32`, an `int64` or a `float` and have the same type, which is also the
+  type of the result.
+- An integer literal takes the type of the other operand if that is an `int32` or a `float`.
+- If either operand is `null`, the result is `null`.
+- `+` binds tighter than the comparison operators and looser than `.`, `[]` and `::`, and is
+  left-associative: `a + b > c` is `(a + b) > c`, `a + b::int64` is `a + (b::int64)` and
+  `a + b + c` is `(a + b) + c`. Each `+` of a chain adds one level to the
+  [nesting](#nesting-limit) of the expression.
+- `"+"(a, b)` and `a."+"(b)` are the same as `a + b`.
+
+Limitation:
+- A sum cannot be used in a `filter()` that is applied directly to a table, e.g.
+  `data.filter(age + 1 > 30)`. Compute the value first:
+  `data.map({next_age := age + 1}).filter(next_age > 30)`.
+
+Examples:
+```
+data.map({next_age := age + 1})
+data.map({total := a + b + c})
+data.map({wide := small_column::int64 + big_column})
+data.map({sum := a + b}).filter(sum > 3)
+```
+
 ### Type Casts
 
 `expr::type` converts a value to another type, e.g. `age::float` or `'2021-03-15'::date`. It

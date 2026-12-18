@@ -85,6 +85,11 @@ std::string logicalOpToString(LogicalOp op) {
    RHYDB_UNREACHABLE();
 }
 
+bool isAddition(const FunctionCall& call) {
+   return call.function_name == ADDITION_FUNCTION && call.positional_arguments.size() == 2 &&
+          call.named_arguments.empty();
+}
+
 namespace {
 
 struct ExprToString {
@@ -190,6 +195,8 @@ enum class Precedence : uint8_t {
    AND,
    NOT,
    COMPARISON,
+   /// `a + b`, see isAddition
+   ADDITIVE,
    /// Literals (also negative numbers), names, calls, casts, sets and records
    PRIMARY,
 };
@@ -204,6 +211,12 @@ Precedence precedenceOf(const Expression& expression) {
    if (std::holds_alternative<BinaryExpr>(expression.value)) {
       return Precedence::COMPARISON;
    }
+   if (
+      const auto* call = std::get_if<FunctionCall>(&expression.value);
+      call != nullptr && isAddition(*call)
+   ) {
+      return Precedence::ADDITIVE;
+   }
    return Precedence::PRIMARY;
 }
 
@@ -212,8 +225,9 @@ Precedence precedenceOf(const Expression& expression) {
 /// sets, records and the expressions that would need parentheses.
 bool isMethodReceiver(const Expression& expression) {
    return std::holds_alternative<Identifier>(expression.value) ||
-          std::holds_alternative<FunctionCall>(expression.value) ||
-          std::holds_alternative<TypeCast>(expression.value);
+          std::holds_alternative<TypeCast>(expression.value) ||
+          (std::holds_alternative<FunctionCall>(expression.value) &&
+           precedenceOf(expression) == Precedence::PRIMARY);
 }
 
 std::string printFloat(double value) {
@@ -256,12 +270,12 @@ struct ExprToSource {
 
    // NOLINTNEXTLINE(misc-no-recursion)
    std::string operator()(const BinaryExpr& expression) const {
-      // Comparisons do not chain, so both operands must be primary expressions
+      // Comparisons do not chain, so both operands must bind tighter than a comparison
       return fmt::format(
          "{} {} {}",
-         operandToSource(*expression.left, Precedence::PRIMARY),
+         operandToSource(*expression.left, Precedence::ADDITIVE),
          binaryOpToString(expression.op),
-         operandToSource(*expression.right, Precedence::PRIMARY)
+         operandToSource(*expression.right, Precedence::ADDITIVE)
       );
    }
 
@@ -286,6 +300,14 @@ struct ExprToSource {
 
    // NOLINTNEXTLINE(misc-no-recursion)
    std::string operator()(const FunctionCall& call) const {
+      if (isAddition(call)) {
+         // Addition is left-associative, so only a nested addition on the right needs parentheses
+         return fmt::format(
+            "{} + {}",
+            operandToSource(*call.positional_arguments[0].value, Precedence::ADDITIVE),
+            operandToSource(*call.positional_arguments[1].value, Precedence::PRIMARY)
+         );
+      }
       const bool is_method_call = !call.positional_arguments.empty() &&
                                   isMethodReceiver(*call.positional_arguments.front().value);
       std::vector<std::string> arguments;

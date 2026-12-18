@@ -83,6 +83,7 @@ class Parser {
    [[nodiscard]] ast::ExpressionPtr parseNotExpr();
    [[nodiscard]] std::optional<ast::BinaryOp> tryParseBinaryOp();
    [[nodiscard]] ast::ExpressionPtr parseComparisonExpr();
+   [[nodiscard]] ast::ExpressionPtr parseAdditiveExpr();
    [[nodiscard]] ast::ExpressionPtr parsePostfixExpr();
    [[nodiscard]] ast::ExpressionPtr parsePrimaryExpr();
    [[nodiscard]] ast::ExpressionPtr parseUnaryMinus();
