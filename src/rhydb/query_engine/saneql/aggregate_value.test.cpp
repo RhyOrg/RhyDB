@@ -257,6 +257,42 @@ const QueryTestScenario CORRELATED_INNER_FILTER = {
       "at 1:46)",
 };
 
+const QueryTestScenario CORRELATED_IN_ARGUMENT = {
+   .name = "CORRELATED_IN_ARGUMENT",
+   .query = "data.filter(age > table({{a:=1}}).filter(age.in({1})).aggregate(max(a)))",
+   .expected_error_message =
+      "aggregate() cannot refer to 'age', a column of the outer table: only uncorrelated "
+      "subqueries are supported (The database does not contain the column 'age')",
+};
+
+const QueryTestScenario CORRELATED_PROJECT = {
+   .name = "CORRELATED_PROJECT",
+   .query = "data.filter(age > table({{a:=1}}).project({age}).aggregate(max(age)))",
+   .expected_error_message =
+      "aggregate() cannot refer to 'age', a column of the outer table: only uncorrelated "
+      "subqueries are supported (project field 'age' is not present in the input's output schema)",
+};
+
+// A column that the subquery does not have and the outer table does not have either is the usual
+// error
+const QueryTestScenario UNKNOWN_COLUMN_IN_SUBQUERY = {
+   .name = "UNKNOWN_COLUMN_IN_SUBQUERY",
+   .query = "data.filter(age > data.aggregate(max(nope)))",
+   .expected_error_message = "source column nope is not present in the input's output schema",
+};
+
+// The error keeps naming the definition whose body it stems from
+const QueryTestScenario CORRELATED_IN_DEFINITION = {
+   .name = "CORRELATED_IN_DEFINITION",
+   .query =
+      "let other := table({{a:=1}}).filter(a < age),\n"
+      "data.filter(age > other.aggregate(max(a)))",
+   .expected_error_message =
+      "aggregate() cannot refer to 'age', a column of the outer table: only uncorrelated "
+      "subqueries are supported (in other(...) at 2:19: the right side of a comparison references "
+      "unknown column 'age' at 2:19)",
+};
+
 }  // namespace
 
 QUERY_TEST(
@@ -282,7 +318,11 @@ QUERY_TEST(
       NON_AGGREGATE_ARGUMENT,
       NON_AGGREGATE_FUNCTION,
       CORRELATED_AGGREGATE_ARGUMENT,
-      CORRELATED_INNER_FILTER
+      CORRELATED_INNER_FILTER,
+      CORRELATED_IN_ARGUMENT,
+      CORRELATED_PROJECT,
+      UNKNOWN_COLUMN_IN_SUBQUERY,
+      CORRELATED_IN_DEFINITION
    )
 );
 
