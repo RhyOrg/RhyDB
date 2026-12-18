@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <vector>
@@ -38,6 +39,10 @@ class BitwiseXor : public ScalarExpression {
 
    [[nodiscard]] std::unique_ptr<ScalarExpression> clone() const override {
       return std::make_unique<BitwiseXor>(left->clone(), right->clone());
+   }
+
+   [[nodiscard]] size_t nodeCount() const override {
+      return 1 + left->nodeCount() + right->nodeCount();
    }
 
    [[nodiscard]] std::unique_ptr<filter::operators::Operator> compile(
