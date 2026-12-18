@@ -9,6 +9,14 @@
 
 namespace rhydb::query_engine::saneql {
 
+/// Whether `word` is a keyword. The lexer never reads a keyword as an identifier, so a name
+/// spelled like one has to be quoted.
+[[nodiscard]] bool isKeyword(std::string_view word);
+
+/// Whether the lexer reads `name` as a single identifier token, so it needs no quotes: an ASCII
+/// letter or `_`, followed by ASCII letters, digits and `_`, and not a keyword.
+[[nodiscard]] bool isPlainIdentifier(std::string_view name);
+
 class Lexer {
    std::string_view input;
    size_t position = 0;
