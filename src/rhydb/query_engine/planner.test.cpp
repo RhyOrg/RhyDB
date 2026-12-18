@@ -163,7 +163,8 @@ tablesWithTwoStringColumns() {
 TEST(PlannerOptimize, orderByProjectLimitBecomesTopK) {
    auto tables = tablesWithTwoStringColumns();
    auto node = rhydb::query_engine::saneql::parseAndConvertToQueryTree(
-      "data.order(by:={country}).project({id}).limit(5)", QueryContext{.tables = tables}
+      "data.order(by:={country}).project({id}).limit(5)",
+      QueryContext{.catalog = Catalog::fromTables(tables)}
    );
 
    auto optimized = Planner::optimize(std::move(node), "test");
