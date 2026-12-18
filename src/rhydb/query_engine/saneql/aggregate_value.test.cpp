@@ -255,33 +255,32 @@ const QueryTestScenario CORRELATED_AGGREGATE_ARGUMENT = {
    .name = "CORRELATED_AGGREGATE_ARGUMENT",
    .query = "data.filter(age > table({{a:=1}}).aggregate(max(age)))",
    .expected_error_message =
-      "aggregate() cannot refer to 'age', a column of the outer table: only uncorrelated "
-      "subqueries are supported (source column age is not present in the input's output schema)",
+      "source column age is not present in the input's output schema; aggregate() cannot refer "
+      "to 'age', a column of the outer table: only uncorrelated subqueries are supported",
 };
 
 const QueryTestScenario CORRELATED_INNER_FILTER = {
    .name = "CORRELATED_INNER_FILTER",
    .query = "data.filter(age > table({{a:=1}}).filter(a < age).aggregate(max(a)))",
    .expected_error_message =
-      "aggregate() cannot refer to 'age', a column of the outer table: only uncorrelated "
-      "subqueries are supported (the right side of a comparison references unknown column 'age' "
-      "at 1:46)",
+      "the right side of a comparison references unknown column 'age' at 1:46; aggregate() cannot "
+      "refer to 'age', a column of the outer table: only uncorrelated subqueries are supported",
 };
 
 const QueryTestScenario CORRELATED_IN_ARGUMENT = {
    .name = "CORRELATED_IN_ARGUMENT",
    .query = "data.filter(age > table({{a:=1}}).filter(age.in({1})).aggregate(max(a)))",
    .expected_error_message =
-      "aggregate() cannot refer to 'age', a column of the outer table: only uncorrelated "
-      "subqueries are supported (The database does not contain the column 'age')",
+      "The database does not contain the column 'age'; aggregate() cannot refer to 'age', a "
+      "column of the outer table: only uncorrelated subqueries are supported",
 };
 
 const QueryTestScenario CORRELATED_PROJECT = {
    .name = "CORRELATED_PROJECT",
    .query = "data.filter(age > table({{a:=1}}).project({age}).aggregate(max(age)))",
    .expected_error_message =
-      "aggregate() cannot refer to 'age', a column of the outer table: only uncorrelated "
-      "subqueries are supported (project field 'age' is not present in the input's output schema)",
+      "project field 'age' is not present in the input's output schema; aggregate() cannot refer "
+      "to 'age', a column of the outer table: only uncorrelated subqueries are supported",
 };
 
 // A column that the subquery does not have and the outer table does not have either is the usual
@@ -299,9 +298,21 @@ const QueryTestScenario CORRELATED_IN_DEFINITION = {
       "let other := table({{a:=1}}).filter(a < age),\n"
       "data.filter(age > other.aggregate(max(a)))",
    .expected_error_message =
-      "aggregate() cannot refer to 'age', a column of the outer table: only uncorrelated "
-      "subqueries are supported (in other(...) at 2:19: the right side of a comparison references "
-      "unknown column 'age' at 2:19)",
+      "in other(...) at 2:19: the right side of a comparison references unknown column 'age' at "
+      "2:19; aggregate() cannot refer to 'age', a column of the outer table: only uncorrelated "
+      "subqueries are supported",
+};
+
+// The aggregate() itself is in the body of a definition, which the error names once
+const QueryTestScenario CORRELATED_AGGREGATE_IN_DEFINITION = {
+   .name = "CORRELATED_AGGREGATE_IN_DEFINITION",
+   .query =
+      "let m := table({{a:=1}}).filter(a < age).aggregate(max(a)),\n"
+      "data.filter(age > m)",
+   .expected_error_message =
+      "in m(...) at 2:19: the right side of a comparison references unknown column 'age' at "
+      "2:19; aggregate() cannot refer to 'age', a column of the outer table: only uncorrelated "
+      "subqueries are supported",
 };
 
 // between() infers its type from the written bounds, so it does not accept aggregate() yet. Expect
@@ -345,6 +356,7 @@ QUERY_TEST(
       CORRELATED_PROJECT,
       UNKNOWN_COLUMN_IN_SUBQUERY,
       CORRELATED_IN_DEFINITION,
+      CORRELATED_AGGREGATE_IN_DEFINITION,
       BETWEEN_NOT_SUPPORTED_YET
    )
 );

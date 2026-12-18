@@ -1647,7 +1647,9 @@ operators::QueryNodePtr handleAggregate(const BoundArguments& args, const QueryC
 }
 
 /// Rejects an error of an aggregate() subquery that stems from a column of the outer table, which
-/// the subquery cannot see: it is evaluated once, before the outer query runs.
+/// the subquery cannot see: it is evaluated once, before the outer query runs. The message starts
+/// with that of `exception`, so that a definition named there is not named again (see
+/// withDefinitionInErrors).
 void checkNotCorrelated(
    const UnknownColumnException& exception,
    const std::vector<schema::ColumnIdentifier>& outer_schema
@@ -1657,10 +1659,10 @@ void checkNotCorrelated(
    });
    CHECK_RHYDB_QUERY(
       !is_outer_column,
-      "aggregate() cannot refer to '{}', a column of the outer table: only uncorrelated "
-      "subqueries are supported ({})",
-      exception.columnName(),
-      exception.what()
+      "{}; aggregate() cannot refer to '{}', a column of the outer table: only uncorrelated "
+      "subqueries are supported",
+      exception.what(),
+      exception.columnName()
    );
 }
 
