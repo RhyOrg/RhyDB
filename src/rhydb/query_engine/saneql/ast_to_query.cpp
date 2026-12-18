@@ -84,6 +84,7 @@
 using rhydb::AminoAcid;
 using rhydb::Nucleotide;
 using rhydb::query_engine::filter::operators::Comparator;
+using rhydb::query_engine::operators::AggregateNode;
 using rhydb::query_engine::saneql::ast::BinaryOp;
 using rhydb::query_engine::saneql::ast::TypeCast;
 using rhydb::query_engine::scalar_expressions::castConstant;
@@ -1625,7 +1626,7 @@ operators::QueryNodePtr handleGroupBy(const BoundArguments& args, const QueryCon
       child =
          std::make_unique<operators::MapNode>(std::move(child), std::move(group_by_assignments));
    }
-   return std::make_unique<operators::AggregateNode>(
+   return std::make_unique<AggregateNode>(
       std::move(child), std::move(group_by_fields), std::move(aggregates)
    );
 }
@@ -1644,10 +1645,10 @@ operators::QueryNodePtr handleAggregate(const BoundArguments& args, const QueryC
    auto child = convertExpression(args.at("input"), context);
    auto definition =
       parseAggregateDefinition(groupByColumnName(aggregate), aggregate, child->getOutputSchema());
-   return std::make_unique<operators::AggregateNode>(
+   return std::make_unique<AggregateNode>(
       std::move(child),
       std::vector<schema::ColumnIdentifier>{},
-      std::vector<operators::AggregateDefinition>{std::move(definition)}
+      std::vector{std::move(definition)}
    );
 }
 
