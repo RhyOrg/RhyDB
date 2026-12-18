@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -16,13 +15,10 @@
 #include <arrow/compute/ordering.h>
 #include <arrow/util/async_generator_fwd.h>
 #include <fmt/format.h>
-#include <fmt/ranges.h>
 #include <nlohmann/json.hpp>
 
-#include "rhydb/common/panic.h"
 #include "rhydb/query_engine/exec_node/arrow_util.h"
 #include "rhydb/query_engine/exec_node/stop_forwarding_node.h"
-#include "rhydb/query_engine/illegal_query_exception.h"
 #include "rhydb/schema/database_schema.h"
 #include "rhydb/storage/table.h"
 
