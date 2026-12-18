@@ -36,6 +36,7 @@ class ScalarExpression {
       ISO_WEEK,
       HASH,
       BITWISE_XOR,
+      ARITHMETIC,
       CAST,
       N_OF,
       NEGATION,
