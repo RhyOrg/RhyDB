@@ -332,6 +332,7 @@ TEST(MapPullupPass, mergesBitwiseXorOverMappedColumnIntoOneMap) {
 // --- An `Arithmetic` in the upper map is merged too: both sides are substituted, so the lower
 // column `x := 3` is inlined as the literal and the operation is kept. ---
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST(MapPullupPass, mergesArithmeticOverMappedColumnIntoOneMap) {
    std::vector<operators::MapNode::Assignment> upper_assignments;
    upper_assignments.push_back({

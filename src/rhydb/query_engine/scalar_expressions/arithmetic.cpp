@@ -22,6 +22,8 @@ namespace {
 /// The checked variant of the Arrow function fails the execution on an integer overflow instead of
 /// wrapping around
 const char* arrowFunctionName(Arithmetic::Operation operation) {
+   // A switch makes the compiler flag every operation added later that is missing here
+   // NOLINTNEXTLINE(readability-trivial-switch)
    switch (operation) {
       case Arithmetic::Operation::ADD:
          return "add_checked";
@@ -32,6 +34,7 @@ const char* arrowFunctionName(Arithmetic::Operation operation) {
 }  // namespace
 
 std::string_view Arithmetic::operationSymbol(Operation operation) {
+   // NOLINTNEXTLINE(readability-trivial-switch)
    switch (operation) {
       case Operation::ADD:
          return "+";
