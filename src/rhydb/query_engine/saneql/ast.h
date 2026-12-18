@@ -156,10 +156,18 @@ struct Expression {
    /// except that the operands of comparisons and casts are parenthesized unless they are primary
    /// expressions. Parentheses count toward the parser's nesting limit, so `!` adds none around
    /// a negation or comparison. Names are quoted where needed and floats are printed as floats.
+   /// Arithmetic operators are printed as infix operators, e.g. `a + b`.
    ///
    /// Throws an IllegalQueryException for a float literal that is infinite or NaN.
    [[nodiscard]] std::string toSource() const;
 };
+
+/// The name of the function that the parser reads `a + b` as, i.e. `a + b` is the call `"+"(a, b)`
+inline constexpr std::string_view ADDITION_FUNCTION = "+";
+
+/// Whether `call` is what the parser reads `a + b` as: a call of ADDITION_FUNCTION with exactly two
+/// positional and no named arguments
+[[nodiscard]] bool isAddition(const FunctionCall& call);
 
 /// The type of a parameter of a definition, which determines what an argument may be and how it is
 /// substituted. These are SaneQL's parameter types.

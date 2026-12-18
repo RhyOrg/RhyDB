@@ -353,6 +353,74 @@ TEST(AstToSource, printsLogicalExpressionsWithMinimalParentheses) {
    EXPECT_EQ(printQuery("f(x:=(a && b))"), "f(x := a && b)");
 }
 
+TEST(AstToSource, printsAdditionsAsInfix) {
+   EXPECT_EQ(printQuery("a+b"), "a + b");
+   EXPECT_EQ(printQuery("\"+\"(a, b)"), "a + b");
+   EXPECT_EQ(printQuery("a.\"+\"(b)"), "a + b");
+   EXPECT_EQ(printQuery("1 + 2"), "1 + 2");
+   EXPECT_EQ(printQuery("a + -1"), "a + -1");
+   EXPECT_EQ(printQuery("-1.5 + a"), "-1.5 + a");
+   EXPECT_EQ(printQuery("'x' + null"), "'x' + null");
+}
+
+TEST(AstToSource, parenthesizesAdditionsOnlyOnTheRight) {
+   EXPECT_EQ(printQuery("a + b + c"), "a + b + c");
+   EXPECT_EQ(printQuery("(a + b) + c"), "a + b + c");
+   EXPECT_EQ(printQuery("a + (b + c)"), "a + (b + c)");
+   EXPECT_EQ(printQuery("a + (b + c) + d"), "a + (b + c) + d");
+   EXPECT_EQ(printQuery("(a + b) + (c + d)"), "a + b + (c + d)");
+   EXPECT_EQ(printQuery("\"+\"(a, \"+\"(b, c))"), "a + (b + c)");
+}
+
+TEST(AstToSource, printsAdditionsAmongOtherOperators) {
+   EXPECT_EQ(printQuery("a + b > c"), "a + b > c");
+   EXPECT_EQ(printQuery("a > b + c"), "a > b + c");
+   EXPECT_EQ(printQuery("a + b = c + d"), "a + b = c + d");
+   EXPECT_EQ(printQuery("(a > b) + c"), "(a > b) + c");
+   EXPECT_EQ(printQuery("a + (b > c)"), "a + (b > c)");
+   EXPECT_EQ(printQuery("(a && b) + c"), "(a && b) + c");
+   EXPECT_EQ(printQuery("a + (b || c)"), "a + (b || c)");
+   EXPECT_EQ(printQuery("a + b > c && d || e + 1 = f"), "a + b > c && d || e + 1 = f");
+   EXPECT_EQ(printQuery("!a + b"), "!a + b");
+   EXPECT_EQ(printQuery("(!a) + b"), "(!a) + b");
+   EXPECT_EQ(printQuery("!(a + b > c)"), "!a + b > c");
+   EXPECT_EQ(printQuery("a + b::int64"), "a + b::int64");
+   EXPECT_EQ(printQuery("(a + b)::int64"), "(a + b)::int64");
+   EXPECT_EQ(printQuery("a + b.f()"), "a + b.f()");
+   EXPECT_EQ(printQuery("a.f() + b"), "a.f() + b");
+   EXPECT_EQ(printQuery("(a + b).f()"), "f(a + b)");
+   EXPECT_EQ(printQuery("(a + b)::int.f()"), "(a + b)::int.f()");
+   EXPECT_EQ(printQuery("f(a + b, c)"), "f(a + b, c)");
+   EXPECT_EQ(printQuery("f(a + 1, x := b + c)"), "f(a + 1, x := b + c)");
+   EXPECT_EQ(printQuery("a[b + 1]"), "a.at(b + 1)");
+   EXPECT_EQ(printQuery("(a + b)[1]"), "at(a + b, 1)");
+   EXPECT_EQ(printQuery("{a + 1, b + c}"), "{a + 1, b + c}");
+   EXPECT_EQ(printQuery("{x := a + 1, y := b + c}"), "{x := a + 1, y := b + c}");
+}
+
+TEST(AstToSource, printsCallsOfPlusThatAreNoAdditionsAsCalls) {
+   EXPECT_EQ(printQuery("\"+\"(a)"), "a.\"+\"()");
+   EXPECT_EQ(printQuery("\"+\"(a, b, c)"), "a.\"+\"(b, c)");
+   EXPECT_EQ(printQuery("\"+\"(a, x := b)"), "a.\"+\"(x := b)");
+   EXPECT_EQ(printQuery("\"+\"()"), "\"+\"()");
+   EXPECT_EQ(printQuery("\"+\"(1, 2, 3)"), "\"+\"(1, 2, 3)");
+}
+
+TEST(AstToSource, roundTripsAdditionChainsUpToTheNestingLimit) {
+   std::string query = "x";
+   while (true) {
+      std::string longer = query + " + x";
+      try {
+         std::ignore = Parser(longer).parse();
+      } catch (const ParseException&) {
+         break;
+      }
+      query = std::move(longer);
+   }
+   ASSERT_GE(query.size(), 100);
+   expectRoundTrip(query);
+}
+
 TEST(AstToSource, roundTripsNegationsUpToTheNestingLimit) {
    // Every `!` is a nesting level of the parser, as is every pair of parentheses, so the printed
    // form must not add parentheses around nested negations
@@ -465,6 +533,23 @@ TEST(AstToSource, roundTripsRepresentativeQueries) {
       "!(a && b) || !(c || d) && !e",
       "!a = b",
       "age > -1",
+      "a + b",
+      "a + b + c",
+      "a + (b + c)",
+      "(a + b) + (c + d) + e",
+      "a + b > c",
+      "a > b + c && d + 1 <= e",
+      "(a > b) + c",
+      "!(a + b > c)",
+      "a + -1 + 1.5",
+      "a + b::int64",
+      "(a + b)::int64 + c",
+      "a.f() + b[1] + c.g(d + 1)",
+      "(a + b).f(c + d)",
+      "f(a + b, x := c + d)",
+      "\"+\"(a, b, c)",
+      "\"+\"(a)",
+      "data.map({y := x + 1, z := (x + y)::float}).filter(y + z > 3)",
       "age >= 18",
       "age < 30",
       "age <= 30",
