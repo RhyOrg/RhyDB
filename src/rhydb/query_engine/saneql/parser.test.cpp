@@ -978,3 +978,205 @@ TEST(SaneQLParser, longFlatLogicalChainsDoNotCountAsNesting) {
    ASSERT_TRUE(std::holds_alternative<ast::LogicalExpr>(expr->value));
    EXPECT_EQ(std::get<ast::LogicalExpr>(expr->value).operands.size(), 100'000);
 }
+
+// ---- addition ----
+
+namespace {
+const ast::FunctionCall& asAddition(const ast::Expression& expression) {
+   EXPECT_TRUE(std::holds_alternative<ast::FunctionCall>(expression.value));
+   const auto& call = std::get<ast::FunctionCall>(expression.value);
+   EXPECT_TRUE(ast::isAddition(call));
+   return call;
+}
+}  // namespace
+
+TEST(SaneQLParser, parsesAdditionAsCallOfPlus) {
+   Parser parser("a + b");
+   auto expr = parser.parse();
+   const auto& call = asAddition(*expr);
+   EXPECT_EQ(call.function_name, "+");
+   ASSERT_EQ(call.positional_arguments.size(), 2);
+   EXPECT_EQ(call.positional_arguments[0].value->toString(), "a");
+   EXPECT_EQ(call.positional_arguments[1].value->toString(), "b");
+   EXPECT_TRUE(call.named_arguments.empty());
+   EXPECT_EQ(expr->toString(), "+(a, b)");
+}
+
+TEST(SaneQLParser, parsesAdditionWithoutWhitespace) {
+   Parser parser("1+2");
+   EXPECT_EQ(parser.parse()->toString(), "+(1, 2)");
+}
+
+TEST(SaneQLParser, additionEqualsFunctionCallAndMethodCall) {
+   Parser infix_parser("a + b");
+   Parser function_parser("\"+\"(a, b)");
+   Parser method_parser("a.\"+\"(b)");
+   const auto infix = infix_parser.parse();
+   EXPECT_EQ(function_parser.parse()->toString(), infix->toString());
+   EXPECT_EQ(method_parser.parse()->toString(), infix->toString());
+   EXPECT_TRUE(ast::isAddition(std::get<ast::FunctionCall>(Parser("\"+\"(a, b)").parse()->value)));
+}
+
+TEST(SaneQLParser, additionIsLocatedAtThePlusAndItsArgumentsAtTheOperands) {
+   Parser parser("ab + cd");
+   auto expr = parser.parse();
+   const auto& call = asAddition(*expr);
+   EXPECT_EQ(expr->location.toString(), "1:4");
+   EXPECT_EQ(call.positional_arguments[0].location.toString(), "1:1");
+   EXPECT_EQ(call.positional_arguments[1].location.toString(), "1:6");
+}
+
+TEST(SaneQLParser, additionIsLeftAssociative) {
+   Parser parser("a + b + c");
+   auto expr = parser.parse();
+   EXPECT_EQ(expr->toString(), "+(+(a, b), c)");
+}
+
+TEST(SaneQLParser, additionWithParenthesesOnTheRight) {
+   Parser parser("a + (b + c)");
+   auto expr = parser.parse();
+   EXPECT_EQ(expr->toString(), "+(a, +(b, c))");
+}
+
+TEST(SaneQLParser, additionBindsTighterThanComparison) {
+   Parser left_parser("a + b > c");
+   auto left = left_parser.parse();
+   ASSERT_TRUE(std::holds_alternative<ast::BinaryExpr>(left->value));
+   const auto& left_comparison = std::get<ast::BinaryExpr>(left->value);
+   EXPECT_EQ(left_comparison.left->toString(), "+(a, b)");
+   EXPECT_EQ(left_comparison.right->toString(), "c");
+
+   Parser right_parser("a = b + c");
+   auto right = right_parser.parse();
+   ASSERT_TRUE(std::holds_alternative<ast::BinaryExpr>(right->value));
+   const auto& right_comparison = std::get<ast::BinaryExpr>(right->value);
+   EXPECT_EQ(right_comparison.left->toString(), "a");
+   EXPECT_EQ(right_comparison.right->toString(), "+(b, c)");
+
+   Parser both_parser("a + b <= c + d");
+   EXPECT_EQ(both_parser.parse()->toString(), "(+(a, b) <= +(c, d))");
+}
+
+TEST(SaneQLParser, additionBindsTighterThanLogicalOperators) {
+   Parser parser("a + b > c && d || e + 1 = f");
+   auto expr = parser.parse();
+   EXPECT_EQ(expr->toString(), "(((+(a, b) > c) && d) || (+(e, 1) = f))");
+}
+
+TEST(SaneQLParser, notAppliesToTheWholeSum) {
+   Parser parser("!a + b");
+   auto expr = parser.parse();
+   ASSERT_TRUE(std::holds_alternative<ast::UnaryNotExpr>(expr->value));
+   EXPECT_EQ(std::get<ast::UnaryNotExpr>(expr->value).operand->toString(), "+(a, b)");
+}
+
+TEST(SaneQLParser, additionBindsLooserThanPostfixOperations) {
+   EXPECT_EQ(Parser("a + b::int64").parse()->toString(), "+(a, b::int64)");
+   EXPECT_EQ(Parser("a::int64 + b").parse()->toString(), "+(a::int64, b)");
+   EXPECT_EQ(Parser("a + b.f()").parse()->toString(), "+(a, f(b))");
+   EXPECT_EQ(Parser("a.f() + b").parse()->toString(), "+(f(a), b)");
+   EXPECT_EQ(Parser("a + b[1]").parse()->toString(), "+(a, at(b, 1))");
+   EXPECT_EQ(Parser("a[1] + b").parse()->toString(), "+(at(a, 1), b)");
+   EXPECT_EQ(Parser("(a + b).f()").parse()->toString(), "f(+(a, b))");
+   EXPECT_EQ(Parser("(a + b)::int64").parse()->toString(), "+(a, b)::int64");
+}
+
+TEST(SaneQLParser, additionWithNegativeLiterals) {
+   EXPECT_EQ(Parser("a + -1").parse()->toString(), "+(a, -1)");
+   EXPECT_EQ(Parser("-1 + a").parse()->toString(), "+(-1, a)");
+   EXPECT_EQ(Parser("-1.5 + -2").parse()->toString(), "+(-1.5, -2)");
+}
+
+TEST(SaneQLParser, additionInArgumentsAndRecords) {
+   EXPECT_EQ(Parser("f(a + 1, x := b + c)").parse()->toString(), "f(+(a, 1), x:=+(b, c))");
+   EXPECT_EQ(Parser("{x := a + 1, y := b + c}").parse()->toString(), "{x:=+(a, 1), y:=+(b, c)}");
+   EXPECT_EQ(Parser("{a + 1, b}").parse()->toString(), "{+(a, 1), b}");
+   EXPECT_EQ(Parser("a[b + 1]").parse()->toString(), "at(a, +(b, 1))");
+   EXPECT_EQ(
+      Parser("data.map({y := x + 1}).filter(y > 2)").parse()->toString(),
+      "filter(map(data, {y:=+(x, 1)}), (y > 2))"
+   );
+}
+
+TEST(SaneQLParser, anAdditionNeedsExactlyTwoPositionalArguments) {
+   const auto is_addition = [](std::string_view query) {
+      Parser parser(query);
+      const auto expr = parser.parse();
+      return ast::isAddition(std::get<ast::FunctionCall>(expr->value));
+   };
+   EXPECT_TRUE(is_addition("\"+\"(a, b)"));
+   EXPECT_FALSE(is_addition("\"+\"(a)"));
+   EXPECT_FALSE(is_addition("\"+\"(a, b, c)"));
+   EXPECT_FALSE(is_addition("\"+\"(a, x := b)"));
+   EXPECT_FALSE(is_addition("\"+\"()"));
+   EXPECT_FALSE(is_addition("plus(a, b)"));
+}
+
+TEST(SaneQLParser, throwsOnAdditionWithoutRightOperand) {
+   EXPECT_THAT(
+      []() {
+         Parser parser("a +");
+         (void)parser.parse();
+      },
+      ThrowsMessage<ParseException>(::testing::HasSubstr("Unexpected token Eof"))
+   );
+}
+
+TEST(SaneQLParser, throwsOnAdditionWithoutLeftOperand) {
+   EXPECT_THAT(
+      []() {
+         Parser parser("+ a");
+         (void)parser.parse();
+      },
+      ThrowsMessage<ParseException>(::testing::HasSubstr("Unexpected token Plus"))
+   );
+}
+
+TEST(SaneQLParser, throwsOnTwoPlus) {
+   EXPECT_THAT(
+      []() {
+         Parser parser("a ++ b");
+         (void)parser.parse();
+      },
+      ThrowsMessage<ParseException>(::testing::HasSubstr("Unexpected token Plus"))
+   );
+}
+
+TEST(SaneQLParser, throwsOnUnaryPlusBeforeNumber) {
+   EXPECT_THAT(
+      []() {
+         Parser parser("a + +1");
+         (void)parser.parse();
+      },
+      ThrowsMessage<ParseException>(::testing::HasSubstr("Unexpected token Plus"))
+   );
+}
+
+TEST(SaneQLParser, acceptsAdditionChainsUpToTheMaximumDepth) {
+   const std::string input = "x" + repeated(" + x", Parser::MAX_NESTING_DEPTH - 1);
+   Parser parser(input);
+   EXPECT_NO_THROW((void)parser.parse());
+}
+
+TEST(SaneQLParser, rejectsAdditionChainsBeyondTheMaximumDepth) {
+   const std::string input = "x" + repeated(" + x", Parser::MAX_NESTING_DEPTH);
+   Parser parser(input);
+   EXPECT_THAT(
+      [&]() { (void)parser.parse(); },
+      ThrowsMessage<ParseException>(
+         ::testing::HasSubstr("Expression is nested too deeply, the maximum nesting depth is 100")
+      )
+   );
+}
+
+TEST(SaneQLParser, rejectsVeryLongAdditionChainsWithoutCrashing) {
+   const std::string input = "x" + repeated(" + x", 100'000);
+   Parser parser(input);
+   EXPECT_THROW((void)parser.parse(), ParseException);
+}
+
+TEST(SaneQLParser, rejectsDeeplyNestedAdditionsOnTheRight) {
+   const std::string input = repeated("x + (", 100'000) + "x" + repeated(")", 100'000);
+   Parser parser(input);
+   EXPECT_THROW((void)parser.parse(), ParseException);
+}

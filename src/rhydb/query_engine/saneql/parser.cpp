@@ -245,11 +245,11 @@ std::optional<ast::BinaryOp> Parser::tryParseBinaryOp() {
 
 // NOLINTNEXTLINE(misc-no-recursion)
 ast::ExpressionPtr Parser::parseComparisonExpr() {
-   auto left = parsePostfixExpr();
+   auto left = parseAdditiveExpr();
 
    const SourceLocation loc = current().location;
    if (auto comparator = tryParseBinaryOp()) {
-      auto right = parsePostfixExpr();
+      auto right = parseAdditiveExpr();
       left = makeNode(
          ast::BinaryExpr{
             .op = comparator.value(),
@@ -261,6 +261,37 @@ ast::ExpressionPtr Parser::parseComparisonExpr() {
    }
 
    return left;
+}
+
+/// Parses `operand ('+' operand)*`, left-associative. `a + b` is read as the call `"+"(a, b)`, like
+/// `a[i]` is read as `at(a, i)`. Each `+` wraps its operands in a new node, whose depth makeNode
+/// checks.
+// NOLINTNEXTLINE(misc-no-recursion)
+ast::ExpressionPtr Parser::parseAdditiveExpr() {
+   auto expr = parsePostfixExpr();
+   while (check(TokenType::PLUS)) {
+      const SourceLocation loc = current().location;
+      advance();
+      auto right = parsePostfixExpr();
+      const SourceLocation left_location = expr->location;
+      const SourceLocation right_location = right->location;
+      std::vector<ast::PositionalArgument> arguments;
+      arguments.push_back(
+         ast::PositionalArgument{.value = std::move(expr), .location = left_location}
+      );
+      arguments.push_back(
+         ast::PositionalArgument{.value = std::move(right), .location = right_location}
+      );
+      expr = makeNode(
+         ast::FunctionCall{
+            .function_name = std::string{ast::ADDITION_FUNCTION},
+            .positional_arguments = std::move(arguments),
+            .named_arguments = {},
+         },
+         loc
+      );
+   }
+   return expr;
 }
 
 /// Parses a primary expression and the postfix operations following it, e.g. `.f(x)[i]::int`.
