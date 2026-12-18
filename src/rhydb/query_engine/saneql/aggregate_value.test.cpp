@@ -125,12 +125,23 @@ const QueryTestScenario FILTER_ON_INT = {
    .expected_query_result = primaryKeys({"id_1", "id_3"}),
 };
 
+// Two rows are from Germany, and the ages 5, 7 and 10 are greater than 2
 const QueryTestScenario FILTER_ON_COUNT = {
    .name = "FILTER_ON_COUNT",
    .query =
-      "data.filter(age < data.filter(country = 'Germany').aggregate(count()))"
-      ".project({primaryKey})",
-   .expected_query_result = primaryKeys({}),
+      "data.filter(age > data.filter(country = 'Germany').aggregate(count()))"
+      ".project({primaryKey}).order(by:={primaryKey})",
+   .expected_query_result = primaryKeys({"id_0", "id_1", "id_3"}),
+};
+
+// The exact count, which a filter only compares
+const QueryTestScenario COUNT_IN_MAP = {
+   .name = "COUNT_IN_MAP",
+   .query =
+      "data.filter(primaryKey = 'id_0')"
+      ".map({germans := data.filter(country = 'Germany').aggregate(count())})"
+      ".project({primaryKey, germans})",
+   .expected_query_result = nlohmann::json::parse(R"([{"primaryKey": "id_0", "germans": 2}])"),
 };
 
 const QueryTestScenario FILTER_ON_FLOAT = {
@@ -162,7 +173,6 @@ const QueryTestScenario FILTER_ON_OTHER_TABLE = {
    .expected_query_result = primaryKeys({"id_3"}),
 };
 
-// Germany's ages are null and 10, so the inner value is 10, the middle one 7
 const QueryTestScenario NESTED = {
    .name = "NESTED",
    .query =
@@ -304,6 +314,7 @@ QUERY_TEST(
       WHOLE_QUERY_OVER_NO_ROWS,
       FILTER_ON_INT,
       FILTER_ON_COUNT,
+      COUNT_IN_MAP,
       FILTER_ON_FLOAT,
       FILTER_ON_STRING,
       FILTER_ON_DATE,
