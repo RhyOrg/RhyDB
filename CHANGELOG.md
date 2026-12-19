@@ -1,5 +1,46 @@
 # Changelog
 
+## [0.18.0](https://github.com/RhyOrg/RhyDB/compare/v0.17.7...v0.18.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **query_engine:** `let` is now a keyword. A column or table named `let` must be written as the quoted identifier `"let"`.
+
+### Features
+
+* add binary column type ([#1880](https://github.com/RhyOrg/RhyDB/issues/1880)) ([4eb3d35](https://github.com/RhyOrg/RhyDB/commit/4eb3d3525d7db54289c7d407625d116e520cc2e0))
+* **query_engine:** add `bitwiseXor` scalar function ([#1969](https://github.com/RhyOrg/RhyDB/issues/1969)) ([8f1b5eb](https://github.com/RhyOrg/RhyDB/commit/8f1b5ebff46c92d92dbd97bbe829ff76addc056d))
+* **query_engine:** add `coalesce` scalar function ([#1949](https://github.com/RhyOrg/RhyDB/issues/1949)) ([fcc5bd5](https://github.com/RhyOrg/RhyDB/commit/fcc5bd598b33553e99be164856fb476cebc7e498))
+* **query_engine:** add `groupBy` to the SaneQL standard library as another name for `group` ([#1930](https://github.com/RhyOrg/RhyDB/issues/1930)) ([a009e59](https://github.com/RhyOrg/RhyDB/commit/a009e5938a1f589b4ebb426638949632409a33f5))
+* **query_engine:** add `hash` scalar function ([#1938](https://github.com/RhyOrg/RhyDB/issues/1938)) ([7ab0419](https://github.com/RhyOrg/RhyDB/commit/7ab0419441bf88cfd19b3305c0a3ab09f47c2a8a))
+* **query_engine:** add `withOrdinality` operator to add row number ([#1909](https://github.com/RhyOrg/RhyDB/issues/1909)) ([c4ab44b](https://github.com/RhyOrg/RhyDB/commit/c4ab44b302b148e4a98ba7f4d72a19d69e7ed11b))
+* **query_engine:** add a SaneQL standard library with a reference helper ([#1885](https://github.com/RhyOrg/RhyDB/issues/1885)) ([3483ea2](https://github.com/RhyOrg/RhyDB/commit/3483ea2a56c4c7c116418aa8736b3326a92e76cd))
+* **query_engine:** add cladeOf lineage helpers ([#1888](https://github.com/RhyOrg/RhyDB/issues/1888)) ([de52403](https://github.com/RhyOrg/RhyDB/commit/de52403ed269c54ccbd45a26dd99f4f70195cdf3))
+* **query_engine:** add currentTime() function ([#1950](https://github.com/RhyOrg/RhyDB/issues/1950)) ([f408427](https://github.com/RhyOrg/RhyDB/commit/f4084277979318b2145c6d84a58c3ee48da0eb18))
+* **query_engine:** add null-safe equality predicate `is` ([#1912](https://github.com/RhyOrg/RhyDB/issues/1912)) ([958d840](https://github.com/RhyOrg/RhyDB/commit/958d8405c0b1c185b945e84537c8476badc14035))
+* **query_engine:** add timestamp datatype ([#1946](https://github.com/RhyOrg/RhyDB/issues/1946)) ([9e0f825](https://github.com/RhyOrg/RhyDB/commit/9e0f825ad66b8087acf786af866ca6209961e7e6))
+* **query_engine:** support SaneQL's let function definitions ([#1856](https://github.com/RhyOrg/RhyDB/issues/1856)) ([b12c2a9](https://github.com/RhyOrg/RhyDB/commit/b12c2a90d65489f7e809ae32cc1eeb245edaeb77))
+* **storage:** add immutable per-chunk sequence storage (SequenceChunk) ([#1875](https://github.com/RhyOrg/RhyDB/issues/1875)) ([767f178](https://github.com/RhyOrg/RhyDB/commit/767f178e48ccf3bc77fccf464b7f0860082ee879))
+
+
+### Bug Fixes
+
+* **app:** finish running requests and refuse new connections on SIGTERM ([#1978](https://github.com/RhyOrg/RhyDB/issues/1978)) ([ba9b1a8](https://github.com/RhyOrg/RhyDB/commit/ba9b1a80098fdb05d315290d550d897db3d569de))
+* never create bitset containers holding 4096 values or fewer ([#1905](https://github.com/RhyOrg/RhyDB/issues/1905)) ([1157797](https://github.com/RhyOrg/RhyDB/commit/115779782a591c9cde78b94c62bb6ad44d823f5b))
+* **query_engine:** bound the expansion of nested exactly-n-of ([#1931](https://github.com/RhyOrg/RhyDB/issues/1931)) ([b6f0c2f](https://github.com/RhyOrg/RhyDB/commit/b6f0c2f789e82075fcf16b74168c4faa4576bdaf))
+* **query_engine:** count rows after randomize without needing a column ([aa71c4c](https://github.com/RhyOrg/RhyDB/commit/aa71c4cca7affd8b743b6a3ae17c8a9a7dfbb41f))
+* **query_engine:** count rows after randomize without needing a column ([#1805](https://github.com/RhyOrg/RhyDB/issues/1805)) ([aa71c4c](https://github.com/RhyOrg/RhyDB/commit/aa71c4cca7affd8b743b6a3ae17c8a9a7dfbb41f))
+* **query_engine:** count the nodes of bitwiseXor expressions ([#1974](https://github.com/RhyOrg/RhyDB/issues/1974)) ([6dd1694](https://github.com/RhyOrg/RhyDB/commit/6dd169447edfc00f7a279445284e7614b552704b))
+* **query_engine:** do not crash on typed null string/binary literals on the Arrow path ([#1945](https://github.com/RhyOrg/RhyDB/issues/1945)) ([cf12ad1](https://github.com/RhyOrg/RhyDB/commit/cf12ad1305ca6b1a21293ed5003afd88f9fa570c))
+* **query_engine:** propagate NDJSON serialization errors ([#1942](https://github.com/RhyOrg/RhyDB/issues/1942)) ([12ac0b7](https://github.com/RhyOrg/RhyDB/commit/12ac0b7955e1d416b14b734c3f68bd29d7eb865b))
+* **query_engine:** release upstream backpressure when forwarding a stop to a bridge sink ([#1913](https://github.com/RhyOrg/RhyDB/issues/1913)) ([c81ca6a](https://github.com/RhyOrg/RhyDB/commit/c81ca6aa3cc66bb82eea30b0146c55151c5535c5))
+
+
+### Performance Improvements
+
+* **query_engine:** range selections: only evaluate on chunks that overlap with the range ([#1898](https://github.com/RhyOrg/RhyDB/issues/1898)) ([5a6ba62](https://github.com/RhyOrg/RhyDB/commit/5a6ba62743da2a459cc240342e8ee7b9f87e796b))
+
 ## [0.17.7](https://github.com/RhyOrg/RhyDB/compare/v0.17.6...v0.17.7) (2026-11-26)
 
 
