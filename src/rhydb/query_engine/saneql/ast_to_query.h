@@ -13,6 +13,8 @@
 
 namespace rhydb::query_engine::saneql {
 
+/// Converts the query `ast` to a query tree. Names in place of a table are resolved against the
+/// catalog of `context`; a view is expanded, i.e. its query is converted in its place.
 operators::QueryNodePtr convertToQueryTree(const ast::Expression& ast, const QueryContext& context);
 
 operators::QueryNodePtr parseAndConvertToQueryTree(

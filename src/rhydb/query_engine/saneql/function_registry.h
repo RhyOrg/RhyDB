@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -17,15 +18,32 @@ namespace rhydb::query_engine::saneql {
 
 using storage::Tables;
 
-/// The state of one query while it is converted: the catalog, i.e. the relations that the names of
-/// the query (e.g. the input of a pipeline or a subquery) resolve against, and the time the query
-/// started. A handler that needs none of it ignores this.
+/// The views whose queries are being converted, i.e. the views around the expression being
+/// converted (see QueryContext::views_in_expansion).
+struct ViewsInExpansion {
+   /// The names of the views, the innermost last
+   std::vector<std::string> names;
+   /// The summed depth (ast::Expression::depth) of the queries of the views, which bounds the
+   /// recursion of the conversion through nested views
+   uint32_t depth = 0;
+};
+
+/// The state of one query while it is converted: the catalog, i.e. the relations (tables and views)
+/// that the names of the query (e.g. the input of a pipeline or a subquery) resolve against, and
+/// the time the query started. A handler that needs none of it ignores this.
 /// Create one context per request and pass it down, so that all parts of the request (e.g.
 /// subqueries) see the same start time.
 struct QueryContext {
    const Catalog& catalog;
    /// Returned by every `currentTime()` call of the query
    common::Timestamp start_time = common::currentTimestamp();
+   /// Bookkeeping of the expansion of views, so that a view that refers to itself is detected and
+   /// the nesting of views is bounded: the binder pushes a view while it converts the view's query
+   /// and pops it afterwards. It is mutable since handlers receive the context as const and pass it
+   /// on unchanged. This is sound because the conversion of a request is a single-threaded,
+   /// depth-first walk, so this is exactly the chain of views around the expression being
+   /// converted.
+   mutable ViewsInExpansion views_in_expansion;
 };
 
 struct ParameterDefinition {

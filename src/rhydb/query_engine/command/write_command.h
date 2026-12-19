@@ -69,8 +69,14 @@ using WriteCommandPtr = std::unique_ptr<WriteCommand>;
 
 using Request = std::variant<operators::QueryNodePtr, WriteCommandPtr>;
 
-using WriteStatementHandler = std::function<
-   WriteCommandPtr(const saneql::BoundArguments& args, const saneql::QueryContext& context)>;
+/// Builds the command of a write statement from its arguments, which are bound to the statement
+/// after the expansion of all definitions. `statement` is the request text, for a statement that
+/// needs (part of) it before that expansion.
+using WriteStatementHandler = std::function<WriteCommandPtr(
+   const saneql::BoundArguments& args,
+   const saneql::QueryContext& context,
+   std::string_view statement
+)>;
 
 class WriteStatementRegistry {
   public:

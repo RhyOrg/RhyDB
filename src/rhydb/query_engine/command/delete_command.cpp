@@ -17,7 +17,8 @@ namespace rhydb::query_engine::command {
 
 WriteCommandPtr buildDelete(
    const saneql::BoundArguments& args,
-   const saneql::QueryContext& context
+   const saneql::QueryContext& context,
+   std::string_view /*statement*/
 ) {
    const auto table_name = saneql::ast::extractIdentifierName(args.at("table"));
    auto table = context.catalog.findWritableTable(table_name);

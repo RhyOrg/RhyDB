@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -46,6 +47,7 @@
 #include "rhydb/query_engine/saneql/function_definitions.h"
 #include "rhydb/query_engine/saneql/function_registry.h"
 #include "rhydb/query_engine/saneql/lineage_from_tables.h"
+#include "rhydb/query_engine/saneql/standard_library.h"
 #include "rhydb/query_engine/saneql/table_literal_builder.h"
 #include "rhydb/query_engine/scalar_expressions/and.h"
 #include "rhydb/query_engine/scalar_expressions/at.h"
@@ -1559,12 +1561,94 @@ operators::QueryNodePtr wrapWithDecompressIfNeeded(
    return std::make_unique<operators::MapNode>(std::move(node), std::move(assignments));
 }
 
-/// Converts a name in place of a table: scans the table of that name.
-operators::QueryNodePtr buildScanNode(const ast::Expression& ast, const Catalog& catalog) {
+/// The maximum summed depth (ast::Expression::depth) of the queries of nested views, with the
+/// standard library expanded in them. The parser
+/// bounds the depth of each query, but not the number of views nested in each other, so this bounds
+/// the recursion of the conversion through nested views. As ExpansionLimits::max_depth.
+constexpr uint32_t MAX_NESTED_VIEW_DEPTH = 200;
+
+/// Whether the error `message` already names the view(s) where it occurred: an error in a nested
+/// view, or a cycle of views.
+bool namesTheViews(std::string_view message) {
+   return message.starts_with("in view '") || message.starts_with("the view '");
+}
+
+/// Records a view as being expanded in QueryContext::views_in_expansion while its query is
+/// converted, and removes it again afterwards, also if the conversion throws.
+class ViewExpansionGuard {
+  public:
+   ViewExpansionGuard(ViewsInExpansion& views, std::string name)
+       : views_(views),
+         depth_before_(views.depth) {
+      views_.names.push_back(std::move(name));
+   }
+
+   ~ViewExpansionGuard() {
+      views_.names.pop_back();
+      views_.depth = depth_before_;
+   }
+
+   ViewExpansionGuard(const ViewExpansionGuard&) = delete;
+   ViewExpansionGuard& operator=(const ViewExpansionGuard&) = delete;
+   ViewExpansionGuard(ViewExpansionGuard&&) = delete;
+   ViewExpansionGuard& operator=(ViewExpansionGuard&&) = delete;
+
+  private:
+   ViewsInExpansion& views_;
+   uint32_t depth_before_;
+};
+
+/// Expands the standard library in the query of `view` and converts it in place of the name of the
+/// view. An error is attributed to the
+/// innermost view in which it occurred. Throws if the view refers to itself, directly or through
+/// other views, or if the views nest too deeply.
+// NOLINTNEXTLINE(misc-no-recursion)
+operators::QueryNodePtr expandView(const ViewDefinition& view, const QueryContext& context) {
+   auto& views = context.views_in_expansion;
+   const auto earlier = std::ranges::find(views.names, view.name);
+   if (earlier != views.names.end()) {
+      std::vector<std::string> cycle{earlier, views.names.end()};
+      cycle.push_back(view.name);
+      throw IllegalQueryException(
+         "the view '{}' refers to itself: {}", view.name, fmt::join(cycle, " -> ")
+      );
+   }
+   const ViewExpansionGuard guard{views, view.name};
+   try {
+      CHECK_RHYDB_QUERY(view.definition.has_value(), "{}", view.definition.error());
+      const auto query =
+         expandFunctionDefinitions(*view.definition.value()->body, standardLibrary());
+      views.depth += query->depth;
+      CHECK_RHYDB_QUERY(
+         views.depth <= MAX_NESTED_VIEW_DEPTH,
+         "the queries of the nested views {} have a combined nesting depth of {}, the maximum is "
+         "{}",
+         fmt::join(views.names, " -> "),
+         views.depth,
+         MAX_NESTED_VIEW_DEPTH
+      );
+      return convertExpression(*query, context);
+   } catch (const IllegalQueryException& exception) {
+      if (namesTheViews(exception.what())) {
+         throw;
+      }
+      throw IllegalQueryException("in view '{}': {}", view.name, exception.what());
+   }
+}
+
+/// Converts a name in place of a table: scans the table, or expands the view, of that name.
+// NOLINTNEXTLINE(misc-no-recursion)
+operators::QueryNodePtr buildScanNode(const ast::Expression& ast, const QueryContext& context) {
    const auto& name = std::get<ast::Identifier>(ast.value).name;
-   auto table = catalog.find(name);
-   CHECK_RHYDB_QUERY(table != nullptr, "table '{}' not found in database", name);
-   return makeTableScan(table, std::make_unique<scalar_expressions::BoolLiteral>(true));
+   auto relation = context.catalog.find(name);
+   CHECK_RHYDB_QUERY(relation.has_value(), "table '{}' not found in database", name);
+   if (const auto* view = std::get_if<ViewDefinition>(&*relation)) {
+      return expandView(*view, context);
+   }
+   return makeTableScan(
+      std::get<std::shared_ptr<storage::Table>>(*relation),
+      std::make_unique<scalar_expressions::BoolLiteral>(true)
+   );
 }
 
 }  // namespace
@@ -2136,7 +2220,7 @@ operators::QueryNodePtr convertExpressionWithoutDefinition(
    const QueryContext& context
 ) {
    if (std::holds_alternative<ast::Identifier>(ast.value)) {
-      return buildScanNode(ast, context.catalog);
+      return buildScanNode(ast, context);
    }
 
    CHECK_RHYDB_QUERY(
