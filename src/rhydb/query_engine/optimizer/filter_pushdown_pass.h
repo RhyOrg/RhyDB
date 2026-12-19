@@ -31,6 +31,9 @@ class FilterPushdownPass : public PipelinePassBase<FilterPushdownPass> {
    /// into it.
    static void barrier(operators::QueryNodePtr& child);
 
+   /// `barrier` for the child of `node`
+   static void barrier(operators::UnaryNode& node);
+
   public:
    // Shadowing the PipelinePassBase defaults is the intended way to customize a pass.
    // NOLINTBEGIN(bugprone-derived-method-shadowing-base-method)
@@ -52,17 +55,15 @@ class FilterPushdownPass : public PipelinePassBase<FilterPushdownPass> {
    operators::QueryNodePtr operator()(operators::JoinNode& node);
    // NOLINTEND(bugprone-derived-method-shadowing-base-method)
 
-   // Fail-closed default. A node with no explicit handler and a single `QueryNodePtr child` is a
+   // Fail-closed default. A node with no explicit handler and a single child is a
    // barrier: the filter above it is retained by `propagateToNode`, while its child subtree is
    // pushed into with a fresh pass. Any other (childless/leaf, or resolved) node is
    // left untouched.
    template <typename T>
    // NOLINTNEXTLINE(misc-no-recursion)
    operators::QueryNodePtr operator()(T& node) {
-      if constexpr (requires {
-                       { node.child } -> std::same_as<operators::QueryNodePtr&>;
-                    }) {
-         barrier(node.child);
+      if constexpr (std::derived_from<T, operators::UnaryNode>) {
+         barrier(node);
       }
       return nullptr;
    }

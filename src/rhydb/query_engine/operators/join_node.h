@@ -23,14 +23,8 @@ namespace rhydb::query_engine::operators {
 /// side they keep. Overlapping column names between the two sides are passed
 /// through as-is (mirroring SQL `SELECT *`); rename or project them downstream
 /// if distinct names are required.
-class JoinNode final : public QueryNode {
+class JoinNode final : public BinaryNode {
   public:
-   QueryNodePtr left;
-   QueryNodePtr right;
-   std::vector<schema::ColumnIdentifier> left_keys;
-   std::vector<schema::ColumnIdentifier> right_keys;
-   arrow::acero::JoinType join_type;
-
    JoinNode(
       QueryNodePtr left,
       QueryNodePtr right,
@@ -38,6 +32,14 @@ class JoinNode final : public QueryNode {
       std::vector<schema::ColumnIdentifier> right_keys,
       arrow::acero::JoinType join_type
    );
+
+   [[nodiscard]] const std::vector<schema::ColumnIdentifier>& leftKeys() const {
+      return left_keys_;
+   }
+   [[nodiscard]] const std::vector<schema::ColumnIdentifier>& rightKeys() const {
+      return right_keys_;
+   }
+   [[nodiscard]] arrow::acero::JoinType joinType() const { return join_type_; }
 
    [[nodiscard]] std::vector<schema::ColumnIdentifier> getOutputSchema() const override;
 
@@ -50,6 +52,13 @@ class JoinNode final : public QueryNode {
    [[nodiscard]] NodeKind kind() const override { return NodeKind::JOIN; }
 
    [[nodiscard]] nlohmann::json toJson() const override;
+
+  private:
+   void verifyColumnReferences() const override;
+
+   std::vector<schema::ColumnIdentifier> left_keys_;
+   std::vector<schema::ColumnIdentifier> right_keys_;
+   arrow::acero::JoinType join_type_;
 };
 
 /// Human-readable name for a join type, used in query-plan JSON and diagnostics.

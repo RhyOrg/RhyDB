@@ -47,6 +47,9 @@ struct IndexedColumnDimension {
 
    IndexedColumnDimension(schema::ColumnIdentifier column, std::string output_name);
 
+   /// The output column this dimension contributes to the result schema, holding the values of
+   /// `column`. It has `column`'s dictionary-encoded type, like the group key of the aggregate it
+   /// replaces; Arrow outputs it as the plain values (see `exec_node::columnTypeToArrowType`).
    [[nodiscard]] schema::ColumnIdentifier outputColumn() const;
 
    [[nodiscard]] nlohmann::json toJson() const;
@@ -88,17 +91,17 @@ using GroupingDimension =
 /// aggregation is executed by the Acero node from `exec_node::addBitmapAggregationNode`.
 class BitmapAggregationNode final : public QueryNode {
   public:
-   std::shared_ptr<storage::Table> table;
-   std::unique_ptr<scalar_expressions::ScalarExpression> filter;
-   std::vector<GroupingDimension> dimensions;
-   std::string count_field_name;
-
    BitmapAggregationNode(
       std::shared_ptr<storage::Table> table,
       std::unique_ptr<scalar_expressions::ScalarExpression> filter,
       std::vector<GroupingDimension> dimensions,
       std::string count_field_name
    );
+
+   [[nodiscard]] const std::shared_ptr<storage::Table>& table() const { return table_; }
+   [[nodiscard]] const scalar_expressions::ScalarExpression& filter() const { return *filter_; }
+   [[nodiscard]] const std::vector<GroupingDimension>& dimensions() const { return dimensions_; }
+   [[nodiscard]] const std::string& countFieldName() const { return count_field_name_; }
 
    [[nodiscard]] std::vector<schema::ColumnIdentifier> getOutputSchema() const override;
 
@@ -111,6 +114,14 @@ class BitmapAggregationNode final : public QueryNode {
    [[nodiscard]] NodeKind kind() const override { return NodeKind::BITMAP_AGGREGATION; }
 
    [[nodiscard]] nlohmann::json toJson() const override;
+
+  private:
+   void verifyColumnReferences() const override;
+
+   std::shared_ptr<storage::Table> table_;
+   std::unique_ptr<scalar_expressions::ScalarExpression> filter_;
+   std::vector<GroupingDimension> dimensions_;
+   std::string count_field_name_;
 };
 
 }  // namespace rhydb::query_engine::operators

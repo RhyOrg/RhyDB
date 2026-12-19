@@ -282,11 +282,13 @@ TransitiveClosureNode::TransitiveClosureNode(
    bool include_vertices,
    std::optional<std::vector<std::unique_ptr<scalar_expressions::ScalarExpression>>> starting_from
 )
-    : child(std::move(child)),
-      from_column(std::move(from_column)),
-      to_column(std::move(to_column)),
-      include_vertices(include_vertices),
-      starting_from(std::move(starting_from)) {}
+    : UnaryNode(std::move(child)),
+      from_column_(std::move(from_column)),
+      to_column_(std::move(to_column)),
+      include_vertices_(include_vertices),
+      starting_from_(std::move(starting_from)) {
+   verifyColumnReferencesInDebugBuilds();
+}
 
 std::vector<schema::ColumnIdentifier> TransitiveClosureNode::getOutputSchema() const {
    return {
@@ -295,16 +297,27 @@ std::vector<schema::ColumnIdentifier> TransitiveClosureNode::getOutputSchema() c
    };
 }
 
+void TransitiveClosureNode::verifyColumnReferences() const {
+   // The from/to columns are not checked here: the node validates them against its input when it
+   // runs, which is what reports an unknown column to the user. The vertices to start from are
+   // constants and must not read any column.
+   if (starting_from_.has_value()) {
+      for (const auto& vertex : starting_from_.value()) {
+         verifyColumnsProvided(*this, *vertex, {});
+      }
+   }
+}
+
 arrow::Result<arrow::acero::ExecNode*> TransitiveClosureNode::addToExecPlan(
    arrow::acero::ExecPlan& plan,
    const std::map<schema::TableName, std::shared_ptr<storage::Table>>& tables,
    const config::QueryOptions& query_options
 ) const {
-   const auto child_schema = child->getOutputSchema();
-   const uint32_t from_index = validateAndFindColumn(child_schema, from_column);
-   const uint32_t to_index = validateAndFindColumn(child_schema, to_column);
+   const auto child_schema = child().getOutputSchema();
+   const uint32_t from_index = validateAndFindColumn(child_schema, from_column_);
+   const uint32_t to_index = validateAndFindColumn(child_schema, to_column_);
 
-   ARROW_ASSIGN_OR_RAISE(auto* child_node, child->addToExecPlan(plan, tables, query_options));
+   ARROW_ASSIGN_OR_RAISE(auto* child_node, child().addToExecPlan(plan, tables, query_options));
 
    // The child runs within this same plan. A sink drains its batches into `child_generator`;
    // the source node below collects them, computes the closure, and emits the result
@@ -319,10 +332,10 @@ arrow::Result<arrow::acero::ExecNode*> TransitiveClosureNode::addToExecPlan(
 
    // `materialization_cutoff` is the batch-size-minus-one
    const size_t batch_size = query_options.materialization_cutoff + 1;
-   const bool include_vertices_copy = include_vertices;
+   const bool include_vertices_copy = include_vertices_;
    std::optional<std::vector<std::string>> starting_from_copy;
-   if (starting_from.has_value()) {
-      ARROW_ASSIGN_OR_RAISE(starting_from_copy, evaluateStartingVertices(starting_from.value()));
+   if (starting_from_.has_value()) {
+      ARROW_ASSIGN_OR_RAISE(starting_from_copy, evaluateStartingVertices(starting_from_.value()));
    }
    // The first call builds the relation from the child's batches and hands it to the producer,
    // which then streams the closure one batch at a time as the downstream pulls.
@@ -370,14 +383,14 @@ arrow::Result<arrow::acero::ExecNode*> TransitiveClosureNode::addToExecPlan(
 nlohmann::json TransitiveClosureNode::toJson() const {
    nlohmann::json json{
       {"type", nodeKindToString(kind())},
-      {"child", child->toJson()},
-      {"from", from_column},
-      {"to", to_column},
-      {"includeVertices", include_vertices},
+      {"child", child().toJson()},
+      {"from", from_column_},
+      {"to", to_column_},
+      {"includeVertices", include_vertices_},
    };
-   if (starting_from.has_value()) {
+   if (starting_from_.has_value()) {
       auto& vertices = json["startingFrom"] = nlohmann::json::array();
-      for (const auto& vertex : starting_from.value()) {
+      for (const auto& vertex : starting_from_.value()) {
          vertices.push_back(vertex->toString());
       }
    }

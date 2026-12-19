@@ -109,16 +109,22 @@ arrow::Status addAggregatedInsertionsToInsertionCounts(
 }  // namespace
 
 template <typename SymbolType>
+void InsertionsNode<SymbolType>::verifyColumnReferences() const {
+   verifyColumnsProvided(*this, sequence_columns_, table_->schema->getColumnIdentifiers());
+   verifyColumnsProvided(*this, *filter_, filterableColumns(*table_));
+}
+
+template <typename SymbolType>
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
 arrow::Result<arrow::acero::ExecNode*> InsertionsNode<SymbolType>::addToExecPlan(
    arrow::acero::ExecPlan& plan,
    const std::map<schema::TableName, std::shared_ptr<storage::Table>>& /*tables*/,
    const config::QueryOptions& /*query_options*/
 ) const {
-   auto compiled_filter = compileFilter(filter, table);
+   auto compiled_filter = compileFilter(filter_, table_);
 
-   auto table_handle = table;
-   auto sequence_columns_handle = sequence_columns;
+   auto table_handle = table_;
+   auto sequence_columns_handle = sequence_columns_;
    auto output_fields = getOutputSchema();
    exec_node::BatchProducer producer =
       // NOLINTNEXTLINE(readability-function-cognitive-complexity)
@@ -164,13 +170,13 @@ arrow::Result<arrow::acero::ExecNode*> InsertionsNode<SymbolType>::addToExecPlan
 template <typename SymbolType>
 nlohmann::json InsertionsNode<SymbolType>::toJson() const {
    nlohmann::json sequence_names_json = nlohmann::json::array();
-   for (const auto& sequence_column : sequence_columns) {
+   for (const auto& sequence_column : sequence_columns_) {
       sequence_names_json.push_back(sequence_column.name);
    }
    return {
       {"type", nodeKindToString(kind())},
-      {"table", table->logTable()},
-      {"filter", filter->toString()},
+      {"table", table_->logTable()},
+      {"filter", filter_->toString()},
       {"sequenceColumns", std::move(sequence_names_json)},
    };
 }
