@@ -205,12 +205,14 @@ CopyOnWriteContainer countMatches(
    for (const auto& child : negated_children) {
       counts.subtract(child->evaluateChunk(chunk_id).view());
    }
-   return CopyOnWriteContainer{counts.select(
-      static_cast<Count>(number_of_matchers),
-      match_exactly ? roaring_util::CountComparison::EQUAL
-                    : roaring_util::CountComparison::AT_LEAST,
-      chunk_size
-   )};
+   return CopyOnWriteContainer{
+      counts.select(
+         static_cast<Count>(number_of_matchers),
+         match_exactly ? roaring_util::CountComparison::EQUAL
+                       : roaring_util::CountComparison::AT_LEAST,
+         chunk_size
+      ),
+   };
 }
 
 }  // namespace

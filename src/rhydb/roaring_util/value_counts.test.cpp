@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <random>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -33,15 +34,16 @@ RoaringContainer runContainer(uint32_t start, uint32_t end) {
 }
 
 template <typename Count>
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 void expectCountsOfEveryContainerType() {
-   std::mt19937 rng{1933};
+   std::mt19937 rng{1933};  // NOLINT(bugprone-random-generator-seed): reproducible
    constexpr uint32_t UNIVERSE_SIZE = 20'000;
    std::vector<RoaringContainer> added;
    added.push_back(randomContainer(rng, 0.001, UNIVERSE_SIZE));
    added.push_back(randomContainer(rng, 0.5, UNIVERSE_SIZE));
    added.push_back(randomContainer(rng, 0.9, UNIVERSE_SIZE));
    added.push_back(runContainer(100, 15'000));
-   added.push_back(RoaringContainer{});
+   added.emplace_back();
    std::vector<RoaringContainer> subtracted;
    subtracted.push_back(randomContainer(rng, 0.01, UNIVERSE_SIZE));
    subtracted.push_back(randomContainer(rng, 0.7, UNIVERSE_SIZE));
@@ -68,7 +70,7 @@ void expectCountsOfEveryContainerType() {
 
    // A universe that is not a multiple of 64 values, so that the last word is masked
    constexpr uint32_t SELECTED_UNIVERSE_SIZE = UNIVERSE_SIZE - 7;
-   for (int count = 0; count <= static_cast<int>(added.size() + subtracted.size()); ++count) {
+   for (int count = 0; std::cmp_less_equal(count, added.size() + subtracted.size()); ++count) {
       for (const auto comparison : {CountComparison::EQUAL, CountComparison::AT_LEAST}) {
          const RoaringContainer selected =
             counts.select(static_cast<Count>(count), comparison, SELECTED_UNIVERSE_SIZE);
@@ -82,7 +84,7 @@ void expectCountsOfEveryContainerType() {
             }
          }
          const RoaringContainerView view{selected};
-         const std::vector<uint16_t> actual_values(view.begin(), view.end());
+         const std::vector<uint16_t> actual_values(view.begin(), RoaringContainerView::end());
          EXPECT_EQ(actual_values, expected_values)
             << "count " << count << ", equal " << (comparison == CountComparison::EQUAL);
       }
@@ -119,8 +121,9 @@ using Select = void (*)(
 /// Runs `add_bitset` and `select` over random input and compares them with the scalar kernels,
 /// for an increment and a decrement and for both comparisons
 template <typename Count>
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 void expectKernelsMatchScalar(AddBitset<Count> add_bitset, Select<Count> select) {
-   std::mt19937_64 rng{1903};
+   std::mt19937_64 rng{1903};  // NOLINT(bugprone-random-generator-seed): reproducible
    std::vector<uint64_t> words(BITSET_CONTAINER_WORDS);
    for (auto& word : words) {
       word = rng();
