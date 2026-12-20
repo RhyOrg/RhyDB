@@ -51,9 +51,14 @@ std::shared_ptr<arrow::Array> toSlicedArray(const Values& values) {
    return array->Slice(SLICE_OFFSET);
 }
 
-/// At least (or exactly) `n` of `true_count` true and `null_count` null children, like
-/// `atLeast(n) && !atLeast(n + 1)` for exactly, in three-valued logic
-std::optional<bool> expectedNOf(int64_t true_count, int64_t null_count, int64_t n, bool exactly) {
+/// At least (or exactly) `number_of_matchers` of `true_count` true and `null_count` null children,
+/// like `atLeast(n) && !atLeast(n + 1)` for exactly, in three-valued logic
+std::optional<bool> expectedNOf(
+   int64_t true_count,
+   int64_t null_count,
+   int64_t number_of_matchers,
+   bool exactly
+) {
    const auto at_least = [&](int64_t required) -> std::optional<bool> {
       if (true_count >= required) {
          return true;
@@ -64,10 +69,10 @@ std::optional<bool> expectedNOf(int64_t true_count, int64_t null_count, int64_t 
       return false;
    };
    if (!exactly) {
-      return at_least(n);
+      return at_least(number_of_matchers);
    }
-   const auto at_least_n = at_least(n);
-   const auto more_than_n = at_least(n + 1);
+   const auto at_least_n = at_least(number_of_matchers);
+   const auto more_than_n = at_least(number_of_matchers + 1);
    if (at_least_n == false || more_than_n == true) {
       return false;
    }
@@ -91,13 +96,46 @@ std::shared_ptr<arrow::Array> evaluate(
    return result.make_array();
 }
 
+/// The rows of `result` that differ from counting the children per row. The children are
+/// `columns` plus scalars, of which `scalar_true_count` are true and `scalar_null_count` null.
+int64_t countMismatches(
+   const arrow::BooleanArray& result,
+   const std::vector<Values>& columns,
+   int64_t scalar_true_count,
+   int64_t scalar_null_count,
+   int64_t number_of_matchers,
+   bool exactly
+) {
+   int64_t mismatches = 0;
+   for (int64_t row = 0; row < ROW_COUNT; ++row) {
+      int64_t true_count = scalar_true_count;
+      int64_t null_count = scalar_null_count;
+      for (const auto& column : columns) {
+         const auto& value = column[row];
+         null_count += value.has_value() ? 0 : 1;
+         true_count += value.value_or(false) ? 1 : 0;
+      }
+      const auto expected = expectedNOf(true_count, null_count, number_of_matchers, exactly);
+      const auto actual =
+         result.IsNull(row) ? std::nullopt : std::optional<bool>{result.Value(row)};
+      mismatches += actual == expected ? 0 : 1;
+   }
+   return mismatches;
+}
+
 class NOfExpressionTest : public ::testing::TestWithParam<int64_t> {};
 
 TEST_P(NOfExpressionTest, matchesCountingEveryRow) {
    const int64_t exec_chunk_size = GetParam();
-   std::mt19937 rng{1931};
+   std::mt19937 rng{1931};  // NOLINT(bugprone-random-generator-seed): reproducible
    const std::vector<std::pair<double, double>> densities = {
-      {0.5, 0.0}, {0.5, 0.2}, {0.01, 0.0}, {0.9, 0.05}, {0.3, 0.3}, {0.0, 0.0}, {0.5, 0.0}
+      {0.5, 0.0},
+      {0.5, 0.2},
+      {0.01, 0.0},
+      {0.9, 0.05},
+      {0.3, 0.3},
+      {0.0, 0.0},
+      {0.5, 0.0},
    };
    std::vector<Values> columns;
    arrow::FieldVector fields;
@@ -120,31 +158,21 @@ TEST_P(NOfExpressionTest, matchesCountingEveryRow) {
 
    const auto child_count = static_cast<int64_t>(children.size());
    for (const bool exactly : {false, true}) {
-      for (int64_t n = -1; n <= child_count + 1; ++n) {
-         SCOPED_TRACE(::testing::Message() << "n = " << n << ", exactly = " << exactly);
-         const auto result = std::static_pointer_cast<arrow::BooleanArray>(
-            evaluate(NOfExpression::make(children, n, exactly), batch, exec_chunk_size)
+      for (int64_t number_of_matchers = -1; number_of_matchers <= child_count + 1;
+           ++number_of_matchers) {
+         SCOPED_TRACE(
+            ::testing::Message() << "n = " << number_of_matchers << ", exactly = " << exactly
          );
+         const auto result = std::static_pointer_cast<arrow::BooleanArray>(evaluate(
+            NOfExpression::make(children, number_of_matchers, exactly), batch, exec_chunk_size
+         ));
          ASSERT_EQ(result->length(), ROW_COUNT);
-         int64_t mismatches = 0;
-         for (int64_t row = 0; row < ROW_COUNT; ++row) {
-            int64_t true_count = scalar_true_count;
-            int64_t null_count = scalar_null_count;
-            for (const auto& column : columns) {
-               if (!column[row].has_value()) {
-                  ++null_count;
-               } else if (*column[row]) {
-                  ++true_count;
-               }
-            }
-            const auto expected = expectedNOf(true_count, null_count, n, exactly);
-            const auto actual =
-               result->IsNull(row) ? std::nullopt : std::optional<bool>{result->Value(row)};
-            if (actual != expected) {
-               ++mismatches;
-            }
-         }
-         EXPECT_EQ(mismatches, 0);
+         EXPECT_EQ(
+            countMismatches(
+               *result, columns, scalar_true_count, scalar_null_count, number_of_matchers, exactly
+            ),
+            0
+         );
       }
    }
 }

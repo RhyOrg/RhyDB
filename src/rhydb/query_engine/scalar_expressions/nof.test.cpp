@@ -836,11 +836,19 @@ const QueryTestScenario ARROW_NOF_EXACTLY_WITH_CONSTANT_CHILD_SCENARIO = arrowSc
 
 /// `[exactly-1-of: [exactly-1-of: ... x > 0 ..., y > 0], y > 0]`, `depth` levels deep
 std::string nestedExactlyOneOfArguments(int depth) {
-   std::string expression = "x > 0";
+   std::string arguments = "1, {";
    for (int level = 1; level < depth; ++level) {
-      expression = "nOf(1, {" + expression + ", y > 0}" + EXACTLY + ")";
+      arguments += "nOf(1, {";
    }
-   return "1, {" + expression + ", y > 0}" + EXACTLY;
+   arguments += "x > 0";
+   for (int level = 1; level < depth; ++level) {
+      arguments += ", y > 0}";
+      arguments += EXACTLY;
+      arguments += ')';
+   }
+   arguments += ", y > 0}";
+   arguments += EXACTLY;
+   return arguments;
 }
 
 // Exactly one of two children is their xor, so with an even depth the result is `x > 0` where
