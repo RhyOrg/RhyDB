@@ -41,12 +41,26 @@ class ValueCounts {
    /// Subtracts one from the counter of each value of `values`
    void subtract(RoaringContainerView values);
 
+   /// Adds one to the counter of each value whose bit is set in `words`, where bit `i % 64` of word
+   /// `i / 64` stands for value `i` like in a bitset container
+   void addBits(std::span<const uint64_t, BITSET_CONTAINER_WORDS> words);
+
    /// The values below `universe_size` (at most 2^16) whose count compares to `count` as
    /// `comparison` says
    [[nodiscard]] RoaringContainer select(
       Count count,
       CountComparison comparison,
       uint32_t universe_size
+   ) const;
+
+   /// Like `select`, but writes the selected values as bits into `words` (laid out like in
+   /// `addBits`). Overwrites the words that hold values below `universe_size`, with the bits of the
+   /// values from `universe_size` on cleared, and leaves the later words untouched.
+   void selectBits(
+      Count count,
+      CountComparison comparison,
+      uint32_t universe_size,
+      std::span<uint64_t, BITSET_CONTAINER_WORDS> words
    ) const;
 };
 
