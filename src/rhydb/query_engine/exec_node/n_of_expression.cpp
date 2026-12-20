@@ -111,14 +111,16 @@ void evaluateRows(
    const auto& possibly_true =
       possibly_true_counts.has_value() ? *possibly_true_counts : certainly_true_counts;
 
-   // The rows where at least `n` children are certainly or possibly true. The scalar children
-   // count towards every row, the counters only count the arrays.
+   // The rows where at least `required` children are certainly or possibly true. The scalar
+   // children count towards every row, the counters only count the arrays.
    const auto universe_size = static_cast<uint32_t>(length);
    const auto max_count = static_cast<int64_t>(children.arrays.size()) + 1;
    const auto select_at_least =
-      [&](const ValueCounts<Count>& counts, int64_t n, int64_t scalars_counted, Bits& selected) {
+      [&](
+         const ValueCounts<Count>& counts, int64_t required, int64_t scalars_counted, Bits& selected
+      ) {
          const auto count =
-            static_cast<Count>(std::clamp<int64_t>(n - scalars_counted, 0, max_count));
+            static_cast<Count>(std::clamp<int64_t>(required - scalars_counted, 0, max_count));
          counts.selectBits(count, CountComparison::AT_LEAST, universe_size, selected.span());
       };
    const int64_t certainly_true_scalars = children.true_scalars;
@@ -168,7 +170,7 @@ arrow::Result<int64_t> numberOfMatchers(const arrow::compute::ExecValue& value) 
    return arrow::Status::Invalid("The number of matchers of n-of must not be null");
 }
 
-template <bool MATCH_EXACTLY>
+template <bool MatchExactly>
 arrow::Status nOfKernel(
    arrow::compute::KernelContext* /*context*/,
    const arrow::compute::ExecSpan& input,
@@ -201,18 +203,18 @@ arrow::Status nOfKernel(
    for (int64_t start = 0; start < input.length; start += row_count) {
       const int64_t length = std::min(row_count, input.length - start);
       if (children.arrays.size() < std::numeric_limits<uint16_t>::max()) {
-         evaluateRows<uint16_t>(children, number_of_matchers, MATCH_EXACTLY, start, length, output);
+         evaluateRows<uint16_t>(children, number_of_matchers, MatchExactly, start, length, output);
       } else {
-         evaluateRows<uint32_t>(children, number_of_matchers, MATCH_EXACTLY, start, length, output);
+         evaluateRows<uint32_t>(children, number_of_matchers, MatchExactly, start, length, output);
       }
    }
    return arrow::Status::OK();
 }
 
-template <bool MATCH_EXACTLY>
+template <bool MatchExactly>
 std::string registerNOfFunction() {
-   const std::string function_name = MATCH_EXACTLY ? "rhydb_exactly_n_of" : "rhydb_at_least_n_of";
-   const std::string summary = MATCH_EXACTLY
+   const std::string function_name = MatchExactly ? "rhydb_exactly_n_of" : "rhydb_at_least_n_of";
+   const std::string summary = MatchExactly
                                   ? "Whether exactly n of the boolean arguments are true"
                                   : "Whether at least n of the boolean arguments are true";
    auto function = std::make_shared<arrow::compute::ScalarFunction>(
@@ -222,7 +224,7 @@ std::string registerNOfFunction() {
    );
 
    arrow::compute::ScalarKernel kernel;
-   kernel.exec = nOfKernel<MATCH_EXACTLY>;
+   kernel.exec = nOfKernel<MatchExactly>;
    kernel.signature = arrow::compute::KernelSignature::Make(
       {arrow::int64(), arrow::boolean()}, arrow::boolean(), /*is_varargs=*/true
    );
