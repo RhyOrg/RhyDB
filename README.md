@@ -4,7 +4,7 @@ High-performance analytical database for sequence alignment data.
 
 Check out [rhydb.org](https://rhydb.org/) to interactively try out this database engine on a few sample instances.
 
-For information on how to build, test, and contribute to RhyDB, see [Contributing](documentation/developer/contributing.md).
+See the [documentation](documentation/README.md) for usage, the query reference, and how to build, test, and contribute to RhyDB.
 
 For running RhyDB as an HTTP server, see [app/README.md](app/README.md).
 
