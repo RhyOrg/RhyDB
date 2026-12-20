@@ -3,19 +3,6 @@
   "query": "data.filter(nOf(2, {nucleotideEquals(position:=1, symbol:='-', sequenceName:='main'), nucleotideEquals(position:=2, symbol:='T', sequenceName:='main'), nucleotideEquals(position:=27542, symbol:='N', sequenceName:='main')})).randomize(seed:=321).project({age, country, date, division, primary_key, pango_lineage, qc_value, region, test_boolean_column, unsorted_date, usherTree})",
   "expectedQueryResult": [
     {
-      "age": 58,
-      "country": "Switzerland",
-      "date": "2021-04-28",
-      "division": "Basel-Stadt",
-      "primary_key": "key_49",
-      "pango_lineage": "B.1.1.7",
-      "qc_value": 0.9,
-      "region": "Europe",
-      "test_boolean_column": false,
-      "unsorted_date": "2021-01-22",
-      "usherTree": "key_49"
-    },
-    {
       "age": 54,
       "country": "Switzerland",
       "date": "2021-03-19",
@@ -53,6 +40,19 @@
       "test_boolean_column": null,
       "unsorted_date": "2021-07-04",
       "usherTree": "key_21"
+    },
+    {
+      "age": 58,
+      "country": "Switzerland",
+      "date": "2021-04-28",
+      "division": "Basel-Stadt",
+      "primary_key": "key_49",
+      "pango_lineage": "B.1.1.7",
+      "qc_value": 0.9,
+      "region": "Europe",
+      "test_boolean_column": false,
+      "unsorted_date": "2021-01-22",
+      "usherTree": "key_49"
     }
   ]
 }

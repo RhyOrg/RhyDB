@@ -237,6 +237,7 @@ precedence.
 | `lineageEdges(lineages, aliases)`, `lineageEdgesWithRecombinants(lineages, aliases)`, `lineageEdgesWithContainedRecombinants(lineages, aliases)` | The graph of a lineage system as an edge table, see [`cladeOf`](#cladeofedges-lineagename-and-lineage-edges) |
 | `cladeOf(edges, lineageName)` | The lineages reachable from `lineageName` in such a graph, see [`cladeOf`](#cladeofedges-lineagename-and-lineage-edges) |
 | `groupBy(input, by, aggs)` | Another name for `group(input, by, aggs)` |
+| `randomize(input, seed := null)` | The rows of `input` in random order, see [`randomize`](#randomizeseedn) |
 
 ```
 data.filter(sequence_text.in(reference('main')))
@@ -384,6 +385,10 @@ Returns rows in random order. An optional integer seed makes the result reproduc
 data.randomize()
 data.randomize(seed:=42)
 ```
+
+Notes:
+- Without a seed, the start time of the query is the seed. All calls without a seed in one query (including in subqueries) share it, so rows at the same position in their inputs are ordered the same way. Pass different seeds if the orders must be independent.
+- The input must not have a column named `__rhydb_randomize`, which `randomize` uses while ordering.
 
 ### `mutations(minProportion:=p [, sequenceNames:={...}] [, fields:={...}])`
 

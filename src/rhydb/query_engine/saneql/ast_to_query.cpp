@@ -1,7 +1,6 @@
 #include "rhydb/query_engine/saneql/ast_to_query.h"
 
 #include <algorithm>
-#include <chrono>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -1770,21 +1769,6 @@ operators::QueryNodePtr handleInsertions(const BoundArguments& args, const Query
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
-operators::QueryNodePtr handleRandomize(const BoundArguments& args, const QueryContext& context) {
-   auto child = convertExpression(args.at("input"), context);
-   uint32_t seed;
-   auto seed_arg = args.getOptionalUint32("seed");
-   if (seed_arg.has_value()) {
-      seed = seed_arg.value();
-   } else {
-      seed = static_cast<uint32_t>(std::chrono::system_clock::now().time_since_epoch().count());
-   }
-   return std::make_unique<operators::OrderByNode>(
-      std::move(child), std::vector<OrderByField>{}, seed
-   );
-}
-
-// NOLINTNEXTLINE(misc-no-recursion)
 operators::QueryNodePtr handleLimit(const BoundArguments& args, const QueryContext& context) {
    auto child = convertExpression(args.at("input"), context);
    const uint32_t limit_val = extractUint32Literal(args.at("count"));
@@ -1825,9 +1809,7 @@ operators::QueryNodePtr handleWithOrdinality(
 operators::QueryNodePtr handleOrderBy(const BoundArguments& args, const QueryContext& context) {
    auto child = convertExpression(args.at("input"), context);
    auto order_fields = parseOrderByFields(args.at("by"), child->getOutputSchema());
-   return std::make_unique<operators::OrderByNode>(
-      std::move(child), std::move(order_fields), std::nullopt
-   );
+   return std::make_unique<operators::OrderByNode>(std::move(child), std::move(order_fields));
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
@@ -2239,8 +2221,6 @@ FunctionRegistry::FunctionRegistry() {
    registerFunction(
       std::string{AMINO_ACID_INSERTIONS_FUNCTION_NAME}, insertions_sig, handleInsertions
    );
-
-   registerFunction("randomize", {{pos("input"), named("seed", false)}}, handleRandomize);
 
    registerFunction("limit", {{pos("input"), pos("count")}}, handleLimit);
 
