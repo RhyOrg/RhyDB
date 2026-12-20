@@ -98,7 +98,12 @@ int Api::runApi(const rhydb::config::RuntimeConfig& runtime_config) {
 
    server.start();
    waitForTerminationRequest();
-   server.stop();
+
+   SPDLOG_INFO("Stopping server...");
+   server.stop();  // stop accepting new connections, but keep existing ones alive until they finish
+   server_socket.close();  // new connections are refused immediately
+   server.stopAll(false);  // wait until existing connections finish
+   SPDLOG_INFO("Stopped server.");
 
    return Application::EXIT_OK;
 }

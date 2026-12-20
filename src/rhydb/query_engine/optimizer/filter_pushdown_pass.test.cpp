@@ -353,17 +353,16 @@ TEST(FilterPushdownPass, pushesFilterThroughProjectAndMapIntoTableScan) {
 
 // --- FilterNode(OrderByNode(...)) ---
 
-// A deterministic order sorts by column values (stable on the input's relative order, which
-// filtering preserves), so a filter above it is pushed down into the scan.
-TEST(FilterPushdownPass, pushesFilterThroughDeterministicOrderByIntoTableScan) {
+// An order sorts by column values (stable on the input's relative order, which filtering
+// preserves), so a filter above it is pushed down into the scan.
+TEST(FilterPushdownPass, pushesFilterThroughOrderByIntoTableScan) {
    std::vector<rhydb::query_engine::OrderByField> fields;
    fields.push_back({
       .field = {.name = "primaryKey", .type = rhydb::schema::DataType::STRING},
       .ascending = true,
    });
-   auto order_by = std::make_unique<operators::OrderByNode>(
-      makeFilteredScan(false), std::move(fields), std::nullopt
-   );
+   auto order_by =
+      std::make_unique<operators::OrderByNode>(makeFilteredScan(false), std::move(fields));
    auto filter_node =
       std::make_unique<operators::FilterNode>(std::move(order_by), makeDummyFilter());
 
@@ -374,25 +373,6 @@ TEST(FilterPushdownPass, pushesFilterThroughDeterministicOrderByIntoTableScan) {
    ASSERT_EQ(order->child->kind(), operators::NodeKind::TABLE_SCAN);
    auto* table_scan = dynamic_cast<operators::TableScanNode*>(order->child.get());
    EXPECT_EQ(table_scan->filter->toString(), "And(true & false & true)");
-}
-
-// A randomized order derives its sort keys from input ordinals, so a filter above it must be
-// retained above it - pushing it below would reindex the surviving rows and change the order.
-TEST(FilterPushdownPass, retainsFilterAboveRandomizedOrderBy) {
-   auto order_by = std::make_unique<operators::OrderByNode>(
-      makeScan(), std::vector<rhydb::query_engine::OrderByField>{}, std::optional<uint32_t>{0}
-   );
-   auto filter_node =
-      std::make_unique<operators::FilterNode>(std::move(order_by), makeDummyFilter());
-
-   auto result = FilterPushdownPass::run(std::move(filter_node));
-
-   ASSERT_EQ(result->kind(), operators::NodeKind::FILTER);
-   auto* filter = dynamic_cast<operators::FilterNode*>(result.get());
-   EXPECT_EQ(filter->filter->toString(), "And(true)");
-   ASSERT_EQ(filter->child->kind(), operators::NodeKind::ORDER_BY);
-   auto* order = dynamic_cast<operators::OrderByNode*>(filter->child.get());
-   ASSERT_EQ(order->child->kind(), operators::NodeKind::TABLE_SCAN);
 }
 
 // withOrdinality numbers rows by their position at that point in the pipeline, so a filter above it
@@ -546,7 +526,6 @@ TEST(FilterPushdownPass, retainsFilterAboveOrderByWithLimitWhilePushingChildFilt
       makeFilteredScan(false),
       std::vector<rhydb::query_engine::OrderByField>{},
       uint32_t{1},
-      std::nullopt,
       std::nullopt
    );
    auto filter_node =

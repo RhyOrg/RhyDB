@@ -209,6 +209,9 @@ TEST(CreateTableCommand, rejectsInvalidColumnDefinitions) {
       "createTable(t, {a := int, a := string})", "the column 'a' is defined more than once"
    );
    expectCreateTableError("createTable(t, {a := varchar})", "unknown type 'varchar' of column 'a'");
+   expectCreateTableError(
+      "createTable(t, {a := timestamp})", "column 'a' cannot have the type timestamp"
+   );
    expectCreateTableError("createTable(t, {a := 'int'})", "the type of column 'a' must be");
    expectCreateTableError("createTable('t', {a := int})", "expected identifier");
    expectCreateTableError(

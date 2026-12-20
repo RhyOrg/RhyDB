@@ -81,11 +81,7 @@ operators::QueryNodePtr FilterPushdownPass::operator()(operators::ProjectNode& n
 
 // NOLINTNEXTLINE(misc-no-recursion)
 operators::QueryNodePtr FilterPushdownPass::operator()(operators::OrderByNode& node) {
-   if (node.randomize_seed.has_value()) {
-      barrier(node.child);
-   } else {
-      propagateToNode(node.child);
-   }
+   propagateToNode(node.child);
    return nullptr;
 }
 

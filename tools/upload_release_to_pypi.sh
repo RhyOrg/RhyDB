@@ -14,7 +14,7 @@ set -euo pipefail
 #
 # Prerequisites:
 #   - gh (GitHub CLI) - authenticated
-#   - twine - pip install twine
+#   - uv (twine is run via uvx)
 #   - PyPI credentials configured (via ~/.pypirc or environment variables)
 
 # Check that we're running from the repository root
@@ -65,7 +65,7 @@ echo ""
 
 # Check wheels with twine
 echo "Step 2: Checking wheels with twine..."
-twine check "$WHEEL_DIR"/*.whl
+uvx twine check "$WHEEL_DIR"/*.whl
 echo ""
 
 # Show summary and confirm
@@ -84,7 +84,7 @@ fi
 # Upload to PyPI
 echo ""
 echo "Step 3: Uploading to PyPI..."
-twine upload "$WHEEL_DIR"/*.whl
+uvx twine upload "$WHEEL_DIR"/*.whl
 
 echo ""
 echo "✓ Successfully uploaded rhydb $VERSION to PyPI!"

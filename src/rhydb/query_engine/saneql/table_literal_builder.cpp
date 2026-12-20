@@ -59,14 +59,14 @@ struct TableLiteralColumn {
 arrow::Status addPositionalCell(
    TableLiteralColumn& column,
    const ast::Expression& cell,
-   const Tables& tables
+   const QueryContext& context
 ) {
    if (ast::isNullLiteral(cell)) {
       column.cells.push_back(arrow::MakeNullScalar(exec_node::columnTypeToArrowType(column.type)));
       return arrow::Status::OK();
    }
    const auto error_context = fmt::format("table() cell for column '{}'", column.name);
-   auto expression = convertToScalar(cell, {}, error_context, tables);
+   auto expression = convertToScalar(cell, {}, error_context, context);
    const auto cell_type = expression->type();
    CHECK_RHYDB_QUERY(
       column.type == cell_type,
@@ -133,7 +133,7 @@ const ast::RecordLiteral& tableHeaderOrThrow(const ast::Expression& first_row) {
 arrow::Result<std::vector<TableLiteralColumn>> makeTableColumns(
    const ast::RecordLiteral& header,
    const ast::Expression& first_row,
-   const Tables& tables
+   const QueryContext& context
 ) {
    std::vector<TableLiteralColumn> columns;
    columns.reserve(header.fields.size());
@@ -156,7 +156,7 @@ arrow::Result<std::vector<TableLiteralColumn>> makeTableColumns(
          cell.location.column
       );
       const auto error_context = fmt::format("table() cell for column '{}'", field.name);
-      auto expression = convertToScalar(cell, {}, error_context, tables);
+      auto expression = convertToScalar(cell, {}, error_context, context);
       const auto cell_type = expression->type();
       ARROW_ASSIGN_OR_RAISE(auto scalar, evaluateConstantCell(*expression));
       columns.push_back({.name = field.name, .type = cell_type, .cells = {std::move(scalar)}});
@@ -168,7 +168,7 @@ arrow::Result<std::vector<TableLiteralColumn>> makeTableColumns(
 arrow::Status addPositionalRow(
    std::vector<TableLiteralColumn>& columns,
    const ast::Expression& row,
-   const Tables& tables
+   const QueryContext& context
 ) {
    CHECK_RHYDB_QUERY(
       std::holds_alternative<ast::SetLiteral>(row.value),
@@ -187,7 +187,7 @@ arrow::Status addPositionalRow(
    );
    for (size_t value_index = 0; value_index < values.size(); ++value_index) {
       ARROW_RETURN_NOT_OK(
-         addPositionalCell(columns.at(value_index), *values.at(value_index), tables)
+         addPositionalCell(columns.at(value_index), *values.at(value_index), context)
       );
    }
    return arrow::Status::OK();
@@ -215,23 +215,26 @@ arrow::Result<operators::QueryNodePtr> makeTableLiteralNode(
 /// Builds the table() QueryNode, returning any Arrow failure as a status for the caller to raise.
 arrow::Result<operators::QueryNodePtr> buildTableLiteralNodeOrStatus(
    const BoundArguments& args,
-   const Tables& tables
+   const QueryContext& context
 ) {
    const auto& rows = tableRowsOrThrow(args.at("rows"));
    const auto& first_row = *rows.front();
    const auto& header = tableHeaderOrThrow(first_row);
-   ARROW_ASSIGN_OR_RAISE(auto columns, makeTableColumns(header, first_row, tables));
+   ARROW_ASSIGN_OR_RAISE(auto columns, makeTableColumns(header, first_row, context));
 
    for (size_t row_index = 1; row_index < rows.size(); ++row_index) {
-      ARROW_RETURN_NOT_OK(addPositionalRow(columns, *rows.at(row_index), tables));
+      ARROW_RETURN_NOT_OK(addPositionalRow(columns, *rows.at(row_index), context));
    }
    return makeTableLiteralNode(columns, rows.size());
 }
 
 }  // namespace
 
-operators::QueryNodePtr buildTableLiteralNode(const BoundArguments& args, const Tables& tables) {
-   auto result = buildTableLiteralNodeOrStatus(args, tables);
+operators::QueryNodePtr buildTableLiteralNode(
+   const BoundArguments& args,
+   const QueryContext& context
+) {
+   auto result = buildTableLiteralNodeOrStatus(args, context);
    CHECK_RHYDB_QUERY(result.ok(), "table() could not be built: {}", result.status().message());
    return std::move(result).ValueOrDie();
 }

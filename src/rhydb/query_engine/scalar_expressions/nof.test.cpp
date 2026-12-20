@@ -4,12 +4,14 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 #include <roaring/roaring.hh>
 
+#include "rhydb/query_engine/illegal_query_exception.h"
 #include "rhydb/query_engine/scalar_expressions/field_ref.h"
 #include "rhydb/query_engine/scalar_expressions/literal.h"
 #include "rhydb/storage/column/bool_column.h"
@@ -156,6 +158,109 @@ TEST(NOfCompile, atLeastNWithNullRowsSelectsTheTrueOrNullRows) {
    EXPECT_EQ(selectedRows(table, 1, false, false), roaring::Roaring({0, 1, 2, 3, 6}));
    EXPECT_EQ(selectedRows(table, 1, false, true), roaring::Roaring({0, 1, 2, 3, 5, 6, 7, 8}));
    EXPECT_EQ(selectedRows(table, 2, false, true), roaring::Roaring({0, 2, 6, 8}));
+}
+
+// --- nested exactly-n-of must not grow exponentially (#1903) ---
+
+namespace {
+
+/// `[exactly-1-of: [exactly-1-of: ... [exactly-1-of: a, b] ..., b], b]`, nested `depth` levels deep
+std::unique_ptr<ScalarExpression> nestedExactlyOneOf(int depth) {
+   std::unique_ptr<ScalarExpression> expression =
+      std::make_unique<FieldRef>(ColumnIdentifier{.name = "a", .type = DataType::BOOL});
+   for (int level = 0; level < depth; ++level) {
+      ScalarExpressionVector children;
+      children.push_back(std::move(expression));
+      children.emplace_back(
+         std::make_unique<FieldRef>(ColumnIdentifier{.name = "b", .type = DataType::BOOL})
+      );
+      expression = std::make_unique<NOf>(std::move(children), 1, true);
+   }
+   return expression;
+}
+
+}  // namespace
+
+TEST(NOfCompile, moderatelyNestedExactlyNCompiles) {
+   const auto table = tableOfAllBoolCombinations();
+   // `[exactly-1-of: a, b]` is `a xor b`, so nesting it an even number of times yields `a`, which
+   // is null where a or b is null
+   EXPECT_EQ(
+      nestedExactlyOneOf(10)->compile(table, false)->evaluate().toRoaring(),
+      roaring::Roaring({0, 1})
+   );
+   EXPECT_EQ(
+      nestedExactlyOneOf(10)->compile(table, true)->evaluate().toRoaring(),
+      roaring::Roaring({0, 1, 2, 5, 6, 7, 8})
+   );
+}
+
+TEST(NOfCompile, deeplyNestedExactlyNIsRejected) {
+   const auto table = tableOfAllBoolCombinations();
+   // Without the limit this would compile 2^40 operators
+   EXPECT_THROW(std::ignore = nestedExactlyOneOf(40)->compile(table, false), IllegalQueryException);
+}
+
+TEST(NOfRewrite, deeplyNestedExactlyNIsRejected) {
+   const auto table = tableOfAllBoolCombinations();
+   EXPECT_THROW(
+      std::ignore = nestedExactlyOneOf(40)->rewrite(table, ScalarExpression::UPPER_BOUND),
+      IllegalQueryException
+   );
+}
+
+TEST(NOfCompile, deeplyNestedExactlyNThatFoldsToAConstantIsRejected) {
+   const auto table = tableOfAllBoolCombinations();
+   // `[exactly-0-of: X, true]` is false for every X, so the compiled filter folds to Empty. The
+   // query must still be rejected quickly instead of compiling X twice per nesting level.
+   std::unique_ptr<ScalarExpression> expression =
+      std::make_unique<FieldRef>(ColumnIdentifier{.name = "a", .type = DataType::BOOL});
+   for (int level = 0; level < 40; ++level) {
+      ScalarExpressionVector children;
+      children.push_back(std::move(expression));
+      children.push_back(std::make_unique<BoolLiteral>(true));
+      expression = std::make_unique<NOf>(std::move(children), 0, true);
+   }
+   EXPECT_THROW(std::ignore = expression->compile(table, false), IllegalQueryException);
+}
+
+TEST(NOfRewrite, wideExactlyNOfLargeChildrenIsRejected) {
+   const auto table = tableOfAllBoolCombinations();
+   // Every child is below the limit on its own. Their rewritten form has about 7 million nodes in
+   // total, so the limit must be checked before all of them are rewritten.
+   ScalarExpressionVector children;
+   for (int i = 0; i < 1'000; ++i) {
+      children.push_back(nestedExactlyOneOf(11));
+   }
+   const NOf expression(std::move(children), 1, true);
+   EXPECT_THROW(
+      std::ignore = expression.rewrite(table, ScalarExpression::NONE), IllegalQueryException
+   );
+}
+
+namespace {
+
+/// `[exactly-1-of: a, a, ..., a]` with 5000 children, wide but below the expansion limit
+NOf wideExactlyOneOf() {
+   ScalarExpressionVector children;
+   for (int i = 0; i < 5'000; ++i) {
+      children.emplace_back(
+         std::make_unique<FieldRef>(ColumnIdentifier{.name = "a", .type = DataType::BOOL})
+      );
+   }
+   return NOf(std::move(children), 1, true);
+}
+
+}  // namespace
+
+TEST(NOfCompile, wideExactlyNBelowTheLimitCompiles) {
+   const auto table = tableOfAllBoolCombinations();
+   EXPECT_NO_THROW(std::ignore = wideExactlyOneOf().compile(table, false));
+}
+
+TEST(NOfRewrite, wideExactlyNBelowTheLimitRewrites) {
+   const auto table = tableOfAllBoolCombinations();
+   EXPECT_NO_THROW(std::ignore = wideExactlyOneOf().rewrite(table, ScalarExpression::UPPER_BOUND));
 }
 
 }  // namespace rhydb::query_engine::scalar_expressions

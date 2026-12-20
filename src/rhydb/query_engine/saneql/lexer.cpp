@@ -1,6 +1,9 @@
 #include "rhydb/query_engine/saneql/lexer.h"
 
+#include <algorithm>
+#include <array>
 #include <cctype>
+#include <optional>
 
 #include <fast_float/fast_float.h>
 #include <fmt/format.h>
@@ -26,6 +29,40 @@ bool isPrintableAsciiByte(char byte) {
    return value >= 0x20 && value < 0x7F;
 }
 
+/// Identifiers are ASCII: they start with a letter or `_` and continue with letters, digits and
+/// `_`.
+bool isIdentifierStart(char character) {
+   return (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') ||
+          character == '_';
+}
+
+bool isIdentifierContinue(char character) {
+   return isIdentifierStart(character) || (character >= '0' && character <= '9');
+}
+
+/// A word that the lexer reads as its own token instead of as an identifier.
+struct Keyword {
+   std::string_view spelling;
+   TokenType type;
+   TokenValue value;
+};
+
+constexpr std::array KEYWORDS{
+   Keyword{.spelling = "true", .type = TokenType::BOOL_LITERAL, .value = true},
+   Keyword{.spelling = "false", .type = TokenType::BOOL_LITERAL, .value = false},
+   Keyword{.spelling = "null", .type = TokenType::NULL_LITERAL, .value = std::monostate{}},
+   Keyword{.spelling = "let", .type = TokenType::LET, .value = std::monostate{}},
+};
+
+std::optional<Keyword> findKeyword(std::string_view word) {
+   for (const Keyword& keyword : KEYWORDS) {
+      if (keyword.spelling == word) {
+         return keyword;
+      }
+   }
+   return std::nullopt;
+}
+
 size_t utf8SequenceLength(unsigned char lead_byte) {
    if (lead_byte >= 0xC2 && lead_byte <= 0xDF) {
       return 2;
@@ -40,6 +77,15 @@ size_t utf8SequenceLength(unsigned char lead_byte) {
 }
 
 }  // namespace
+
+bool isKeyword(std::string_view word) {
+   return findKeyword(word).has_value();
+}
+
+bool isPlainIdentifier(std::string_view name) {
+   return !name.empty() && isIdentifierStart(name.front()) &&
+          std::ranges::all_of(name, isIdentifierContinue) && !isKeyword(name);
+}
 
 Lexer::Lexer(std::string_view input)
     : input(input) {
@@ -243,27 +289,17 @@ Token Lexer::readIdentifierOrKeyword() {
    const SourceLocation start = current_location;
    const size_t id_start = position;
 
-   while (!isAtEnd() &&
-          (std::isalnum(static_cast<unsigned char>(peekByte())) || peekByte() == '_')) {
+   while (!isAtEnd() && isIdentifierContinue(peekByte())) {
       advanceByte();
    }
 
-   std::string identifier(input.substr(id_start, position - id_start));
+   const std::string_view identifier = input.substr(id_start, position - id_start);
 
-   if (identifier == "true") {
-      return makeToken(TokenType::BOOL_LITERAL, true, start);
-   }
-   if (identifier == "false") {
-      return makeToken(TokenType::BOOL_LITERAL, false, start);
-   }
-   if (identifier == "null") {
-      return makeToken(TokenType::NULL_LITERAL, std::monostate{}, start);
-   }
-   if (identifier == "let") {
-      return makeToken(TokenType::LET, start);
+   if (const auto keyword = findKeyword(identifier)) {
+      return makeToken(keyword->type, keyword->value, start);
    }
 
-   return makeToken(TokenType::IDENTIFIER, std::move(identifier), start);
+   return makeToken(TokenType::IDENTIFIER, std::string{identifier}, start);
 }
 
 // NOLINTNEXTLINE(readability-function-cognitive-complexity)
@@ -289,7 +325,7 @@ Token Lexer::nextToken() {
       return readNumber();
    }
 
-   if (std::isalpha(static_cast<unsigned char>(current)) || current == '_') {
+   if (isIdentifierStart(current)) {
       return readIdentifierOrKeyword();
    }
 

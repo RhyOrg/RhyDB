@@ -38,6 +38,26 @@ TEST(NullLiteral, evaluatesToANullOfItsType) {
    }
 }
 
+TEST(TimestampLiteral, hasTheTimestampType) {
+   const TimestampLiteral literal{1'797'411'795'123'456};
+   EXPECT_EQ(literal.type(), DataType::TIMESTAMP);
+   EXPECT_EQ(literal.clone()->type(), DataType::TIMESTAMP);
+   EXPECT_EQ(literal.toString(), "'2026-12-16T09:03:15.123456Z'");
+   EXPECT_TRUE(literal.freeIUs().empty());
+}
+
+TEST(TimestampLiteral, evaluatesToATimestampInMicrosecondsAndUtc) {
+   const auto expression = TimestampLiteral{1'797'411'795'123'456}.toArrowExpression().ValueOrDie();
+   const auto bound = expression.Bind(arrow::Schema{{}}).ValueOrDie();
+   const auto value =
+      arrow::compute::ExecuteScalarExpression(bound, arrow::compute::ExecBatch{{}, 1}).ValueOrDie();
+   ASSERT_TRUE(value.is_scalar());
+   EXPECT_TRUE(value.scalar()->Equals(
+      *arrow::MakeScalar(arrow::timestamp(arrow::TimeUnit::MICRO, "UTC"), 1'797'411'795'123'456)
+          .ValueOrDie()
+   ));
+}
+
 }  // namespace
 
 }  // namespace rhydb::query_engine::scalar_expressions

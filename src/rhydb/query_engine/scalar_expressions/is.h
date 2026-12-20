@@ -33,6 +33,10 @@ class Is : public ScalarExpression {
    }
 
    [[nodiscard]] std::string toString() const override;
+
+   [[nodiscard]] size_t nodeCount() const override {
+      return 1 + left->nodeCount() + right->nodeCount();
+   }
    static constexpr Kind KIND = Kind::IS;
    [[nodiscard]] Kind kind() const override { return KIND; }
 

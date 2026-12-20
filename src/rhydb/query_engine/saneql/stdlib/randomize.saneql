@@ -1,0 +1,13 @@
+-- The rows of `input` in random order. A `seed` (an integer) makes the order reproducible; without
+-- one, the start time of the query is the seed, so all unseeded calls in a query share it. Each row
+-- is ordered by the hash of its position mixed with the hash of the seed, in the hidden column
+-- `__rhydb_randomize`, which the input must not have.
+let randomize(input table, seed scalar := null) :=
+   input.withOrdinality(as := __rhydb_randomize)
+      .map({
+         __rhydb_randomize := hash(
+            bitwiseXor(__rhydb_randomize, hash(coalesce(seed::int64, currentTime()::int64)))
+         )
+      })
+      .order(by := {__rhydb_randomize})
+      .projectout({__rhydb_randomize}),

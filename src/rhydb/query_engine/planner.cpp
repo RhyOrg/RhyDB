@@ -6,6 +6,7 @@
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
+#include "rhydb/query_engine/catalog.h"
 #include "rhydb/query_engine/optimizer/aggregation_rewrite_pass.h"
 #include "rhydb/query_engine/optimizer/column_narrowing_pass.h"
 #include "rhydb/query_engine/optimizer/filter_pushdown_pass.h"
@@ -92,7 +93,9 @@ QueryPlan Planner::planSaneqlQuery(
    const config::QueryOptions& query_options,
    std::string_view request_id
 ) {
-   auto query_node = saneql::parseAndConvertToQueryTree(query_string, tables);
+   const auto catalog = Catalog::fromTables(tables);
+   auto query_node =
+      saneql::parseAndConvertToQueryTree(query_string, saneql::QueryContext{.catalog = catalog});
    return planQuery(std::move(query_node), tables, query_options, request_id);
 }
 

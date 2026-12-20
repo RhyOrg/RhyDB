@@ -241,8 +241,7 @@ TEST(ColumnNarrowingPassOrderBy, appendsSortKeyToRequired) {
    auto scan = makeScan({col("a"), col("b"), col("c")});
    auto order = std::make_unique<operators::OrderByNode>(
       std::move(scan),
-      std::vector<rhydb::query_engine::OrderByField>{{.field = col("c"), .ascending = true}},
-      std::nullopt
+      std::vector<rhydb::query_engine::OrderByField>{{.field = col("c"), .ascending = true}}
    );
 
    // Only "a" is required from above; the pass must add "c" for sorting.

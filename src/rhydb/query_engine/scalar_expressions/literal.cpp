@@ -13,6 +13,7 @@
 #include "rhydb/common/base64.h"
 #include "rhydb/common/date32.h"
 #include "rhydb/common/panic.h"
+#include "rhydb/common/timestamp.h"
 #include "rhydb/query_engine/exec_node/arrow_util.h"
 #include "rhydb/query_engine/filter/operators/empty.h"
 #include "rhydb/query_engine/filter/operators/full.h"
@@ -170,6 +171,33 @@ std::unique_ptr<ScalarExpression> DateLiteral::rewrite(
 }
 
 std::unique_ptr<filter::operators::Operator> DateLiteral::
+   compile(const Table& /*table*/, bool /*with_null_rows*/) const {
+   compileNonBooleanLiteral();
+}
+
+TimestampLiteral::TimestampLiteral(common::Timestamp value)
+    : value(value) {}
+
+std::string TimestampLiteral::toString() const {
+   return fmt::format("'{}'", common::timestampToString(value));
+}
+
+arrow::Result<arrow::compute::Expression> TimestampLiteral::toArrowExpression() const {
+   return arrow::compute::literal(
+      arrow::Datum(
+         std::make_shared<arrow::TimestampScalar>(value, exec_node::columnTypeToArrowType(type()))
+      )
+   );
+}
+
+std::unique_ptr<ScalarExpression> TimestampLiteral::rewrite(
+   const Table& /*table*/,
+   AmbiguityMode /*mode*/
+) const {
+   return std::make_unique<TimestampLiteral>(value);
+}
+
+std::unique_ptr<filter::operators::Operator> TimestampLiteral::
    compile(const Table& /*table*/, bool /*with_null_rows*/) const {
    compileNonBooleanLiteral();
 }

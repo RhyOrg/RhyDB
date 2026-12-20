@@ -26,6 +26,8 @@ class Negation : public ScalarExpression {
    }
 
    [[nodiscard]] std::string toString() const override;
+
+   [[nodiscard]] size_t nodeCount() const override { return 1 + child->nodeCount(); }
    static constexpr Kind KIND = Kind::NEGATION;
    [[nodiscard]] Kind kind() const override { return KIND; }
 

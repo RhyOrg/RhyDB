@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -16,14 +15,10 @@
 #include <arrow/compute/ordering.h>
 #include <arrow/util/async_generator_fwd.h>
 #include <fmt/format.h>
-#include <fmt/ranges.h>
 #include <nlohmann/json.hpp>
 
-#include "rhydb/common/panic.h"
 #include "rhydb/query_engine/exec_node/arrow_util.h"
 #include "rhydb/query_engine/exec_node/stop_forwarding_node.h"
-#include "rhydb/query_engine/illegal_query_exception.h"
-#include "rhydb/query_engine/operators/order_by_randomize.h"
 #include "rhydb/schema/database_schema.h"
 #include "rhydb/storage/table.h"
 
@@ -63,14 +58,9 @@ arrow::Result<arrow::acero::ExecNode*> addSortNode(
 
 }  // namespace
 
-OrderByNode::OrderByNode(
-   QueryNodePtr child,
-   std::vector<OrderByField> fields,
-   std::optional<uint32_t> randomize_seed
-)
+OrderByNode::OrderByNode(QueryNodePtr child, std::vector<OrderByField> fields)
     : child(std::move(child)),
-      fields(std::move(fields)),
-      randomize_seed(randomize_seed) {}
+      fields(std::move(fields)) {}
 
 std::vector<schema::ColumnIdentifier> OrderByNode::getOutputSchema() const {
    return child->getOutputSchema();
@@ -103,27 +93,13 @@ arrow::Result<arrow::acero::ExecNode*> OrderByNode::addToExecPlan(
          order_by_field.ascending ? NullPlacement::AtStart : NullPlacement::AtEnd;
       sort_keys.emplace_back(order_by_field.field.name, sort_order, null_placement);
    }
-   if (randomize_seed.has_value()) {
-      sort_keys.emplace_back(RANDOMIZE_HASH_FIELD_NAME);
-   }
 
    if (sort_keys.empty()) {
       return top_node;
    }
 
    const arrow::Ordering ordering{sort_keys};
-
-   if (randomize_seed.has_value()) {
-      ARROW_ASSIGN_OR_RAISE(top_node, addRandomizeColumn(plan, top_node, randomize_seed.value()));
-   }
-
-   ARROW_ASSIGN_OR_RAISE(top_node, addSortNode(plan, top_node, getOutputSchema(), ordering));
-
-   if (randomize_seed.has_value()) {
-      ARROW_ASSIGN_OR_RAISE(top_node, removeRandomizeColumn(plan, top_node));
-   }
-
-   return top_node;
+   return addSortNode(plan, top_node, getOutputSchema(), ordering);
 }
 
 nlohmann::json OrderByNode::toJson() const {
@@ -134,15 +110,11 @@ nlohmann::json OrderByNode::toJson() const {
          {"ascending", order_by_field.ascending},
       });
    }
-   nlohmann::json result{
+   return nlohmann::json{
       {"type", nodeKindToString(kind())},
       {"fields", std::move(fields_json)},
       {"child", child->toJson()},
    };
-   if (randomize_seed.has_value()) {
-      result["randomizeSeed"] = randomize_seed.value();
-   }
-   return result;
 }
 
 }  // namespace rhydb::query_engine::operators

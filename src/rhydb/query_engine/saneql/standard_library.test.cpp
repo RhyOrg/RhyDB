@@ -10,14 +10,17 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include "rhydb/query_engine/catalog.h"
 #include "rhydb/query_engine/illegal_query_exception.h"
 #include "rhydb/query_engine/saneql/ast_to_query.h"
 #include "rhydb/query_engine/saneql/function_definitions.h"
 
+using rhydb::query_engine::Catalog;
 using rhydb::query_engine::IllegalQueryException;
 using rhydb::query_engine::saneql::loadStandardLibrary;
 using rhydb::query_engine::saneql::parseAndConvertToQueryTree;
 using rhydb::query_engine::saneql::parseQuery;
+using rhydb::query_engine::saneql::QueryContext;
 using rhydb::query_engine::saneql::standardLibrary;
 using rhydb::query_engine::saneql::StandardLibraryFile;
 using rhydb::query_engine::saneql::standardLibraryFiles;
@@ -124,7 +127,11 @@ TEST(StandardLibrary, libraryDoesNotSeeQueryDefinitions) {
 TEST(StandardLibrary, errorsNameTheLibraryDefinition) {
    const std::map<rhydb::schema::TableName, std::shared_ptr<rhydb::storage::Table>> no_tables;
    EXPECT_THAT(
-      [&] { (void)parseAndConvertToQueryTree("reference('main')", no_tables); },
+      [&] {
+         (void)parseAndConvertToQueryTree(
+            "reference('main')", QueryContext{.catalog = Catalog::fromTables(no_tables)}
+         );
+      },
       ThrowsMessage<IllegalQueryException>(
          "in reference(...) at 1:1: table 'reference_genomes' not found in database"
       )
@@ -140,7 +147,7 @@ TEST(StandardLibrary, errorsNameTheEnclosingDefinitions) {
             "let first(t table) := t.limit(1),\n"
             "let firstReference(n scalar) := first(reference(n)),\n"
             "firstReference('main')",
-            no_tables
+            QueryContext{.catalog = Catalog::fromTables(no_tables)}
          );
       },
       ThrowsMessage<IllegalQueryException>(

@@ -108,7 +108,7 @@ ScalarExpressionPtr lineageFilterOverTables(
    const std::string& lineages,
    const std::string& aliases,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    const std::string column = ast::quoteIdentifier(ast::extractIdentifierName(args.at("column")));
    const auto& value_expression = args.at("value");
@@ -143,7 +143,7 @@ ScalarExpressionPtr lineageFilterOverTables(
 ScalarExpressionPtr handleLineageFromTables(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    return lineageFilterOverTables(
       "lineageFromTables",
@@ -158,7 +158,7 @@ ScalarExpressionPtr handleLineageFromTables(
 ScalarExpressionPtr handleLineage(
    const BoundArguments& args,
    const std::vector<schema::ColumnIdentifier>& schema,
-   const ScalarConversionContext& context
+   const QueryContext& context
 ) {
    const std::string column = ast::extractIdentifierName(args.at("column"));
    return lineageFilterOverTables(

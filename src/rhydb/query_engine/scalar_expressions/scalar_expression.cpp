@@ -4,6 +4,14 @@
 
 namespace rhydb::query_engine::scalar_expressions {
 
+size_t nodeCountOf(const ScalarExpressionVector& expressions) {
+   size_t result = 0;
+   for (const auto& expression : expressions) {
+      result += expression->nodeCount();
+   }
+   return result;
+}
+
 ScalarExpression::ScalarExpression() = default;
 
 arrow::Result<arrow::compute::Expression> ScalarExpression::toArrowExpression() const {

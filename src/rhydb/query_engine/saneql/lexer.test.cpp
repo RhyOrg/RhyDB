@@ -1,10 +1,14 @@
 #include "rhydb/query_engine/saneql/lexer.h"
 
+#include <string_view>
+
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include "rhydb/query_engine/saneql/parse_exception.h"
 
+using rhydb::query_engine::saneql::isKeyword;
+using rhydb::query_engine::saneql::isPlainIdentifier;
 using rhydb::query_engine::saneql::Lexer;
 using rhydb::query_engine::saneql::ParseException;
 using rhydb::query_engine::saneql::TokenType;
@@ -124,6 +128,72 @@ TEST(SaneQLLexer, tokenizesNullLiteral) {
    auto tokens = lexer.tokenizeAll();
    ASSERT_EQ(tokens.size(), 2);
    EXPECT_EQ(tokens[0].type, TokenType::NULL_LITERAL);
+}
+
+TEST(SaneQLLexer, tokenizesLetKeyword) {
+   Lexer lexer("let");
+   auto tokens = lexer.tokenizeAll();
+   ASSERT_EQ(tokens.size(), 2);
+   EXPECT_EQ(tokens[0].type, TokenType::LET);
+}
+
+TEST(SaneQLLexer, keywordsAreCaseSensitiveAndWholeWords) {
+   Lexer lexer("True NULL lets _let null_");
+   auto tokens = lexer.tokenizeAll();
+   ASSERT_EQ(tokens.size(), 6);
+   for (size_t i = 0; i < 5; ++i) {
+      EXPECT_EQ(tokens[i].type, TokenType::IDENTIFIER);
+   }
+   EXPECT_EQ(tokens[2].getStringValue(), "lets");
+}
+
+TEST(SaneQLLexer, isKeyword) {
+   EXPECT_TRUE(isKeyword("true"));
+   EXPECT_TRUE(isKeyword("false"));
+   EXPECT_TRUE(isKeyword("null"));
+   EXPECT_TRUE(isKeyword("let"));
+   EXPECT_FALSE(isKeyword(""));
+   EXPECT_FALSE(isKeyword("TRUE"));
+   EXPECT_FALSE(isKeyword("lets"));
+   EXPECT_FALSE(isKeyword("country"));
+   // Parameter types of definitions are ordinary identifiers.
+   EXPECT_FALSE(isKeyword("scalar"));
+   EXPECT_FALSE(isKeyword("table"));
+}
+
+TEST(SaneQLLexer, isPlainIdentifier) {
+   EXPECT_TRUE(isPlainIdentifier("country"));
+   EXPECT_TRUE(isPlainIdentifier("_x1"));
+   EXPECT_TRUE(isPlainIdentifier("_"));
+   EXPECT_TRUE(isPlainIdentifier("Lineage_2"));
+   EXPECT_TRUE(isPlainIdentifier("TRUE"));
+   EXPECT_FALSE(isPlainIdentifier(""));
+   EXPECT_FALSE(isPlainIdentifier("true"));
+   EXPECT_FALSE(isPlainIdentifier("false"));
+   EXPECT_FALSE(isPlainIdentifier("null"));
+   EXPECT_FALSE(isPlainIdentifier("let"));
+   EXPECT_FALSE(isPlainIdentifier("1x"));
+   EXPECT_FALSE(isPlainIdentifier("a-b"));
+   EXPECT_FALSE(isPlainIdentifier("a b"));
+   EXPECT_FALSE(isPlainIdentifier("a.b"));
+   EXPECT_FALSE(isPlainIdentifier("\xC3\xA4"));
+   EXPECT_FALSE(isPlainIdentifier("a\xC3\xA4"));
+}
+
+TEST(SaneQLLexer, isPlainIdentifierAgreesWithTheLexer) {
+   for (const std::string_view name :
+        {"country", "_x1", "TRUE", "true", "false", "null", "let", "1x", "a-b", "a.b"}) {
+      Lexer lexer(name);
+      bool lexed_as_one_identifier = false;
+      try {
+         auto tokens = lexer.tokenizeAll();
+         lexed_as_one_identifier = tokens.size() == 2 && tokens[0].type == TokenType::IDENTIFIER &&
+                                   tokens[0].getStringValue() == name;
+      } catch (const ParseException&) {
+         lexed_as_one_identifier = false;
+      }
+      EXPECT_EQ(isPlainIdentifier(name), lexed_as_one_identifier) << name;
+   }
 }
 
 TEST(SaneQLLexer, tokenizesOperators) {
