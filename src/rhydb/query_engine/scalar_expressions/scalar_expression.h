@@ -34,6 +34,7 @@ class ScalarExpression {
       CONCAT,
       COALESCE,
       ISO_WEEK,
+      EXTRACT_YEAR,
       HASH,
       BITWISE_XOR,
       CAST,

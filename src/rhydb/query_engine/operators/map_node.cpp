@@ -20,6 +20,7 @@
 #include "rhydb/query_engine/scalar_expressions/cast.h"
 #include "rhydb/query_engine/scalar_expressions/coalesce.h"
 #include "rhydb/query_engine/scalar_expressions/concat.h"
+#include "rhydb/query_engine/scalar_expressions/extract_year.h"
 #include "rhydb/query_engine/scalar_expressions/hash.h"
 #include "rhydb/query_engine/scalar_expressions/iso_week.h"
 #include "rhydb/query_engine/scalar_expressions/zstd_decompress_scalar.h"
@@ -32,6 +33,7 @@ using scalar_expressions::Cast;
 using scalar_expressions::Coalesce;
 using scalar_expressions::Concat;
 using scalar_expressions::dynCast;
+using scalar_expressions::ExtractYear;
 using scalar_expressions::Hash;
 using scalar_expressions::IsoWeek;
 using scalar_expressions::ScalarExpression;
@@ -52,6 +54,9 @@ size_t sumDecompressDictionarySizes(const ScalarExpression& expression) {
    }
    if (const auto* iso_week = dynCast<IsoWeek>(&expression)) {
       return sumDecompressDictionarySizes(*iso_week->input);
+   }
+   if (const auto* extract_year = dynCast<ExtractYear>(&expression)) {
+      return sumDecompressDictionarySizes(*extract_year->input);
    }
    if (const auto* cast = dynCast<Cast>(&expression)) {
       return sumDecompressDictionarySizes(*cast->input);
