@@ -8,8 +8,8 @@
     "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.0.2",
     "@commitlint/types": "^21.0.0",
-    "release-please": "^17.12.0",
-    "typescript": "^7.0.0"
+    "release-please": "^17.13.1",
+    "typescript": "^7.1.2"
   },
   "scripts": {
     "commitlint:last-commit": "commitlint --from=HEAD~1 --verbose",
