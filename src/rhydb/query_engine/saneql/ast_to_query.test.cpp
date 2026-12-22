@@ -824,6 +824,48 @@ TEST(AstToQueryMap, isoWeekOnNonDateColumnThrows) {
    );
 }
 
+TEST(AstToQueryMap, extractYearResolvesToInt32OfDateColumn) {
+   auto tables = makeTablesWithDefault();
+   const auto query_tree =
+      parseAndConvertToQueryTree("data.map({y := date.extractYear()})", tables);
+   const auto output_schema = query_tree->getOutputSchema();
+   const auto found =
+      std::ranges::find_if(output_schema, [](const auto& col) { return col.name == "y"; });
+   ASSERT_NE(found, output_schema.end());
+   EXPECT_EQ(found->type, rhydb::schema::DataType::INT32);
+}
+
+TEST(AstToQueryMap, extractYearAcceptsDateLiteral) {
+   auto tables = makeTablesWithDefault();
+   EXPECT_NO_THROW(
+      (void)parseAndConvertToQueryTree("data.map({y := '2026-03-17'::date.extractYear()})", tables)
+   );
+}
+
+TEST(AstToQueryMap, extractYearOnUnknownColumnThrows) {
+   auto tables = makeTablesWithDefault();
+   EXPECT_THAT(
+      [&tables]() {
+         (void)parseAndConvertToQueryTree("data.map({y := nope.extractYear()})", tables);
+      },
+      ThrowsMessage<IllegalQueryException>(
+         ::testing::HasSubstr("extractYear() input references unknown column 'nope'")
+      )
+   );
+}
+
+TEST(AstToQueryMap, extractYearOnNonDateColumnThrows) {
+   auto tables = makeTablesWithDefault();
+   EXPECT_THAT(
+      [&tables]() {
+         (void)parseAndConvertToQueryTree("data.map({y := id.extractYear()})", tables);
+      },
+      ThrowsMessage<IllegalQueryException>(
+         ::testing::HasSubstr("extractYear(): the input id must be a date, but is of type STRING")
+      )
+   );
+}
+
 TEST(AstToQueryMap, hashResolvesToInt64) {
    auto tables = makeTablesWithDefault();
    const auto query_tree = parseAndConvertToQueryTree("data.map({h := hash(5)})", tables);

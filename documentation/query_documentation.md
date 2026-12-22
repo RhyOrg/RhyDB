@@ -1004,6 +1004,15 @@ Maps a date `input` to its ISO 8601 week date, formatted as `<ISO-year>-W<ISO-we
 data.map({week := date.isoWeek()})
 ```
 
+### `extractYear(input)`
+
+Maps a date `input` to its calendar year as an `int32` (e.g. `2021-03-21` is `2021`). Unlike the year in `isoWeek`, this is never the ISO week-numbering year: `2021-01-01` is `2021`. `input` must be a date. A `null` date yields `null`.
+
+```
+data.map({year := date.extractYear()})
+data.group(by:={date.extractYear()}, aggs:={count:=count()})
+```
+
 ### `concat(left, right)`
 
 Concatenates the two string arguments `left` and `right` into a single string.
