@@ -6,6 +6,7 @@
 #include "rhydb/query_engine/operators/fetch_node.h"
 #include "rhydb/query_engine/operators/order_by_node.h"
 #include "rhydb/query_engine/operators/order_by_with_limit_node.h"
+#include "rhydb/query_engine/operators/project_node.h"
 #include "rhydb/query_engine/operators/query_node.h"
 #include "rhydb/query_engine/operators/with_ordinality_node.h"
 
@@ -27,6 +28,19 @@ bool pushableBelowOrdinality(const operators::FetchNode& node) {
 
 // NOLINTNEXTLINE(misc-no-recursion)
 operators::QueryNodePtr SelectKRewritePass::operator()(operators::FetchNode& node) {
+   // A projection neither drops nor reorders rows, so a fetch (with or without an offset) selects
+   // the same rows below it. Turn Fetch(Project(child)) into Project(Fetch(child)) and recurse on
+   // the pushed-down fetch so it can combine with an underlying order-by.
+   if (node.child->kind() == operators::NodeKind::PROJECT) {
+      auto project = std::move(node.child);
+      auto& project_node = static_cast<operators::ProjectNode&>(*project);
+      project_node.child = std::make_unique<operators::FetchNode>(
+         std::move(project_node.child), node.count, node.offset
+      );
+      propagateToNode(project_node.child);
+      return project;
+   }
+
    if (pushableBelowOrdinality(node)) {
       // Turn Fetch(WithOrdinality(child)) into WithOrdinality(Fetch(child)) and recurse on the
       // pushed-down fetch so it can combine with an underlying order-by.
