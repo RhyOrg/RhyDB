@@ -83,6 +83,7 @@
 using rhydb::AminoAcid;
 using rhydb::Nucleotide;
 using rhydb::query_engine::filter::operators::Comparator;
+using rhydb::query_engine::operators::AggregateNode;
 using rhydb::query_engine::saneql::ast::BinaryOp;
 using rhydb::query_engine::saneql::ast::TypeCast;
 using rhydb::query_engine::scalar_expressions::castConstant;
@@ -112,18 +113,38 @@ auto withDefinitionInErrors(const ast::Expression& ast, const Convert& convert) 
    if (ast.expanded_from.empty()) {
       return convert();
    }
+   // The nodes of the body take the location of the call (see expandFunctionDefinitions)
+   const auto context =
+      fmt::format("in {}(...) at {}: ", ast.expanded_from, ast.location.toString());
    try {
       return convert();
    } catch (const IllegalQueryException& exception) {
-      // The nodes of the body take the location of the call (see expandFunctionDefinitions)
-      const auto context =
-         fmt::format("in {}(...) at {}: ", ast.expanded_from, ast.location.toString());
       const std::string_view message = exception.what();
       if (message.starts_with(context)) {
          throw;
       }
+      if (const auto* unknown_column = dynamic_cast<const UnknownColumnException*>(&exception)) {
+         throw UnknownColumnException(unknown_column->columnName(), "{}{}", context, message);
+      }
       throw IllegalQueryException(fmt::format("{}{}", context, message));
    }
+}
+
+/// Returns the column `column_name` of `schema`. If `schema` has no such column, throws an
+/// UnknownColumnException with the message `fmt_str` formatted with `args`.
+template <typename... Args>
+const schema::ColumnIdentifier& findColumnOrThrow(
+   const std::vector<schema::ColumnIdentifier>& schema,
+   const std::string& column_name,
+   fmt::format_string<Args...> fmt_str,
+   Args&&... args
+) {
+   const auto found =
+      std::ranges::find_if(schema, [&](const auto& col) { return col.name == column_name; });
+   if (found == schema.end()) {
+      throw UnknownColumnException(column_name, fmt_str, std::forward<Args>(args)...);
+   }
+   return *found;
 }
 
 /// Resolves a column name against the input's output schema so that filter leaf
@@ -132,12 +153,9 @@ schema::ColumnIdentifier resolveColumn(
    const std::string& column_name,
    const std::vector<schema::ColumnIdentifier>& schema
 ) {
-   const auto found =
-      std::ranges::find_if(schema, [&](const auto& col) { return col.name == column_name; });
-   CHECK_RHYDB_QUERY(
-      found != schema.end(), "The database does not contain the column '{}'", column_name
+   return findColumnOrThrow(
+      schema, column_name, "The database does not contain the column '{}'", column_name
    );
-   return *found;
 }
 
 /// Builds a scalar Expression from a function call (e.g. `seq.at(3)`) appearing in
@@ -167,10 +185,9 @@ std::unique_ptr<ScalarExpression> convertScalarFunctionCall(
    // Validate that every referenced column actually exists, mirroring the check for
    // a bare column reference.
    for (const auto& referenced : expression->freeIUs()) {
-      const bool exists =
-         std::ranges::any_of(schema, [&](const auto& col) { return col.name == referenced.name; });
-      CHECK_RHYDB_QUERY(
-         exists,
+      (void)findColumnOrThrow(
+         schema,
+         referenced.name,
          "{} references unknown column '{}' at {}:{}",
          error_context,
          referenced.name,
@@ -207,16 +224,15 @@ std::unique_ptr<ScalarExpression> convertToScalarWithoutDefinition(
 
    if (std::holds_alternative<ast::Identifier>(value)) {
       const auto& name = std::get<ast::Identifier>(value).name;
-      auto found = std::ranges::find_if(schema, [&](const auto& col) { return col.name == name; });
-      CHECK_RHYDB_QUERY(
-         found != schema.end(),
+      return std::make_unique<scalar_expressions::FieldRef>(findColumnOrThrow(
+         schema,
+         name,
          "{} references unknown column '{}' at {}:{}",
          error_context,
          name,
          location.line,
          location.column
-      );
-      return std::make_unique<scalar_expressions::FieldRef>(*found);
+      ));
    }
    if (std::holds_alternative<ast::IntLiteral>(value)) {
       // Integer literals are width-agnostic: the value is kept as a full-range int64
@@ -1058,16 +1074,14 @@ ScalarExpressionPtr convertIdentifierToFilter(
    const ast::Expression& ast,
    const std::vector<schema::ColumnIdentifier>& schema
 ) {
-   auto found =
-      std::ranges::find_if(schema, [&](const auto& col) { return col.name == node.name; });
-   CHECK_RHYDB_QUERY(
-      found != schema.end(),
+   return std::make_unique<scalar_expressions::FieldRef>(findColumnOrThrow(
+      schema,
+      node.name,
       "filter references unknown column '{}' at {}:{}",
       node.name,
       ast.location.line,
       ast.location.column
-   );
-   return std::make_unique<scalar_expressions::FieldRef>(*found);
+   ));
 }
 
 /// A cast used directly as a predicate, e.g. `filter(flag::boolean)`; only casts to boolean are
@@ -1207,12 +1221,12 @@ operators::AggregateFunction parseAggregateFunctionName(const std::string& funct
 }
 
 /// Checks the arguments of `count()` / `count(column)`: at most one source column, of any type
-void validateCountArguments(const ast::RecordField& field, const ast::FunctionCall& func) {
+void validateCountArguments(std::string_view name, const ast::FunctionCall& func) {
    CHECK_RHYDB_QUERY(
       func.positional_arguments.size() <= 1 && func.named_arguments.empty(),
       "aggregate '{}': count expects no argument or exactly one column argument, e.g. count() or "
       "count(age)",
-      field.name
+      name
    );
 }
 
@@ -1224,19 +1238,19 @@ bool isNumericColumnType(const DataTypePtr& type) {
 
 /// Checks the arguments of `sum(column)`: exactly one source column, which must be numeric
 void validateSumArguments(
-   const ast::RecordField& field,
+   std::string_view name,
    const ast::FunctionCall& func,
    const std::optional<schema::ColumnIdentifier>& source_column
 ) {
    CHECK_RHYDB_QUERY(
       func.positional_arguments.size() == 1 && func.named_arguments.empty(),
       "aggregate '{}': sum expects exactly one column argument, e.g. sum(age)",
-      field.name
+      name
    );
    CHECK_RHYDB_QUERY(
       isNumericColumnType(source_column->type),
       "aggregate '{}': sum requires a numeric (int, int64 or float) column, but '{}' has type {}",
-      field.name,
+      name,
       source_column->name,
       dataTypeToString(source_column->type)
    );
@@ -1252,14 +1266,14 @@ bool isOrderedColumnType(const DataTypePtr& type) {
 /// Checks the arguments of `min(column)` / `max(column)`: exactly one source column, whose
 /// values must be ordered (i.e. not a sequence)
 void validateMinMaxArguments(
-   const ast::RecordField& field,
+   std::string_view name,
    const ast::FunctionCall& func,
    const std::optional<schema::ColumnIdentifier>& source_column
 ) {
    CHECK_RHYDB_QUERY(
       func.positional_arguments.size() == 1 && func.named_arguments.empty(),
       "aggregate '{}': {} expects exactly one column argument, e.g. {}(age)",
-      field.name,
+      name,
       func.function_name,
       func.function_name
    );
@@ -1267,7 +1281,7 @@ void validateMinMaxArguments(
       isOrderedColumnType(source_column->type),
       "aggregate '{}': {} requires a numeric, date, timestamp, string or boolean column, but '{}' "
       "has type {}",
-      field.name,
+      name,
       func.function_name,
       source_column->name,
       dataTypeToString(source_column->type)
@@ -1279,43 +1293,42 @@ struct GroupByArgs {
    std::vector<operators::AggregateDefinition> aggregates;
 };
 
+/// Parses the aggregate `value` (e.g. `count()` or `sum(col)`) whose output column is `name`
 operators::AggregateDefinition parseAggregateDefinition(
-   const ast::RecordField& field,
+   const std::string& name,
+   const ast::Expression& value,
    const std::vector<schema::ColumnIdentifier>& schema
 ) {
    CHECK_RHYDB_QUERY(
-      std::holds_alternative<ast::FunctionCall>(field.value->value),
+      std::holds_alternative<ast::FunctionCall>(value.value),
       "aggregate definition '{}' must be a function call (e.g. count(), sum(col))",
-      field.name
+      name
    );
-   const auto& func = std::get<ast::FunctionCall>(field.value->value);
+   const auto& func = std::get<ast::FunctionCall>(value.value);
    auto agg_func = parseAggregateFunctionName(func.function_name);
    std::optional<schema::ColumnIdentifier> source_column;
    if (!func.positional_arguments.empty()) {
       auto source_column_name = extractIdentifierName(*func.positional_arguments[0].value);
-      auto found = std::ranges::find_if(schema, [&](const auto& col) {
-         return col.name == source_column_name;
-      });
-      CHECK_RHYDB_QUERY(
-         found != schema.end(),
+      source_column = findColumnOrThrow(
+         schema,
+         source_column_name,
          "source column {} is not present in the input's output schema",
          source_column_name
       );
-      source_column = *found;
    }
    if (agg_func == operators::AggregateFunction::COUNT) {
-      validateCountArguments(field, func);
+      validateCountArguments(name, func);
    }
    if (agg_func == operators::AggregateFunction::SUM) {
-      validateSumArguments(field, func, source_column);
+      validateSumArguments(name, func, source_column);
    }
    if (
       agg_func == operators::AggregateFunction::MIN || agg_func == operators::AggregateFunction::MAX
    ) {
-      validateMinMaxArguments(field, func, source_column);
+      validateMinMaxArguments(name, func, source_column);
    }
    return {
-      .output_name = field.name,
+      .output_name = name,
       .function = agg_func,
       .source_column = std::move(source_column),
    };
@@ -1396,7 +1409,7 @@ GroupByArgs parseGroupBySpecs(
    );
    const auto& record = std::get<ast::RecordLiteral>(agg_expr.value);
    for (const auto& field : record.fields) {
-      result.aggregates.push_back(parseAggregateDefinition(field, child_schema));
+      result.aggregates.push_back(parseAggregateDefinition(field.name, *field.value, child_schema));
    }
 
    return result;
@@ -1608,8 +1621,67 @@ operators::QueryNodePtr handleGroupBy(const BoundArguments& args, const QueryCon
       child =
          std::make_unique<operators::MapNode>(std::move(child), std::move(group_by_assignments));
    }
-   return std::make_unique<operators::AggregateNode>(
+   return std::make_unique<AggregateNode>(
       std::move(child), std::move(group_by_fields), std::move(aggregates)
+   );
+}
+
+/// `T.aggregate(agg)` as a relation: `T.group(by:={}, aggs:={<agg> := agg})`, a single row whose
+/// single column is named after the source text of `agg` (as a group key, see groupByColumnName)
+// NOLINTNEXTLINE(misc-no-recursion)
+operators::QueryNodePtr handleAggregate(const BoundArguments& args, const QueryContext& context) {
+   const auto& aggregate = args.at("aggregate");
+   CHECK_RHYDB_QUERY(
+      std::holds_alternative<ast::FunctionCall>(aggregate.value),
+      "aggregate() expects a single aggregate function call like count() or min(age), got {} at {}",
+      aggregate.toString(),
+      aggregate.location.toString()
+   );
+   auto child = convertExpression(args.at("input"), context);
+   auto definition =
+      parseAggregateDefinition(groupByColumnName(aggregate), aggregate, child->getOutputSchema());
+   return std::make_unique<AggregateNode>(
+      std::move(child), std::vector<schema::ColumnIdentifier>{}, std::vector{std::move(definition)}
+   );
+}
+
+/// Rejects an error of an aggregate() subquery that stems from a column of the outer table, which
+/// the subquery cannot see: it is evaluated once, before the outer query runs. The message starts
+/// with that of `exception`, so that a definition named there is not named again (see
+/// withDefinitionInErrors).
+void checkNotCorrelated(
+   const UnknownColumnException& exception,
+   const std::vector<schema::ColumnIdentifier>& outer_schema
+) {
+   const bool is_outer_column = std::ranges::any_of(outer_schema, [&](const auto& column) {
+      return column.name == exception.columnName();
+   });
+   CHECK_RHYDB_QUERY(
+      !is_outer_column,
+      "{}; aggregate() cannot refer to '{}', a column of the outer table: only uncorrelated "
+      "subqueries are supported",
+      exception.what(),
+      exception.columnName()
+   );
+}
+
+/// `T.aggregate(agg)` as a value: the uncorrelated subquery is run while the query is converted,
+/// and its single value becomes a literal (a null literal for a null result)
+// NOLINTNEXTLINE(misc-no-recursion)
+ScalarExpressionPtr handleAggregateValue(
+   const BoundArguments& args,
+   const std::vector<schema::ColumnIdentifier>& schema,
+   const QueryContext& context
+) {
+   operators::QueryNodePtr subquery;
+   try {
+      subquery = handleAggregate(args, context);
+   } catch (const UnknownColumnException& exception) {
+      checkNotCorrelated(exception, schema);
+      throw;
+   }
+   return materializeSubqueryValue(
+      std::move(subquery), context.catalog.tables(), "aggregate_subquery"
    );
 }
 
@@ -1624,14 +1696,10 @@ operators::QueryNodePtr handleProject(const BoundArguments& args, const QueryCon
    auto child_schema = child->getOutputSchema();
    std::vector<schema::ColumnIdentifier> fields;
    for (const auto& name : field_names) {
-      auto found =
-         std::ranges::find_if(child_schema, [&](const auto& col) { return col.name == name; });
-      CHECK_RHYDB_QUERY(
-         found != child_schema.end(),
-         "project field '{}' is not present in the input's output schema",
-         name
+      const auto& found = findColumnOrThrow(
+         child_schema, name, "project field '{}' is not present in the input's output schema", name
       );
-      fields.emplace_back(name, found->type);
+      fields.emplace_back(name, found.type);
    }
    return std::make_unique<operators::ProjectNode>(std::move(child), std::move(fields));
 }
@@ -1646,10 +1714,9 @@ operators::QueryNodePtr handleProjectout(const BoundArguments& args, const Query
    auto child = convertExpression(args.at("input"), context);
    auto child_schema = child->getOutputSchema();
    for (const auto& name : remove_names) {
-      auto found =
-         std::ranges::find_if(child_schema, [&](const auto& col) { return col.name == name; });
-      CHECK_RHYDB_QUERY(
-         found != child_schema.end(),
+      (void)findColumnOrThrow(
+         child_schema,
+         name,
          "projectout field '{}' is not present in the input's output schema",
          name
       );
@@ -2198,6 +2265,8 @@ FunctionRegistry::FunctionRegistry() {
 
    registerFunction("group", {{pos("input"), pos("by"), pos("aggs")}}, handleGroupBy);
 
+   registerFunction("aggregate", {{pos("input"), pos("aggregate")}}, handleAggregate);
+
    registerFunction("project", {{pos("input"), pos("expressions")}}, handleProject);
 
    registerFunction("projectout", {{pos("input"), pos("remove")}}, handleProjectout);
@@ -2279,6 +2348,8 @@ ScalarFunctionRegistry::ScalarFunctionRegistry() {
    registerFunction("between", {{pos("column"), pos("from"), pos("to")}}, handleBetween);
 
    registerFunction("in", {{pos("column"), pos("values")}}, handleIn);
+
+   registerFunction("aggregate", {{pos("input"), pos("aggregate")}}, handleAggregateValue);
 
    registerFunction("is", {{pos("left"), pos("right")}}, handleIs);
    registerFunction("isNull", {{pos("column")}}, handleIsNull);
