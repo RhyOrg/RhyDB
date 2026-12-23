@@ -50,19 +50,13 @@ operators::QueryNodePtr SelectKRewritePass::operator()(operators::FetchNode& nod
    }
    auto& order_by = static_cast<operators::OrderByNode&>(*node.child);
 
-   // An order-by with neither sort fields nor a randomize seed performs no ordering at all, so
-   // there is nothing to combine. A randomize seed (with or without fields) is fine: the combined
-   // node applies the same random-hash top-k.
-   if (order_by.fields.empty() && !order_by.randomize_seed.has_value()) {
+   // An order-by without sort fields performs no ordering at all, so there is nothing to combine.
+   if (order_by.fields.empty()) {
       return nullptr;
    }
 
    return std::make_unique<operators::OrderByWithLimitNode>(
-      std::move(order_by.child),
-      std::move(order_by.fields),
-      node.count.value(),
-      node.offset,
-      order_by.randomize_seed
+      std::move(order_by.child), std::move(order_by.fields), node.count.value(), node.offset
    );
 }
 

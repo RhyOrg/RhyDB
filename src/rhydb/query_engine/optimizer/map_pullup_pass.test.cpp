@@ -558,7 +558,7 @@ TEST(MapPullupPass, pullsMapUpThroughFetchAndOrderByOverProject) {
       {.field = {.name = "id", .type = DataType::STRING}, .ascending = true},
    };
    auto order_by = std::make_unique<operators::OrderByNode>(
-      makeProjectIdAndX(makeMap(makeScan())), std::move(fields), std::nullopt
+      makeProjectIdAndX(makeMap(makeScan())), std::move(fields)
    );
    auto fetch = std::make_unique<operators::FetchNode>(std::move(order_by), 40, std::nullopt);
 
@@ -585,7 +585,7 @@ TEST(MapPullupPass, doesNotPullMapUpThroughOrderByOverProjectOnProducedColumn) {
       {.field = {.name = "x", .type = DataType::INT64}, .ascending = true},
    };
    auto order_by = std::make_unique<operators::OrderByNode>(
-      makeProjectIdAndX(makeMap(makeScan())), std::move(fields), std::nullopt
+      makeProjectIdAndX(makeMap(makeScan())), std::move(fields)
    );
 
    auto result = MapPullupPass::run(std::move(order_by));
@@ -605,9 +605,7 @@ TEST(MapPullupPass, pullsMapUpThroughOrderBy) {
    std::vector<rhydb::query_engine::OrderByField> fields{
       {.field = {.name = "id", .type = DataType::STRING}, .ascending = true},
    };
-   auto order_by = std::make_unique<operators::OrderByNode>(
-      makeMap(makeScan()), std::move(fields), std::nullopt
-   );
+   auto order_by = std::make_unique<operators::OrderByNode>(makeMap(makeScan()), std::move(fields));
 
    auto result = MapPullupPass::run(std::move(order_by));
 
@@ -621,26 +619,6 @@ TEST(MapPullupPass, pullsMapUpThroughOrderBy) {
    EXPECT_EQ(moved_order_by->child->kind(), operators::NodeKind::TABLE_SCAN);
 }
 
-// The randomize seed is preserved when the OrderBy moves below the Map.
-
-TEST(MapPullupPass, pullsMapUpThroughOrderByPreservingRandomizeSeed) {
-   std::vector<rhydb::query_engine::OrderByField> fields{
-      {.field = {.name = "id", .type = DataType::STRING}, .ascending = true},
-   };
-   auto order_by = std::make_unique<operators::OrderByNode>(
-      makeMap(makeScan()), std::move(fields), std::optional<uint32_t>{42}
-   );
-
-   auto result = MapPullupPass::run(std::move(order_by));
-
-   ASSERT_EQ(result->kind(), operators::NodeKind::MAP);
-   auto* map = dynamic_cast<operators::MapNode*>(result.get());
-   ASSERT_EQ(map->child->kind(), operators::NodeKind::ORDER_BY);
-   auto* moved_order_by = dynamic_cast<operators::OrderByNode*>(map->child.get());
-   ASSERT_TRUE(moved_order_by->randomize_seed.has_value());
-   EXPECT_EQ(moved_order_by->randomize_seed.value(), 42);
-}
-
 // --- Blocked: an order-by field references a column the MapNode produces, so swapping would
 // change ordering. The MapNode stays below the OrderBy. ---
 
@@ -649,9 +627,7 @@ TEST(MapPullupPass, doesNotPullMapUpThroughOrderByOnProducedColumn) {
    std::vector<rhydb::query_engine::OrderByField> fields{
       {.field = {.name = "x", .type = DataType::INT64}, .ascending = true},
    };
-   auto order_by = std::make_unique<operators::OrderByNode>(
-      makeMap(makeScan()), std::move(fields), std::nullopt
-   );
+   auto order_by = std::make_unique<operators::OrderByNode>(makeMap(makeScan()), std::move(fields));
 
    auto result = MapPullupPass::run(std::move(order_by));
 
