@@ -29,6 +29,8 @@ class Int32Literal : public ScalarExpression {
    [[nodiscard]] Kind kind() const override { return KIND; }
    [[nodiscard]] size_t nodeCount() const override { return 1; }
 
+   [[nodiscard]] std::vector<schema::ColumnIdentifier> freeIUs() const override { return {}; }
+
    [[nodiscard]] std::unique_ptr<ScalarExpression> clone() const override {
       return std::make_unique<Int32Literal>(value);
    }
@@ -59,6 +61,8 @@ class Int64Literal : public ScalarExpression {
    static constexpr Kind KIND = Kind::INT64_LITERAL;
    [[nodiscard]] Kind kind() const override { return KIND; }
    [[nodiscard]] size_t nodeCount() const override { return 1; }
+
+   [[nodiscard]] std::vector<schema::ColumnIdentifier> freeIUs() const override { return {}; }
 
    [[nodiscard]] std::unique_ptr<ScalarExpression> clone() const override {
       return std::make_unique<Int64Literal>(value);
@@ -91,6 +95,8 @@ class FloatLiteral : public ScalarExpression {
    [[nodiscard]] Kind kind() const override { return KIND; }
    [[nodiscard]] size_t nodeCount() const override { return 1; }
 
+   [[nodiscard]] std::vector<schema::ColumnIdentifier> freeIUs() const override { return {}; }
+
    [[nodiscard]] std::unique_ptr<ScalarExpression> clone() const override {
       return std::make_unique<FloatLiteral>(value);
    }
@@ -121,6 +127,8 @@ class StringLiteral : public ScalarExpression {
    static constexpr Kind KIND = Kind::STRING_LITERAL;
    [[nodiscard]] Kind kind() const override { return KIND; }
    [[nodiscard]] size_t nodeCount() const override { return 1; }
+
+   [[nodiscard]] std::vector<schema::ColumnIdentifier> freeIUs() const override { return {}; }
 
    [[nodiscard]] std::unique_ptr<ScalarExpression> clone() const override {
       return std::make_unique<StringLiteral>(value);
@@ -153,6 +161,8 @@ class BoolLiteral : public ScalarExpression {
    [[nodiscard]] Kind kind() const override { return KIND; }
    [[nodiscard]] size_t nodeCount() const override { return 1; }
 
+   [[nodiscard]] std::vector<schema::ColumnIdentifier> freeIUs() const override { return {}; }
+
    [[nodiscard]] std::unique_ptr<ScalarExpression> clone() const override {
       return std::make_unique<BoolLiteral>(value);
    }
@@ -183,6 +193,8 @@ class DateLiteral : public ScalarExpression {
    static constexpr Kind KIND = Kind::DATE_LITERAL;
    [[nodiscard]] Kind kind() const override { return KIND; }
    [[nodiscard]] size_t nodeCount() const override { return 1; }
+
+   [[nodiscard]] std::vector<schema::ColumnIdentifier> freeIUs() const override { return {}; }
 
    [[nodiscard]] std::unique_ptr<ScalarExpression> clone() const override {
       return std::make_unique<DateLiteral>(value);
@@ -248,6 +260,8 @@ class BinaryLiteral : public ScalarExpression {
    [[nodiscard]] Kind kind() const override { return KIND; }
    [[nodiscard]] size_t nodeCount() const override { return 1; }
 
+   [[nodiscard]] std::vector<schema::ColumnIdentifier> freeIUs() const override { return {}; }
+
    [[nodiscard]] std::unique_ptr<ScalarExpression> clone() const override {
       return std::make_unique<BinaryLiteral>(value);
    }
@@ -281,6 +295,8 @@ class NullLiteral : public ScalarExpression {
    static constexpr Kind KIND = Kind::NULL_LITERAL;
    [[nodiscard]] Kind kind() const override { return KIND; }
    [[nodiscard]] size_t nodeCount() const override { return 1; }
+
+   [[nodiscard]] std::vector<schema::ColumnIdentifier> freeIUs() const override { return {}; }
 
    [[nodiscard]] std::unique_ptr<ScalarExpression> clone() const override {
       return std::make_unique<NullLiteral>(value_type);
