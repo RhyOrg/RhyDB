@@ -14,18 +14,18 @@
 #include "rhydb/query_engine/command/insert_command.h"
 #include "rhydb/query_engine/command/update_command.h"
 #include "rhydb/query_engine/illegal_query_exception.h"
-#include "rhydb/query_engine/saneql/ast.h"
-#include "rhydb/query_engine/saneql/ast_to_query.h"
-#include "rhydb/query_engine/saneql/function_definitions.h"
+#include "rhydb/query_engine/rhyql/ast.h"
+#include "rhydb/query_engine/rhyql/ast_to_query.h"
+#include "rhydb/query_engine/rhyql/function_definitions.h"
 #include "rhydb/query_engine/scalar_expressions/literal.h"
 #include "rhydb/storage/table.h"
 
 namespace rhydb::query_engine::command {
 
-using saneql::BoundArguments;
-using saneql::FunctionSignature;
-using saneql::ParameterDefinition;
-using saneql::QueryContext;
+using rhyql::BoundArguments;
+using rhyql::FunctionSignature;
+using rhyql::ParameterDefinition;
+using rhyql::QueryContext;
 
 arrow::Result<std::shared_ptr<arrow::Table>> makeWriteSummary(
    const std::string& name,
@@ -61,18 +61,18 @@ std::unique_ptr<scalar_expressions::ScalarExpression> buildWherePredicate(
       return std::make_unique<scalar_expressions::BoolLiteral>(true);
    }
    const auto columns =
-      saneql::makeTableScan(table, std::make_unique<scalar_expressions::BoolLiteral>(true))
+      rhyql::makeTableScan(table, std::make_unique<scalar_expressions::BoolLiteral>(true))
          ->getOutputSchema();
-   return saneql::convertToFilter(*where, columns, context);
+   return rhyql::convertToFilter(*where, columns, context);
 }
 
 namespace {
 
 WriteCommandPtr buildInsertInto(const BoundArguments& args, const QueryContext& context) {
-   const std::string target_name = saneql::ast::extractIdentifierName(args.at("target"));
+   const std::string target_name = rhyql::ast::extractIdentifierName(args.at("target"));
    auto target_table = context.catalog.findWritableTable(target_name);
    CHECK_RHYDB_QUERY(target_table.has_value(), "insertInto(): {}", target_table.error());
-   auto source_query = saneql::convertExpression(args.at("input"), context);
+   auto source_query = rhyql::convertExpression(args.at("input"), context);
    return std::make_unique<InsertCommand>(std::move(source_query), std::move(*target_table));
 }
 
@@ -145,23 +145,23 @@ WriteStatementRegistry& WriteStatementRegistry::instance() {
 }
 
 Request parseRequest(std::string_view query_string, const QueryContext& context) {
-   auto ast = saneql::parseQuery(query_string);
+   auto ast = rhyql::parseQuery(query_string);
 
    // A write statement is a root function call whose name is registered as a write statement;
    // anything else is an ordinary read query and goes through the unchanged read conversion path.
-   if (std::holds_alternative<saneql::ast::FunctionCall>(ast->value)) {
-      const auto& call = std::get<saneql::ast::FunctionCall>(ast->value);
+   if (std::holds_alternative<rhyql::ast::FunctionCall>(ast->value)) {
+      const auto& call = std::get<rhyql::ast::FunctionCall>(ast->value);
       if (
          const auto* entry = WriteStatementRegistry::instance().findStatement(call.function_name)
       ) {
-         auto bound = saneql::bindArguments(
+         auto bound = rhyql::bindArguments(
             call.function_name, entry->signature, call.positional_arguments, call.named_arguments
          );
          return entry->handler(bound, context);
       }
    }
 
-   return saneql::convertToQueryTree(*ast, context);
+   return rhyql::convertToQueryTree(*ast, context);
 }
 
 }  // namespace rhydb::query_engine::command

@@ -298,7 +298,7 @@ cdef class PyDatabase:
         table_name : str
             Name of the table
         filter_expression : str, optional
-            SaneQL filter expression (default: 'true' which matches all rows)
+            RhyQL filter expression (default: 'true' which matches all rows)
 
         Returns
         -------
@@ -360,7 +360,7 @@ cdef class PyDatabase:
         Parameters
         ----------
         query_string : str
-            SaneQL query string. The leading identifier is the table name.
+            RhyQL query string. The leading identifier is the table name.
             Example: 'sequences.filter(true)' or 'sequences.mutations(minProportion:=0.05)'
 
         Returns

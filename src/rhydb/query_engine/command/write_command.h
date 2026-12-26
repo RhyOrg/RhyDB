@@ -14,7 +14,7 @@
 #include "rhydb/config/runtime_config.h"
 #include "rhydb/query_engine/exec_node/arrow_batch_sink.h"
 #include "rhydb/query_engine/operators/query_node.h"
-#include "rhydb/query_engine/saneql/function_registry.h"
+#include "rhydb/query_engine/rhyql/function_registry.h"
 #include "rhydb/query_engine/scalar_expressions/scalar_expression.h"
 
 namespace rhydb {
@@ -56,9 +56,9 @@ using WriteCommandPtr = std::unique_ptr<WriteCommand>;
 /// columns of `table`, as `filter(...)` sees them. Without `where` the predicate matches every row,
 /// as in SQL.
 [[nodiscard]] std::unique_ptr<scalar_expressions::ScalarExpression> buildWherePredicate(
-   const saneql::BoundArguments& args,
+   const rhyql::BoundArguments& args,
    const std::shared_ptr<storage::Table>& table,
-   const saneql::QueryContext& context
+   const rhyql::QueryContext& context
 );
 
 /// Writes the result of a write command to `output_sink`, batch by batch, and finishes the sink.
@@ -70,12 +70,12 @@ using WriteCommandPtr = std::unique_ptr<WriteCommand>;
 using Request = std::variant<operators::QueryNodePtr, WriteCommandPtr>;
 
 using WriteStatementHandler = std::function<
-   WriteCommandPtr(const saneql::BoundArguments& args, const saneql::QueryContext& context)>;
+   WriteCommandPtr(const rhyql::BoundArguments& args, const rhyql::QueryContext& context)>;
 
 class WriteStatementRegistry {
   public:
    struct Entry {
-      saneql::FunctionSignature signature;
+      rhyql::FunctionSignature signature;
       WriteStatementHandler handler;
    };
 
@@ -83,7 +83,7 @@ class WriteStatementRegistry {
 
    void registerStatement(
       std::string name,
-      saneql::FunctionSignature signature,
+      rhyql::FunctionSignature signature,
       WriteStatementHandler handler
    );
 
@@ -98,6 +98,6 @@ class WriteStatementRegistry {
 /// Parses `query_string` and classifies it: if its root names a registered write statement, returns
 /// the built WriteCommand; otherwise converts it to a read QueryNode tree. Throws
 /// IllegalQueryException / ParseException for malformed input
-Request parseRequest(std::string_view query_string, const saneql::QueryContext& context);
+Request parseRequest(std::string_view query_string, const rhyql::QueryContext& context);
 
 }  // namespace rhydb::query_engine::command

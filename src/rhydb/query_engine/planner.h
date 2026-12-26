@@ -22,7 +22,7 @@ class Planner {
       std::string_view request_id
    );
 
-   static QueryPlan planSaneqlQuery(
+   static QueryPlan planRhyQlQuery(
       std::string_view query_string,
       const std::map<schema::TableName, std::shared_ptr<storage::Table>>& tables,
       const config::QueryOptions& query_options,

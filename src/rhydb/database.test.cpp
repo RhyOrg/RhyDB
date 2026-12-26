@@ -154,9 +154,9 @@ TEST(DatabaseTest, loadedDatabaseContainsBuiltinTables) {
 }
 
 namespace {
-// Counts the rows of the default table matching `filter` by running a SaneQL count aggregation.
+// Counts the rows of the default table matching `filter` by running a RhyQL count aggregation.
 int64_t countWhere(rhydb::Database& database, const std::string& filter) {
-   auto query_plan = rhydb::query_engine::Planner::planSaneqlQuery(
+   auto query_plan = rhydb::query_engine::Planner::planRhyQlQuery(
       fmt::format("data.filter({}).group(by:={{}}, aggs:={{count:=count()}})", filter),
       database.tables,
       rhydb::config::QueryOptions{},
@@ -176,7 +176,7 @@ std::map<std::string, nlohmann::json> rowsByKey(
    rhydb::Database& database,
    const std::string& columns
 ) {
-   auto query_plan = rhydb::query_engine::Planner::planSaneqlQuery(
+   auto query_plan = rhydb::query_engine::Planner::planRhyQlQuery(
       fmt::format("data.project({{primaryKey, {}}})", columns),
       database.tables,
       rhydb::config::QueryOptions{},
@@ -191,7 +191,7 @@ std::map<std::string, nlohmann::json> rowsByKey(
 }  // namespace
 
 namespace {
-// Runs the SaneQL write statement `statement` and returns the number of rows it updated.
+// Runs the RhyQL write statement `statement` and returns the number of rows it updated.
 size_t update(rhydb::Database& database, const std::string& statement) {
    return rhydb::test::writeResultToJson(
              database.executeWrite(statement, rhydb::config::QueryOptions{}, "update_query")
@@ -216,7 +216,7 @@ TEST(DatabaseUpdateQueryTest, assignsValuesToTheRowsMatchingWhere) {
    EXPECT_EQ(update(*database, "data.update({age := 7}, where := primaryKey = 'key3')"), 1);
    ASSERT_EQ(countWhere(*database, "age = 7"), 1);
 
-   // A SaneQL `null` literal clears the matched rows back to null.
+   // A RhyQL `null` literal clears the matched rows back to null.
    update(*database, "update(data, set := {age := null}, where := primaryKey = 'key3')");
    ASSERT_EQ(countWhere(*database, "age = 7"), 0);
    ASSERT_EQ(countWhere(*database, "age.isNull()"), 1);
@@ -263,7 +263,7 @@ TEST(DatabaseUpdateQueryTest, selectsRowsByAPredicateOnASequenceColumn) {
 TEST(DatabaseUpdateQueryTest, assignsDatesAndIndexedStrings) {
    auto database = buildTestDatabase();
 
-   // Date values are SaneQL date literals.
+   // Date values are RhyQL date literals.
    EXPECT_EQ(update(*database, "update(data, set := {date := '2000-01-01'::date})"), 5);
    ASSERT_EQ(countWhere(*database, "date = '2000-01-01'::date"), 5);
 
@@ -277,7 +277,7 @@ TEST(DatabaseUpdateQueryTest, assignsDatesAndIndexedStrings) {
    update(*database, "update(data, set := {division := 'Geneva'}, where := primaryKey = 'key1')");
    ASSERT_EQ(countWhere(*database, "division = 'Geneva'"), 1);
 
-   // A SaneQL `null` literal clears an indexed string back to null, and a concrete value can be set
+   // A RhyQL `null` literal clears an indexed string back to null, and a concrete value can be set
    // again afterwards.
    update(*database, "update(data, set := {division := null}, where := primaryKey = 'key1')");
    ASSERT_EQ(countWhere(*database, "division.isNull()"), 1);
@@ -405,7 +405,7 @@ TEST(DatabaseUpdateQueryTest, rejectsInvalidStatements) {
 }
 
 namespace {
-// Runs the SaneQL write statement `statement` and returns the number of rows it deleted.
+// Runs the RhyQL write statement `statement` and returns the number of rows it deleted.
 size_t deleteRows(rhydb::Database& database, const std::string& statement) {
    return rhydb::test::writeResultToJson(
              database.executeWrite(statement, rhydb::config::QueryOptions{}, "delete_query")
@@ -690,7 +690,7 @@ TEST(DatabaseTest, canCreateMultipleTablesAndAddData) {
    std::ifstream first_table_data{"testBaseData/example.ndjson"};
    database.appendData(first_table_name, first_table_data);
 
-   auto query_plan_1 = rhydb::query_engine::Planner::planSaneqlQuery(
+   auto query_plan_1 = rhydb::query_engine::Planner::planRhyQlQuery(
       "first.group(by:={}, aggs:={count:=count()})",
       database.tables,
       rhydb::config::QueryOptions{},
@@ -705,7 +705,7 @@ TEST(DatabaseTest, canCreateMultipleTablesAndAddData) {
       << R"({"key":"id_1","sequence":{"sequence":"AAAA","insertions":[],"offset":0}})";
    database.appendData(second_table_name, second_table_data);
 
-   auto query_plan_2 = rhydb::query_engine::Planner::planSaneqlQuery(
+   auto query_plan_2 = rhydb::query_engine::Planner::planRhyQlQuery(
       "second.group(by:={}, aggs:={count:=count()})",
       database.tables,
       rhydb::config::QueryOptions{},
@@ -748,7 +748,7 @@ int64_t countInTableWhere(
    const std::string& table_name,
    const std::string& filter
 ) {
-   auto query_plan = rhydb::query_engine::Planner::planSaneqlQuery(
+   auto query_plan = rhydb::query_engine::Planner::planRhyQlQuery(
       fmt::format("{}.filter({}).group(by:={{}}, aggs:={{count:=count()}})", table_name, filter),
       database.tables,
       rhydb::config::QueryOptions{},

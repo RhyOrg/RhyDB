@@ -5,7 +5,7 @@
 
 #include "rhydb/config/runtime_config.h"
 #include "rhydb/query_engine/command/write_command.h"
-#include "rhydb/query_engine/saneql/function_registry.h"
+#include "rhydb/query_engine/rhyql/function_registry.h"
 #include "rhydb/query_engine/scalar_expressions/scalar_expression.h"
 #include "rhydb/storage/table.h"
 
@@ -17,8 +17,8 @@ namespace rhydb::query_engine::command {
 
 /// Builds the command of a `delete` statement from its bound `table` and `where` arguments.
 [[nodiscard]] WriteCommandPtr buildDelete(
-   const saneql::BoundArguments& args,
-   const saneql::QueryContext& context
+   const rhyql::BoundArguments& args,
+   const rhyql::QueryContext& context
 );
 
 /// `delete(<table>, where := <predicate>)`, modelled after SQL's `DELETE FROM <table> WHERE

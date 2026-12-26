@@ -49,7 +49,7 @@ void QueryHandler::post(
    rethrowInvalidQueryAsBadRequest([&] {
       const auto catalog = rhydb::query_engine::Catalog::fromTables(database->tables);
       auto parsed_request = rhydb::query_engine::command::parseRequest(
-         query_string, rhydb::query_engine::saneql::QueryContext{.catalog = catalog}
+         query_string, rhydb::query_engine::rhyql::QueryContext{.catalog = catalog}
       );
 
       // The read query endpoint must not mutate the database. A write statement (e.g. `insertInto`)

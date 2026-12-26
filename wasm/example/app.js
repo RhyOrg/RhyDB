@@ -94,7 +94,7 @@ async function runQuery() {
         return;
     }
     if (!query) {
-        log("Enter a SaneQL query first.");
+        log("Enter a RhyQL query first.");
         return;
     }
 

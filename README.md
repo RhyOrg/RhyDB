@@ -4,6 +4,8 @@ High-performance analytical database for sequence alignment data.
 
 Check out [rhydb.org](https://rhydb.org/) to interactively try out this database engine on a few sample instances.
 
+RhyDB is queried with RhyQL, a query language based on [SaneQL](https://www.cidrdb.org/cidr2024/papers/p48-neumann.pdf).
+
 See the [documentation](documentation/README.md) for usage, the query reference, and how to build, test, and contribute to RhyDB.
 
 For running RhyDB as an HTTP server, see [app/README.md](app/README.md).
@@ -37,7 +39,7 @@ db.query(
 # Append data from file
 db.append_data_from_file("sequences", "/path/to/data.ndjson")
 
-# Query data through the SaneQL front-end
+# Query data through the RhyQL front-end
 table = db.query("sequences.filter(true)")
 
 # Update and delete rows in place

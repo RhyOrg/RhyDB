@@ -10,16 +10,13 @@
 #include "rhydb/database.h"
 #include "rhydb/query_engine/catalog.h"
 #include "rhydb/query_engine/illegal_query_exception.h"
-#include "rhydb/query_engine/saneql/ast.h"
+#include "rhydb/query_engine/rhyql/ast.h"
 #include "rhydb/storage/table.h"
 
 namespace rhydb::query_engine::command {
 
-WriteCommandPtr buildDelete(
-   const saneql::BoundArguments& args,
-   const saneql::QueryContext& context
-) {
-   const auto table_name = saneql::ast::extractIdentifierName(args.at("table"));
+WriteCommandPtr buildDelete(const rhyql::BoundArguments& args, const rhyql::QueryContext& context) {
+   const auto table_name = rhyql::ast::extractIdentifierName(args.at("table"));
    auto table = context.catalog.findWritableTable(table_name);
    CHECK_RHYDB_QUERY(table.has_value(), "delete(): {}", table.error());
    auto predicate = buildWherePredicate(args, *table, context);

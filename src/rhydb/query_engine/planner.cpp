@@ -13,7 +13,7 @@
 #include "rhydb/query_engine/optimizer/map_pullup_pass.h"
 #include "rhydb/query_engine/optimizer/node_resolution_pass.h"
 #include "rhydb/query_engine/optimizer/select_k_rewrite_pass.h"
-#include "rhydb/query_engine/saneql/ast_to_query.h"
+#include "rhydb/query_engine/rhyql/ast_to_query.h"
 #include "rhydb/schema/database_schema.h"
 
 namespace rhydb::query_engine {
@@ -87,7 +87,7 @@ QueryPlan Planner::planQuery(
    return std::move(result.ValueUnsafe());
 }
 
-QueryPlan Planner::planSaneqlQuery(
+QueryPlan Planner::planRhyQlQuery(
    std::string_view query_string,
    const std::map<schema::TableName, std::shared_ptr<storage::Table>>& tables,
    const config::QueryOptions& query_options,
@@ -95,7 +95,7 @@ QueryPlan Planner::planSaneqlQuery(
 ) {
    const auto catalog = Catalog::fromTables(tables);
    auto query_node =
-      saneql::parseAndConvertToQueryTree(query_string, saneql::QueryContext{.catalog = catalog});
+      rhyql::parseAndConvertToQueryTree(query_string, rhyql::QueryContext{.catalog = catalog});
    return planQuery(std::move(query_node), tables, query_options, request_id);
 }
 

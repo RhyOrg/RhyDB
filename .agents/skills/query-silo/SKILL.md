@@ -3,12 +3,12 @@ name: query-silo
 description: >
   Query a locally running RhyDB instance using queryLocalSilo.sh. Use when user says
   "query silo", "query rhydb", "run query", "test query", "try this query", or wants to
-  execute a SaneQL query against the local API.
+  execute a RhyQL query against the local API.
 ---
 
 ## How to query
 
-Use `queryLocalSilo.sh` (in this skill's directory) to send SaneQL queries to the local RhyDB API (port 8081):
+Use `queryLocalSilo.sh` (in this skill's directory) to send RhyQL queries to the local RhyDB API (port 8081):
 
 ```bash
 .agents/skills/query-silo/queryLocalSilo.sh "data.group(by:={}, aggs:={count:=count()})"
@@ -24,7 +24,7 @@ The script sends a `POST /query` with `Content-Type: text/plain` and prints the 
 
 ### Query language
 
-Queries use **SaneQL**. Common patterns:
+Queries use **RhyQL**. Common patterns:
 
 ```
 data                                             -- full table scan

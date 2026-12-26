@@ -10,17 +10,14 @@
 #include "rhydb/database.h"
 #include "rhydb/query_engine/catalog.h"
 #include "rhydb/query_engine/illegal_query_exception.h"
-#include "rhydb/query_engine/saneql/ast.h"
+#include "rhydb/query_engine/rhyql/ast.h"
 #include "rhydb/storage/table.h"
 
 namespace rhydb::query_engine::command {
 
-namespace ast = saneql::ast;
+namespace ast = rhyql::ast;
 
-WriteCommandPtr buildUpdate(
-   const saneql::BoundArguments& args,
-   const saneql::QueryContext& context
-) {
+WriteCommandPtr buildUpdate(const rhyql::BoundArguments& args, const rhyql::QueryContext& context) {
    auto table_name = schema::TableName(ast::extractIdentifierName(args.at("table")));
    auto found_table = context.catalog.findWritableTable(table_name.getName());
    CHECK_RHYDB_QUERY(found_table.has_value(), "update(): {}", found_table.error());

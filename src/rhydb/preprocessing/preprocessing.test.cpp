@@ -886,7 +886,7 @@ TEST_P(PreprocessorTestFixture, shouldProcessData) {
 
    EXPECT_EQ(database_info.row_count, scenario.assertion.expected_row_count);
 
-   auto query_plan = rhydb::query_engine::Planner::planSaneqlQuery(
+   auto query_plan = rhydb::query_engine::Planner::planRhyQlQuery(
       scenario.assertion.query,
       database->tables,
       rhydb::config::RuntimeConfig::withDefaults().query_options,

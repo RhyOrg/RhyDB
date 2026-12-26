@@ -25,8 +25,8 @@
 #include "rhydb/query_engine/illegal_query_exception.h"
 #include "rhydb/query_engine/planner.h"
 #include "rhydb/query_engine/query_plan.h"
-#include "rhydb/query_engine/saneql/ast_to_query.h"
-#include "rhydb/query_engine/saneql/function_registry.h"
+#include "rhydb/query_engine/rhyql/ast_to_query.h"
+#include "rhydb/query_engine/rhyql/function_registry.h"
 #include "rhydb/schema/builtin_tables.h"
 #include "rhydb/storage/column/column_metadata.h"
 #include "rhydb/storage/column/sequence_column.h"
@@ -36,8 +36,8 @@
 
 namespace rhydb::query_engine::command {
 
-using saneql::FunctionSignature;
-using saneql::ParameterDefinition;
+using rhyql::FunctionSignature;
+using rhyql::ParameterDefinition;
 using schema::DataType;
 using storage::column::ColumnMetadata;
 using storage::column::SequenceColumnMetadata;
@@ -65,20 +65,20 @@ const FunctionSignature ZSTD_COMPRESSED_STRING_TYPE_SIGNATURE{
 
 const FunctionSignature NO_OPTIONS_SIGNATURE{};
 
-using saneql::ast::Expression;
-using saneql::ast::extractBoolLiteral;
-using saneql::ast::extractIdentifierName;
-using saneql::ast::FunctionCall;
-using saneql::ast::Identifier;
-using saneql::ast::NamedArgument;
-using saneql::ast::PositionalArgument;
+using rhyql::ast::Expression;
+using rhyql::ast::extractBoolLiteral;
+using rhyql::ast::extractIdentifierName;
+using rhyql::ast::FunctionCall;
+using rhyql::ast::Identifier;
+using rhyql::ast::NamedArgument;
+using rhyql::ast::PositionalArgument;
 
 // A type is written either as a bare name (`int`) or as a call with named options
 // (`string(generateIndex := true)`).
 ColumnDefinition parseColumnDefinition(
    const std::string& column_name,
    const Expression& type_expression,
-   const saneql::QueryContext& context
+   const rhyql::QueryContext& context
 ) {
    static const std::vector<PositionalArgument> no_positional;
    static const std::vector<NamedArgument> no_named;
@@ -113,8 +113,7 @@ ColumnDefinition parseColumnDefinition(
    const auto data_type =
       kind.has_value() ? schema::nonParameterizedDataType(*kind) : schema::DataTypePtr{};
    if (data_type != nullptr && DataType::canBeDictionaryEncoded(*data_type)) {
-      auto options =
-         saneql::bindArguments(type_name, INDEXABLE_TYPE_SIGNATURE, *positional, *named);
+      auto options = rhyql::bindArguments(type_name, INDEXABLE_TYPE_SIGNATURE, *positional, *named);
       const auto* generate_index = options.get(GENERATE_INDEX_OPTION);
       const bool is_indexed = generate_index != nullptr && extractBoolLiteral(*generate_index);
       const auto& type = is_indexed ? DataType::dictionaryEncoded(*data_type) : data_type;
@@ -128,7 +127,7 @@ ColumnDefinition parseColumnDefinition(
    }
 
    if (data_type != nullptr && !schema::isSequenceColumn(data_type)) {
-      std::ignore = saneql::bindArguments(type_name, NO_OPTIONS_SIGNATURE, *positional, *named);
+      std::ignore = rhyql::bindArguments(type_name, NO_OPTIONS_SIGNATURE, *positional, *named);
       return ColumnDefinition{
          .name = column_name,
          .kind = data_type->getKind(),
@@ -139,7 +138,7 @@ ColumnDefinition parseColumnDefinition(
    }
 
    if (kind.has_value() && schema::SequenceType::isSequenceKind(*kind)) {
-      auto options = saneql::bindArguments(type_name, SEQUENCE_TYPE_SIGNATURE, *positional, *named);
+      auto options = rhyql::bindArguments(type_name, SEQUENCE_TYPE_SIGNATURE, *positional, *named);
       return ColumnDefinition{
          .name = column_name,
          .kind = *kind,
@@ -150,7 +149,7 @@ ColumnDefinition parseColumnDefinition(
    }
 
    if (kind == DataType::Kind::ZSTD_COMPRESSED_STRING) {
-      auto options = saneql::bindArguments(
+      auto options = rhyql::bindArguments(
          type_name, ZSTD_COMPRESSED_STRING_TYPE_SIGNATURE, *positional, *named
       );
       return ColumnDefinition{
@@ -158,7 +157,7 @@ ColumnDefinition parseColumnDefinition(
          .kind = DataType::Kind::ZSTD_COMPRESSED_STRING,
          .type = DataType::ZSTD_COMPRESSED_STRING,
          .reference_name = std::nullopt,
-         .dictionary_query = saneql::convertExpression(options.at(DICTIONARY_OPTION), context),
+         .dictionary_query = rhyql::convertExpression(options.at(DICTIONARY_OPTION), context),
       };
    }
 
@@ -374,11 +373,11 @@ std::shared_ptr<ColumnMetadata> createColumnMetadata(
    RHYDB_UNREACHABLE();
 }
 
-using saneql::ast::RecordLiteral;
+using rhyql::ast::RecordLiteral;
 
 std::vector<ColumnDefinition> parseColumnDefinitions(
    const Expression& columns,
-   const saneql::QueryContext& context
+   const rhyql::QueryContext& context
 ) {
    const auto* record = std::get_if<RecordLiteral>(&columns.value);
    CHECK_RHYDB_QUERY(
@@ -428,8 +427,8 @@ void checkPrimaryKey(
 }  // namespace
 
 WriteCommandPtr buildCreateTable(
-   const saneql::BoundArguments& args,
-   const saneql::QueryContext& context
+   const rhyql::BoundArguments& args,
+   const rhyql::QueryContext& context
 ) {
    auto table_name = extractIdentifierName(args.at("table"));
    auto columns = parseColumnDefinitions(args.at("columns"), context);

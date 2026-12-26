@@ -52,7 +52,7 @@ make dependencies
 
 ## Building for WebAssembly (Browser)
 
-RhyDB can be compiled to WebAssembly to run preprocessing and SaneQL queries in the browser.
+RhyDB can be compiled to WebAssembly to run preprocessing and RhyQL queries in the browser.
 
 ### Prerequisites
 

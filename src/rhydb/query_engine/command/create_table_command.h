@@ -9,7 +9,7 @@
 #include "rhydb/config/runtime_config.h"
 #include "rhydb/query_engine/command/write_command.h"
 #include "rhydb/query_engine/operators/query_node.h"
-#include "rhydb/query_engine/saneql/function_registry.h"
+#include "rhydb/query_engine/rhyql/function_registry.h"
 #include "rhydb/schema/database_schema.h"
 
 namespace rhydb {
@@ -36,8 +36,8 @@ struct ColumnDefinition {
 /// Builds the command of a `createTable` statement from its bound `table`, `columns` and
 /// `primaryKey` arguments.
 [[nodiscard]] WriteCommandPtr buildCreateTable(
-   const saneql::BoundArguments& args,
-   const saneql::QueryContext& context
+   const rhyql::BoundArguments& args,
+   const rhyql::QueryContext& context
 );
 
 /// `createTable(<table>, {<column> := <type>, ...}, primaryKey := <column>)`: creates a new, empty

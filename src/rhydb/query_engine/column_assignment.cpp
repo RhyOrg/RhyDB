@@ -25,7 +25,7 @@
 #include "rhydb/query_engine/operators/project_node.h"
 #include "rhydb/query_engine/planner.h"
 #include "rhydb/query_engine/query_plan.h"
-#include "rhydb/query_engine/saneql/ast_to_query.h"
+#include "rhydb/query_engine/rhyql/ast_to_query.h"
 #include "rhydb/query_engine/scalar_expressions/literal.h"
 #include "rhydb/storage/column/update_chunks.h"
 #include "rhydb/storage/table.h"
@@ -234,13 +234,13 @@ std::function<void()> prepareWrite(
 ColumnAssignment makeColumnAssignment(
    const std::shared_ptr<storage::Table>& table,
    const schema::ColumnIdentifier& column,
-   const saneql::ast::Expression& value,
-   const saneql::QueryContext& context
+   const rhyql::ast::Expression& value,
+   const rhyql::QueryContext& context
 ) {
    checkColumnIsUpdatable(*table, column);
 
    // `null` has no type of its own; it takes the column's
-   if (saneql::ast::isNullLiteral(value)) {
+   if (rhyql::ast::isNullLiteral(value)) {
       return {
          .column = column,
          .value = std::make_unique<scalar_expressions::NullLiteral>(valueTypeOf(column.type)),
@@ -249,10 +249,10 @@ ColumnAssignment makeColumnAssignment(
 
    // The value is computed by a query over the table, so it sees the columns as queries do
    const auto columns =
-      saneql::makeTableScan(table, std::make_unique<scalar_expressions::BoolLiteral>(true))
+      rhyql::makeTableScan(table, std::make_unique<scalar_expressions::BoolLiteral>(true))
          ->getOutputSchema();
    const auto error_context = fmt::format("update() value of column '{}'", column.name);
-   auto expression = saneql::convertToScalar(value, columns, error_context, context);
+   auto expression = rhyql::convertToScalar(value, columns, error_context, context);
    CHECK_RHYDB_QUERY(
       isAssignable(expression->type(), column.type),
       "{} has type '{}', which cannot be assigned to a column of type '{}'",
@@ -302,7 +302,7 @@ size_t applyColumnAssignments(
    if (!per_row_values.empty()) {
       auto query = std::make_unique<operators::ProjectNode>(
          std::make_unique<operators::MapNode>(
-            saneql::makeTableScan(table, predicate.clone()), std::move(per_row_values)
+            rhyql::makeTableScan(table, predicate.clone()), std::move(per_row_values)
          ),
          per_row_columns
       );
