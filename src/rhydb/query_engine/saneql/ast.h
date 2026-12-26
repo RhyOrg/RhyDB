@@ -141,7 +141,24 @@ struct Expression {
    /// empty if the node was written where it is (see expandFunctionDefinitions)
    std::string expanded_from;
 
+   /// The expression for messages, e.g. `filter(data, (x = 1))`. Use toSource() for source that
+   /// parses back.
    [[nodiscard]] std::string toString() const;
+
+   /// The expression as SaneQL source, e.g. to store or display a query. Unlike toString(), which
+   /// is meant for messages, the source parses back to an equal expression (up to source locations)
+   /// for every expression the parser produces.
+   ///
+   /// A call is printed as a method call on its first positional argument, e.g.
+   /// `data.filter(x = 1).project({x})`, if that argument is a name, a call or a cast, and as a
+   /// plain call `f(...)` otherwise. `a[i]`, which the parser reads as `at(a, i)`, is printed as
+   /// `a.at(i)`. Sub-expressions are only parenthesized where the operator precedence requires it,
+   /// except that the operands of comparisons and casts are parenthesized unless they are primary
+   /// expressions. Parentheses count toward the parser's nesting limit, so `!` adds none around
+   /// a negation or comparison. Names are quoted where needed and floats are printed as floats.
+   ///
+   /// Throws an IllegalQueryException for a float literal that is infinite or NaN.
+   [[nodiscard]] std::string toSource() const;
 };
 
 /// The type of a parameter of a definition, which determines what an argument may be and how it is
@@ -179,12 +196,22 @@ struct FunctionDefinition {
    std::vector<DefinitionParameter> parameters;
    ExpressionPtr body;
    SourceLocation location;
+
+   /// The definition as SaneQL source `let name(parameter type [:= default], ...) := body,`, or
+   /// `let name := body,` without parameters, that parses back to an equal definition (up to source
+   /// locations). See Expression::toSource().
+   [[nodiscard]] std::string toSource() const;
 };
 
 /// A query: the function definitions it starts with, followed by the expression to evaluate.
 struct Program {
    std::vector<FunctionDefinition> definitions;
    ExpressionPtr body;
+
+   /// The program as SaneQL source: its definitions, one per line, followed by its body on its own
+   /// line, which parses back to an equal program (up to source locations). See
+   /// Expression::toSource().
+   [[nodiscard]] std::string toSource() const;
 };
 
 ExpressionPtr makeExpr(ExpressionVariant value, SourceLocation location);

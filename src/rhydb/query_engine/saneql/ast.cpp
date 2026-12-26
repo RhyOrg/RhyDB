@@ -1,14 +1,19 @@
 #include "rhydb/query_engine/saneql/ast.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <string_view>
 #include <utility>
+#include <variant>
+#include <vector>
 
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 
 #include "rhydb/common/panic.h"
 #include "rhydb/query_engine/illegal_query_exception.h"
+#include "rhydb/query_engine/saneql/lexer.h"
 
 namespace rhydb::query_engine::saneql::ast {
 
@@ -160,10 +165,216 @@ struct ExprToString {
    }
 };
 
+/// `name` as it is written in a query, quoted if needed.
+std::string printName(std::string_view name) {
+   return isPlainIdentifier(name) ? std::string{name} : quoteIdentifier(name);
+}
+
+std::string_view parameterTypeName(ParameterType type) {
+   switch (type) {
+      case ParameterType::SCALAR:
+         return "scalar";
+      case ParameterType::EXPRESSION:
+         return "expression";
+      case ParameterType::TABLE:
+         return "table";
+      case ParameterType::SYMBOL:
+         return "symbol";
+   }
+   RHYDB_UNREACHABLE();
+}
+
+/// The grammar levels of parser.cpp, from the loosest to the tightest binding.
+enum class Precedence : uint8_t {
+   OR,
+   AND,
+   NOT,
+   COMPARISON,
+   /// Literals (also negative numbers), names, calls, casts, sets and records
+   PRIMARY,
+};
+
+Precedence precedenceOf(const Expression& expression) {
+   if (const auto* logical = std::get_if<LogicalExpr>(&expression.value)) {
+      return logical->op == LogicalOp::OR ? Precedence::OR : Precedence::AND;
+   }
+   if (std::holds_alternative<UnaryNotExpr>(expression.value)) {
+      return Precedence::NOT;
+   }
+   if (std::holds_alternative<BinaryExpr>(expression.value)) {
+      return Precedence::COMPARISON;
+   }
+   return Precedence::PRIMARY;
+}
+
+/// Whether `.f(...)` may directly follow `expression` as the receiver of a method call. This
+/// excludes numbers (`1.f()` lexes as the float `1.f`) and, for readability, all other literals,
+/// sets, records and the expressions that would need parentheses.
+bool isMethodReceiver(const Expression& expression) {
+   return std::holds_alternative<Identifier>(expression.value) ||
+          std::holds_alternative<FunctionCall>(expression.value) ||
+          std::holds_alternative<TypeCast>(expression.value);
+}
+
+std::string printFloat(double value) {
+   CHECK_RHYDB_QUERY(std::isfinite(value), "the float {} cannot be written as a literal", value);
+   // The shortest representation that reads back as the same double, made to read as a float
+   auto result = fmt::format("{}", value);
+   if (result.find_first_of(".eE") == std::string::npos) {
+      result += ".0";
+   }
+   return result;
+}
+
+/// `expression` as source, parenthesized if it binds looser than `minimum`.
+// NOLINTNEXTLINE(misc-no-recursion)
+std::string operandToSource(const Expression& expression, Precedence minimum) {
+   if (precedenceOf(expression) < minimum) {
+      return fmt::format("({})", expression.toSource());
+   }
+   return expression.toSource();
+}
+
+struct ExprToSource {
+   std::string operator()(const IntLiteral& literal) const {
+      return fmt::format("{}", literal.value);
+   }
+
+   std::string operator()(const FloatLiteral& literal) const { return printFloat(literal.value); }
+
+   std::string operator()(const StringLiteral& literal) const {
+      return quoteStringLiteral(literal.value);
+   }
+
+   std::string operator()(const BoolLiteral& literal) const {
+      return literal.value ? "true" : "false";
+   }
+
+   std::string operator()(const NullLiteral& /*unused*/) const { return "null"; }
+
+   std::string operator()(const Identifier& identifier) const { return printName(identifier.name); }
+
+   // NOLINTNEXTLINE(misc-no-recursion)
+   std::string operator()(const BinaryExpr& expression) const {
+      // Comparisons do not chain, so both operands must be primary expressions
+      return fmt::format(
+         "{} {} {}",
+         operandToSource(*expression.left, Precedence::PRIMARY),
+         binaryOpToString(expression.op),
+         operandToSource(*expression.right, Precedence::PRIMARY)
+      );
+   }
+
+   // NOLINTNEXTLINE(misc-no-recursion)
+   std::string operator()(const LogicalExpr& expression) const {
+      // A nested chain of the same operator is parenthesized, as the parser would flatten it
+      const auto minimum = expression.op == LogicalOp::OR ? Precedence::AND : Precedence::NOT;
+      std::vector<std::string> operands;
+      operands.reserve(expression.operands.size());
+      for (const auto& operand : expression.operands) {
+         operands.push_back(operandToSource(*operand, minimum));
+      }
+      return fmt::format(
+         "{}", fmt::join(operands, fmt::format(" {} ", logicalOpToString(expression.op)))
+      );
+   }
+
+   // NOLINTNEXTLINE(misc-no-recursion)
+   std::string operator()(const UnaryNotExpr& expression) const {
+      return fmt::format("!{}", operandToSource(*expression.operand, Precedence::NOT));
+   }
+
+   // NOLINTNEXTLINE(misc-no-recursion)
+   std::string operator()(const FunctionCall& call) const {
+      const bool is_method_call = !call.positional_arguments.empty() &&
+                                  isMethodReceiver(*call.positional_arguments.front().value);
+      std::vector<std::string> arguments;
+      arguments.reserve(call.positional_arguments.size() + call.named_arguments.size());
+      for (size_t i = is_method_call ? 1 : 0; i < call.positional_arguments.size(); ++i) {
+         arguments.push_back(call.positional_arguments[i].value->toSource());
+      }
+      for (const auto& argument : call.named_arguments) {
+         arguments.push_back(
+            fmt::format("{} := {}", printName(argument.name), argument.value->toSource())
+         );
+      }
+      if (is_method_call) {
+         return fmt::format(
+            "{}.{}({})",
+            call.positional_arguments.front().value->toSource(),
+            printName(call.function_name),
+            fmt::join(arguments, ", ")
+         );
+      }
+      return fmt::format("{}({})", printName(call.function_name), fmt::join(arguments, ", "));
+   }
+
+   // NOLINTNEXTLINE(misc-no-recursion)
+   std::string operator()(const TypeCast& cast) const {
+      return fmt::format(
+         "{}::{}", operandToSource(*cast.operand, Precedence::PRIMARY), printName(cast.target_type)
+      );
+   }
+
+   // NOLINTNEXTLINE(misc-no-recursion)
+   std::string operator()(const SetLiteral& set) const {
+      std::vector<std::string> elements;
+      elements.reserve(set.elements.size());
+      for (const auto& element : set.elements) {
+         elements.push_back(element->toSource());
+      }
+      return fmt::format("{{{}}}", fmt::join(elements, ", "));
+   }
+
+   // NOLINTNEXTLINE(misc-no-recursion)
+   std::string operator()(const RecordLiteral& record) const {
+      std::vector<std::string> fields;
+      fields.reserve(record.fields.size());
+      for (const auto& field : record.fields) {
+         fields.push_back(fmt::format("{} := {}", printName(field.name), field.value->toSource()));
+      }
+      return fmt::format("{{{}}}", fmt::join(fields, ", "));
+   }
+};
+
 }  // namespace
 
 std::string Expression::toString() const {
    return std::visit(ExprToString{}, value);
+}
+
+// NOLINTNEXTLINE(misc-no-recursion)
+std::string Expression::toSource() const {
+   return std::visit(ExprToSource{}, value);
+}
+
+std::string FunctionDefinition::toSource() const {
+   std::string result = fmt::format("let {}", printName(name));
+   if (!parameters.empty()) {
+      std::vector<std::string> printed_parameters;
+      printed_parameters.reserve(parameters.size());
+      for (const auto& parameter : parameters) {
+         std::string printed =
+            fmt::format("{} {}", printName(parameter.name), parameterTypeName(parameter.type));
+         if (parameter.default_value != nullptr) {
+            printed += fmt::format(" := {}", parameter.default_value->toSource());
+         }
+         printed_parameters.push_back(std::move(printed));
+      }
+      result += fmt::format("({})", fmt::join(printed_parameters, ", "));
+   }
+   result += fmt::format(" := {},", body->toSource());
+   return result;
+}
+
+std::string Program::toSource() const {
+   std::string result;
+   for (const auto& definition : definitions) {
+      result += definition.toSource();
+      result += '\n';
+   }
+   result += body->toSource();
+   return result;
 }
 
 namespace {
