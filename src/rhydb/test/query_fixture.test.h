@@ -18,7 +18,7 @@
 #include "rhydb/query_engine/exec_node/ndjson_sink.h"
 #include "rhydb/query_engine/planner.h"
 #include "rhydb/query_engine/query_plan.h"
-#include "rhydb/query_engine/saneql/ast_to_query.h"
+#include "rhydb/query_engine/rhyql/ast_to_query.h"
 #include "rhydb/storage/reference_genomes.h"
 
 namespace rhydb::test {
@@ -123,12 +123,11 @@ class QueryTestFixture : public ::testing::TestWithParam<QueryTestScenario> {
          scenario.query_options.value_or(config::RuntimeConfig::withDefaults().query_options);
       auto plan_query = [&] {
          const auto catalog = query_engine::Catalog::fromTables(shared_database->tables);
-         query_engine::saneql::QueryContext context{.catalog = catalog};
+         query_engine::rhyql::QueryContext context{.catalog = catalog};
          if (scenario.start_time.has_value()) {
             context.start_time = *scenario.start_time;
          }
-         auto query_node =
-            query_engine::saneql::parseAndConvertToQueryTree(scenario.query, context);
+         auto query_node = query_engine::rhyql::parseAndConvertToQueryTree(scenario.query, context);
          return query_engine::Planner::planQuery(
             std::move(query_node), shared_database->tables, query_options, "some_id"
          );

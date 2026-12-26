@@ -2,7 +2,7 @@
 
 This directory builds a browser-usable version of RhyDB using WebAssembly (WASM). It uses Emscripten to compile the C++ sources to a `.wasm` binary and generates a small JavaScript loader that lets browser code call selected C++ functions.
 
-`CMakeLists.txt` collects RhyDB core sources, excludes the CLI, HTTP API, tests, and benchmark code, and links the dependencies needed for preprocessing and SaneQL query execution. `src/rhydb_wasm.cpp` is the boundary between JavaScript and C++.
+`CMakeLists.txt` collects RhyDB core sources, excludes the CLI, HTTP API, tests, and benchmark code, and links the dependencies needed for preprocessing and RhyQL query execution. `src/rhydb_wasm.cpp` is the boundary between JavaScript and C++.
 
 ## What It Exposes
 
@@ -11,7 +11,7 @@ The generated JavaScript module exports these embind functions:
 - `preprocess(preprocessingConfigPath)`: reads a RhyDB preprocessing config from Emscripten's virtual filesystem and returns a database handle.
 - `save(handle, outputDirectory)`: writes the in-memory database as RhyDB's normal processed-state files into the virtual filesystem.
 - `load(stateDirectory)`: loads a saved RhyDB processed state from the virtual filesystem and returns a database handle.
-- `query(handle, saneqlQuery)`: runs SaneQL and returns the result as NDJSON.
+- `query(handle, rhyQlQuery)`: runs RhyQL and returns the result as NDJSON.
 - `info(handle)`: returns database information as JSON.
 - `dispose(handle)`: releases a database handle.
 
@@ -128,7 +128,7 @@ builds `rhydb_wasm`, and copies the artifacts to `wasm/dist` (the 64-bit variant
 ## Tests
 
 `./test` contains a Node.js smoke test (`node:test`) that loads the built module, preprocesses
-the `testBaseData/unitTestDummyDataset` fixture, runs a SaneQL query, and round-trips a saved
+the `testBaseData/unitTestDummyDataset` fixture, runs a RhyQL query, and round-trips a saved
 state through `save`/`load`. Run it with:
 
 ```sh

@@ -308,7 +308,7 @@ nlohmann::json executeWrite(Database& database, const std::string& statement) {
 }
 
 nlohmann::json executeQuery(Database& database, const std::string& query) {
-   auto query_plan = rhydb::query_engine::Planner::planSaneqlQuery(
+   auto query_plan = rhydb::query_engine::Planner::planRhyQlQuery(
       query, database.tables, QueryOptions{}, "test_request_id"
    );
    return rhydb::test::executeQueryToJsonArray(query_plan);

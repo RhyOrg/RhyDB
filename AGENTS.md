@@ -1,6 +1,6 @@
 # AGENTS.md - Developer Guide for RhyDB
 
-C++23 high-performance genomic sequence indexing engine. Uses Arrow Acero for query execution, roaring bitmaps for filtering, SaneQL as query language.
+C++23 high-performance genomic sequence indexing engine. Uses Arrow Acero for query execution, roaring bitmaps for filtering, RhyQL (based on SaneQL) as query language.
 
 **Key Technologies:** C++23, CMake, Conan, GTest, spdlog, Arrow Acero, Boost, simdjson
 

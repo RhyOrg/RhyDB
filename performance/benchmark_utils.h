@@ -51,7 +51,7 @@ inline std::string executePlan(
    return result.str();
 }
 
-/// Plans and executes the SaneQL `query` and returns its result as NDJSON. Planning is part of the
+/// Plans and executes the RhyQL `query` and returns its result as NDJSON. Planning is part of the
 /// call, as it is for the real API. Building the options is not, so callers create them before they
 /// start timing, e.g. with `RuntimeConfig::withDefaults().query_options`.
 inline std::string executeQuery(
@@ -60,7 +60,7 @@ inline std::string executeQuery(
    uint64_t timeout_in_seconds,
    const rhydb::config::QueryOptions& query_options
 ) {
-   auto query_plan = rhydb::query_engine::Planner::planSaneqlQuery(
+   auto query_plan = rhydb::query_engine::Planner::planRhyQlQuery(
       query, database.tables, query_options, "benchmark"
    );
    return executePlan(query_plan, timeout_in_seconds);

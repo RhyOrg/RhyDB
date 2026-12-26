@@ -212,11 +212,11 @@ describe('The /query endpoint', () => {
     });
   });
 
-  it('should return a bad request response when POSTing invalid SaneQL', async () => {
+  it('should return a bad request response when POSTing invalid RhyQL', async () => {
     await server
       .post('/query')
       .set('Content-Type', 'text/plain')
-      .send('this is not valid saneql !!!')
+      .send('this is not valid rhyql !!!')
       .expect(400)
       .expect('Content-Type', 'application/json');
   });

@@ -114,7 +114,7 @@ TEST(TablesNodeMultiTableTest, listsAndFiltersMultipleTables) {
    database.createTable(TableName{"backup"}, makeMinimalSchema());
 
    auto query_plan =
-      Planner::planSaneqlQuery("tables()", database.tables, QueryOptions{}, "tables_query");
+      Planner::planRhyQlQuery("tables()", database.tables, QueryOptions{}, "tables_query");
    ASSERT_EQ(
       rhydb::test::executeQueryToJsonArray(query_plan),
       nlohmann::json::array({
@@ -126,7 +126,7 @@ TEST(TablesNodeMultiTableTest, listsAndFiltersMultipleTables) {
       })
    );
 
-   auto filtered_plan = Planner::planSaneqlQuery(
+   auto filtered_plan = Planner::planRhyQlQuery(
       "tables().filter(tableName='backup')",
       database.tables,
       QueryOptions{},
@@ -144,7 +144,7 @@ TEST(TablesNodeMultiTableTest, listsOnlyBuiltinTablesForNewDatabase) {
    const Database database;
 
    auto query_plan =
-      Planner::planSaneqlQuery("tables()", database.tables, QueryOptions{}, "empty_tables_query");
+      Planner::planRhyQlQuery("tables()", database.tables, QueryOptions{}, "empty_tables_query");
    ASSERT_EQ(
       rhydb::test::executeQueryToJsonArray(query_plan),
       nlohmann::json::array({

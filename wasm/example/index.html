@@ -11,7 +11,7 @@
             <h1>RhyDB WASM Example</h1>
             <p>
                 Minimal example showing how to write files into the Emscripten filesystem,
-                preprocess them with RhyDB, save the processed state, load it again, and run SaneQL.
+                preprocess them with RhyDB, save the processed state, load it again, and run RhyQL.
             </p>
             <p>
                 Serve this page over HTTP with <code>Cross-Origin-Opener-Policy: same-origin</code>
@@ -46,7 +46,7 @@
                 </label>
                 <button id="load-state">Load state</button>
                 <label>
-                    SaneQL query
+                    RhyQL query
                     <textarea id="query" rows="4">data.group(by:={}, aggs:={count:=count()})</textarea>
                 </label>
                 <button id="run-query">Run query</button>

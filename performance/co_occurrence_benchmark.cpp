@@ -1,4 +1,4 @@
-// Measurement-only benchmark for a co-occurrence query, expressed on the SaneQL interface.
+// Measurement-only benchmark for a co-occurrence query, expressed on the RhyQL interface.
 //
 // It builds a database of random sequences and times the end-to-end planning + execution of a
 // `map({s := main.at(p)}) | group(by:={...}, aggs:={count()})` query through the regular Planner.

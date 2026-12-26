@@ -100,15 +100,15 @@ int load(const std::string& state_directory) {
    return handle;
 }
 
-std::string query(int handle, const std::string& saneql_query) {
+std::string query(int handle, const std::string& rhyql_query) {
    initializeArrowCompute();
    const auto database = databases.find(handle);
    if (database == databases.end()) {
       throw std::runtime_error("Unknown RhyDB database handle");
    }
 
-   auto query_plan = rhydb::query_engine::Planner::planSaneqlQuery(
-      saneql_query, database->second->tables, browserQueryOptions(), "rhydb-wasm"
+   auto query_plan = rhydb::query_engine::Planner::planRhyQlQuery(
+      rhyql_query, database->second->tables, browserQueryOptions(), "rhydb-wasm"
    );
 
    std::ostringstream output_stream;

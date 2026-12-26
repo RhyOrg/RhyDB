@@ -117,7 +117,7 @@ built-in `lineage_definitions` table.
 
 ### `POST /query`
 
-Executes a query against the database. See [query_documentation.md](query_documentation.md) for the full filter and action reference.
+Executes a query against the database. The query is written in RhyQL; see [query_documentation.md](query_documentation.md) for the full filter and action reference.
 
 **Request** (`application/json`):
 ```json
@@ -221,7 +221,7 @@ print(table.to_pandas())
 
 ### `POST /admin/query`
 
-Executes a SaneQL **write statement** against the database:
+Executes a RhyQL **write statement** against the database:
 - `insertInto(query: expression, table: symbol)`. Runs `query` and inserts its result rows into
 `table` — see [`insertInto`](query_documentation.md) for semantics and
 limitations.
@@ -247,7 +247,7 @@ does not exist and requests to it get a 404, so an instance that does not enable
 When enabled, it is generally available and no authentication is possible. If used in publicly
 available instances the endpoint should be guarded by other means (e.g. using `nginx` rules).
 
-**Request** (a SaneQL write statement as the raw request body):
+**Request** (a RhyQL write statement as the raw request body):
 ```
 source.filter(country='CH').project({primaryKey, country}).insertInto(archive)
 ```

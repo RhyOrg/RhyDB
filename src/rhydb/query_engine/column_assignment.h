@@ -7,8 +7,8 @@
 #include <vector>
 
 #include "rhydb/config/runtime_config.h"
-#include "rhydb/query_engine/saneql/ast.h"
-#include "rhydb/query_engine/saneql/function_registry.h"
+#include "rhydb/query_engine/rhyql/ast.h"
+#include "rhydb/query_engine/rhyql/function_registry.h"
 #include "rhydb/query_engine/scalar_expressions/scalar_expression.h"
 #include "rhydb/schema/database_schema.h"
 
@@ -25,7 +25,7 @@ struct ColumnAssignment {
    std::unique_ptr<scalar_expressions::ScalarExpression> value;
 };
 
-/// Converts `value`, a SaneQL scalar expression over the columns of `table` as queries see them
+/// Converts `value`, a RhyQL scalar expression over the columns of `table` as queries see them
 /// (e.g. `map` assignments), or the literal `null`, into an assignment to the column identified by
 /// `column` within `table`. Throws an IllegalQueryException if the column cannot be updated
 /// (sequence columns, and string columns backed by a phylogenetic tree), or if the value's type
@@ -34,8 +34,8 @@ struct ColumnAssignment {
 [[nodiscard]] ColumnAssignment makeColumnAssignment(
    const std::shared_ptr<storage::Table>& table,
    const schema::ColumnIdentifier& column,
-   const saneql::ast::Expression& value,
-   const saneql::QueryContext& context
+   const rhyql::ast::Expression& value,
+   const rhyql::QueryContext& context
 );
 
 /// Computes the value of every assignment for each row of `table` matched by `predicate`, a filter

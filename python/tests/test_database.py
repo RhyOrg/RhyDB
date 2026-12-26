@@ -271,7 +271,7 @@ class TestPreprocess:
 
 
 class TestCreateTableQuery:
-    """Test creating tables with the SaneQL createTable statement through query()."""
+    """Test creating tables with the RhyQL createTable statement through query()."""
 
     def test_create_table_returns_summary(self, empty_database):
         """createTable returns a single-row summary naming the created table."""
@@ -769,7 +769,7 @@ class TestExtraColumns:
 
 
 class TestCreatedTablesQueryable:
-    """Test listing the created tables through the SaneQL `tables()` function."""
+    """Test listing the created tables through the RhyQL `tables()` function."""
 
     def test_tables_query_lists_all_tables(self, empty_database, main_reference_sequence):
         """Test that tables() lists created tables alongside the built-in ones."""
@@ -946,7 +946,7 @@ print(db.query("t.filter(name.like('.*:main')).project({name})").to_pydict())
             empty_database.query("")
 
     def test_query_invalid_query_raises(self, empty_database, main_reference_sequence):
-        """Test that invalid SaneQL raises an error."""
+        """Test that invalid RhyQL raises an error."""
         create_sequence_table(
             empty_database,
             table_name="sequences",
@@ -956,7 +956,7 @@ print(db.query("t.filter(name.like('.*:main')).project({name})").to_pydict())
         )
 
         with pytest.raises(RuntimeError):
-            empty_database.query("not valid saneql !")
+            empty_database.query("not valid rhyql !")
 
     def test_query_simple_database(self):
         """Test query with a simple in-memory database."""
@@ -1152,7 +1152,7 @@ class TestUpdateStatementOnLoadedDatabase:
         assert all(value is False for value in self._column(loaded_database, "test_boolean_column"))
 
     def test_update_date_column(self, loaded_database):
-        """SaneQL date literals are assigned to a date column."""
+        """RhyQL date literals are assigned to a date column."""
         loaded_database.query("update(data, set := {date := '2000-01-01'::date})")
         assert all(
             value == datetime.date(2000, 1, 1) for value in self._column(loaded_database, "date")

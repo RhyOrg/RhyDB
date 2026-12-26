@@ -6,8 +6,8 @@ IMPORTANT: Changes here may require updates to query docs: `documentation/query_
 ## Pipeline
 
 ```
-SaneQL string
-  → Parser (saneql/parser.cpp) → AST (saneql/ast.h)
+RhyQL string
+  → Parser (rhyql/parser.cpp) → AST (rhyql/ast.h)
   → ast_to_query.cpp → QueryNode tree (operators/*.h)
   → pipeline optimization passes (optimizer/*.h)
   → addToExecPlan() → Arrow Acero ExecPlan (single shared plan)
@@ -18,7 +18,7 @@ SaneQL string
 
 - **QueryNode** (`operators/query_node.h`): Base class for all plan nodes.
 - **Optimization passes** run sequentially on the QueryNode tree before `addToExecPlan()`.
-- **FunctionRegistry**: Maps SaneQL function names to handlers that produce QueryNode trees.
+- **FunctionRegistry**: Maps RhyQL function names to handlers that produce QueryNode trees.
 
 ## Arrow Acero Lifecycle
 

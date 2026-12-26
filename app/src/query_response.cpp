@@ -14,7 +14,7 @@
 #include <rhydb/query_engine/exec_node/ndjson_sink.h>
 #include <rhydb/query_engine/illegal_query_exception.h>
 #include <rhydb/query_engine/query_plan.h>
-#include <rhydb/query_engine/saneql/parse_exception.h>
+#include <rhydb/query_engine/rhyql/parse_exception.h>
 #include <evobench/evobench.hpp>
 
 #include "bad_request.h"
@@ -39,7 +39,7 @@ std::string readQueryString(Poco::Net::HTTPServerRequest& request, std::string_v
 void rethrowInvalidQueryAsBadRequest(const std::function<void()>& handle_query) {
    try {
       handle_query();
-   } catch (const rhydb::query_engine::saneql::ParseException& ex) {
+   } catch (const rhydb::query_engine::rhyql::ParseException& ex) {
       throw BadRequest(ex.what());
    } catch (const rhydb::query_engine::IllegalQueryException& ex) {
       throw BadRequest(ex.what());

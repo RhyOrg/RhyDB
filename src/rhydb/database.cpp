@@ -37,8 +37,8 @@
 #include "rhydb/query_engine/operators/query_node.h"
 #include "rhydb/query_engine/operators/table_scan_node.h"
 #include "rhydb/query_engine/planner.h"
-#include "rhydb/query_engine/saneql/ast_to_query.h"
-#include "rhydb/query_engine/saneql/function_definitions.h"
+#include "rhydb/query_engine/rhyql/ast_to_query.h"
+#include "rhydb/query_engine/rhyql/function_definitions.h"
 #include "rhydb/query_engine/scalar_expressions/literal.h"
 #include "rhydb/schema/builtin_tables.h"
 #include "rhydb/schema/database_schema.h"
@@ -240,12 +240,12 @@ roaring::Roaring Database::getFilteredBitmap(
    }
    auto table = maybe_table->second;
 
-   auto ast = query_engine::saneql::parseQuery(filter);
+   auto ast = query_engine::rhyql::parseQuery(filter);
    const auto catalog = query_engine::Catalog::fromTables(tables);
-   auto filter_expression = query_engine::saneql::convertToFilter(
+   auto filter_expression = query_engine::rhyql::convertToFilter(
       *ast,
       table->schema->getColumnIdentifiers(),
-      query_engine::saneql::QueryContext{.catalog = catalog}
+      query_engine::rhyql::QueryContext{.catalog = catalog}
    );
 
    auto rewritten_filter_expression =
@@ -425,7 +425,7 @@ std::string Database::executeQueryAsArrowIpc(const std::string& query_string) {
    constexpr std::string_view REQUEST_ID = "executeQueryAsArrowIpc";
    const auto catalog = query_engine::Catalog::fromTables(tables);
    auto request = query_engine::command::parseRequest(
-      query_string, query_engine::saneql::QueryContext{.catalog = catalog}
+      query_string, query_engine::rhyql::QueryContext{.catalog = catalog}
    );
 
    std::ostringstream output_stream;
@@ -472,7 +472,7 @@ std::shared_ptr<arrow::Table> Database::executeWrite(
 ) {
    const auto catalog = query_engine::Catalog::fromTables(tables);
    const auto request = query_engine::command::parseRequest(
-      query_string, query_engine::saneql::QueryContext{.catalog = catalog}
+      query_string, query_engine::rhyql::QueryContext{.catalog = catalog}
    );
    const auto* command = std::get_if<query_engine::command::WriteCommandPtr>(&request);
    if (command == nullptr) {

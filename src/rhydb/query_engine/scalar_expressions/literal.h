@@ -268,7 +268,7 @@ class BinaryLiteral : public ScalarExpression {
    ) const override;
 };
 
-/// The SaneQL `null` literal. It has no type of its own, so it is given the type of the value it
+/// The RhyQL `null` literal. It has no type of its own, so it is given the type of the value it
 /// stands for, e.g. the column it is assigned to.
 class NullLiteral : public ScalarExpression {
   public:

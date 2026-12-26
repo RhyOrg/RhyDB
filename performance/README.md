@@ -80,7 +80,7 @@ needed to switch between them.
 
 ## n-of filters by child density (`nof_density_benchmark`)
 
-`nof_density_benchmark` times `nOf` filters through SaneQL queries, by how dense the rows are that
+`nof_density_benchmark` times `nOf` filters through RhyQL queries, by how dense the rows are that
 the children match, by the number of children and by `n`. Its datasets hold sequences over an
 all-`A` reference made of bands of positions. In each band, every position of every sequence is a
 `T` independently with the band's probability, so the children `nucleotideEquals(position, 'T')` of

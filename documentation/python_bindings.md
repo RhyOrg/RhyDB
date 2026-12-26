@@ -1,6 +1,6 @@
 # Python Bindings (`rhydb`)
 
-`rhydb` is a Python package that embeds RhyDB in-process, exposing the `Database` class. It lets you build or load a RhyDB database, run [SaneQL](query_documentation.md) queries, update column values, and persist state — all without running the HTTP API server.
+`rhydb` is a Python package that embeds RhyDB in-process, exposing the `Database` class. It lets you build or load a RhyDB database, run [RhyQL](query_documentation.md) queries, update column values, and persist state — all without running the HTTP API server.
 
 Queries return [Apache Arrow](https://arrow.apache.org/) tables (`pyarrow`), and filter results are returned as [Roaring bitmaps](https://roaringbitmap.org/) (`pyroaring`), so results integrate directly with the scientific Python stack.
 
@@ -28,7 +28,7 @@ from rhydb import Database
 # Load a preprocessed database state from a data directory
 db = Database("path/to/data-directory")
 
-# Run a SaneQL query; results come back as a pyarrow.Table
+# Run a RhyQL query; results come back as a pyarrow.Table
 table = db.query("data.filter(region = 'Europe').project({primaryKey, age})")
 print(table.to_pydict())
 
@@ -114,7 +114,7 @@ leave the database partially filled.
 
 ### Building a database in memory
 
-Tables are created with the SaneQL [`createTable`](query_documentation.md#createtabletable-symbol-columns-record-primarykey-symbol)
+Tables are created with the RhyQL [`createTable`](query_documentation.md#createtabletable-symbol-columns-record-primarykey-symbol)
 statement, run through `query()` like any other query. All column types of `createTable` are
 available. Sequence columns take their reference from the built-in `reference_genomes` table, so
 append the reference there first:
@@ -151,7 +151,7 @@ db.append_data_from_string(
 ### Querying
 
 **`query(query_string)`** → `pyarrow.Table`
-Executes a [SaneQL](query_documentation.md) query. The leading identifier is the table name.
+Executes a [RhyQL](query_documentation.md) query. The leading identifier is the table name.
 Write statements (`createTable(...)`, `<query>.insertInto(<table>)`, `update(...)`, `delete(...)`) are applied to
 the in-memory database in place and return a single-row summary, e.g. `{createdTable: "sequences"}`.
 
@@ -162,7 +162,7 @@ df = result.to_pandas()        # pandas DataFrame
 ```
 
 **`get_filtered_bitmap(table_name, filter_expression="")`** → `pyroaring.BitMap`
-Returns the row indices matching a SaneQL filter expression. An empty or `None` filter defaults to `true` (all rows). Useful for cheap counting and set operations.
+Returns the row indices matching a RhyQL filter expression. An empty or `None` filter defaults to `true` (all rows). Useful for cheap counting and set operations.
 
 ```python
 matching = db.get_filtered_bitmap("data", "region = 'Europe'")
@@ -177,7 +177,7 @@ print(len(matching))                       # number of matching rows
 
 ### Updating columns
 
-Columns are updated with the SaneQL
+Columns are updated with the RhyQL
 [`update`](query_documentation.md#updatetable-symbol-set-record-where-expression) statement, run
 through `query()` like any other query. It returns the number of updated rows, e.g.
 `{updatedRows: 2}`. See its documentation for which values can be assigned to which column types.
@@ -204,7 +204,7 @@ The update mutates only the **in-memory** database. On-disk state is left untouc
 
 ### Deleting rows
 
-Rows are deleted with the SaneQL
+Rows are deleted with the RhyQL
 [`delete`](query_documentation.md#deletetable-symbol-where-expression) statement, run through
 `query()`. It returns the number of deleted rows, e.g. `{deletedRows: 2}`. Like `update`, it only
 changes the in-memory database until `save_checkpoint` is called, and it is not thread-safe.
@@ -232,7 +232,7 @@ reloaded = Database("out/rhydb-dir")
 
 The bindings translate C++ exceptions into Python ones:
 
-- **`ValueError`** — invalid query or update: an unknown column, an unsupported column type, a literal that does not match the column type, or a malformed SaneQL expression. Empty required arguments (such as `table_name`) also raise `ValueError`.
+- **`ValueError`** — invalid query or update: an unknown column, an unsupported column type, a literal that does not match the column type, or a malformed RhyQL expression. Empty required arguments (such as `table_name`) also raise `ValueError`.
 - **`FileNotFoundError`** — a path passed to the loader or `append_data_from_file` does not exist.
 - **`RuntimeError`** — other failures (for example, a failed load or save).
 

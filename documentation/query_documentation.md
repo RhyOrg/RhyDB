@@ -1,6 +1,10 @@
 # RhyDB Query Documentation
 
-All queries are sent to the `/query` endpoint as a plain-text request body containing a [SaneQL](https://www.cidrdb.org/cidr2024/papers/p48-neumann.pdf) expression.
+All queries are sent to the `/query` endpoint as a plain-text request body containing a RhyQL expression.
+
+RhyQL is the query language of RhyDB. It is based on [SaneQL](https://www.cidrdb.org/cidr2024/papers/p48-neumann.pdf)
+(Neumann and Leis, CIDR 2024), and extends it with functions for genomic data such as mutation, insertion and
+lineage filters.
 
 The response is NDJSON by default (`application/x-ndjson`), or Apache Arrow IPC if the client sends `Accept: application/vnd.apache.arrow.stream`.
 
@@ -170,7 +174,7 @@ A query may be nested at most 100 levels deep.
 
 ### Function Definitions
 
-A query may start with definitions of its own functions, using SaneQL's `let`. A definition is a
+A query may start with definitions of its own functions, using `let` as in SaneQL. A definition is a
 function from expressions to an expression: before the query is executed, every call is replaced
 with the body of the definition, the arguments substituted for the parameters. Each definition is
 followed by a comma:
@@ -243,7 +247,7 @@ precedence.
 data.filter(sequence_text.in(reference('main')))
 ```
 
-The library is defined in `src/rhydb/query_engine/saneql/stdlib/*.saneql`.
+The library is defined in `src/rhydb/query_engine/rhyql/stdlib/*.rhyql`.
 
 ---
 
@@ -795,7 +799,7 @@ its reflexive pair.
 ### `insertInto(query: expression, table: symbol)`
 
 Runs `query` and inserts the resulting rows into `table` — a query
-against table A whose result lands in table B, expressed as a single SaneQL query. It is a write statement: it mutates the target table
+against table A whose result lands in table B, expressed as a single RhyQL query. It is a write statement: it mutates the target table
 rather than returning rows to the caller.
 
 ```

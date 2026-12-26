@@ -75,7 +75,7 @@ void runMutationProfileBenchmarks(
    const auto query_options = rhydb::config::RuntimeConfig::withDefaults().query_options;
    for (const uint32_t distance : distances) {
       const auto query = buildMutationProfileQuery(query_sequence, distance);
-      // rewrite() and compile() — including the full NOf DP pass — happen inside planSaneqlQuery,
+      // rewrite() and compile() — including the full NOf DP pass — happen inside planRhyQlQuery,
       // which executeQuery includes in the timed part.
       const Timing result = measure(iterations, [&] {
          executeQuery(*database, query, /*timeout_in_seconds=*/60, query_options);

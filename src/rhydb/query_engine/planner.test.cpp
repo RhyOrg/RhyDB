@@ -17,7 +17,7 @@
 #include "rhydb/query_engine/operators/map_node.h"
 #include "rhydb/query_engine/operators/project_node.h"
 #include "rhydb/query_engine/operators/query_node.h"
-#include "rhydb/query_engine/saneql/ast_to_query.h"
+#include "rhydb/query_engine/rhyql/ast_to_query.h"
 #include "rhydb/schema/database_schema.h"
 #include "rhydb/storage/column/column_metadata.h"
 #include "rhydb/storage/column/sequence_column.h"
@@ -26,7 +26,7 @@
 
 using rhydb::query_engine::Catalog;
 using rhydb::query_engine::Planner;
-using rhydb::query_engine::saneql::QueryContext;
+using rhydb::query_engine::rhyql::QueryContext;
 namespace operators = rhydb::query_engine::operators;
 
 namespace {
@@ -93,7 +93,7 @@ tablesWithSequenceColumnFirst() {
 // map. Regression test for #1568.
 TEST(PlannerOptimize, bareCountOverSequenceFirstTableBecomesCountFilter) {
    auto tables = tablesWithSequenceColumnFirst();
-   auto node = rhydb::query_engine::saneql::parseAndConvertToQueryTree(
+   auto node = rhydb::query_engine::rhyql::parseAndConvertToQueryTree(
       "data.group(by:={}, aggs:={n := count()})",
       QueryContext{.catalog = Catalog::fromTables(tables)}
    );
@@ -108,7 +108,7 @@ TEST(PlannerOptimize, bareCountOverSequenceFirstTableBecomesCountFilter) {
 // decompressed instead of every row of the table.
 TEST(PlannerOptimize, projectOrderByLimitDecompressesAfterTheLimit) {
    auto tables = tablesWithSequenceColumnFirst();
-   auto node = rhydb::query_engine::saneql::parseAndConvertToQueryTree(
+   auto node = rhydb::query_engine::rhyql::parseAndConvertToQueryTree(
       "data.filter(true).project({id, E}).order(by:={id}).limit(5)",
       QueryContext{.catalog = Catalog::fromTables(tables)}
    );
@@ -125,7 +125,7 @@ TEST(PlannerOptimize, projectOrderByLimitDecompressesAfterTheLimit) {
 // An unsorted limit after the projection must likewise sit below the decompression map.
 TEST(PlannerOptimize, projectLimitDecompressesAfterTheLimit) {
    auto tables = tablesWithSequenceColumnFirst();
-   auto node = rhydb::query_engine::saneql::parseAndConvertToQueryTree(
+   auto node = rhydb::query_engine::rhyql::parseAndConvertToQueryTree(
       "data.filter(true).project({id, E}).limit(5)",
       QueryContext{.catalog = Catalog::fromTables(tables)}
    );
