@@ -15,10 +15,7 @@
 #include "rhydb/query_engine/operators/map_node.h"
 #include "rhydb/query_engine/operators/table_scan_node.h"
 #include "rhydb/query_engine/scalar_expressions/at.h"
-#include "rhydb/query_engine/scalar_expressions/cast.h"
-#include "rhydb/query_engine/scalar_expressions/concat.h"
 #include "rhydb/query_engine/scalar_expressions/field_ref.h"
-#include "rhydb/query_engine/scalar_expressions/iso_week.h"
 #include "rhydb/query_engine/scalar_expressions/scalar_expression.h"
 #include "rhydb/query_engine/scalar_expressions/zstd_decompress_scalar.h"
 #include "rhydb/schema/database_schema.h"
@@ -196,58 +193,12 @@ bool isGroupableScalarType(const schema::DataTypePtr& type) {
    return false;
 }
 
-/// Whether the grouper can evaluate `expression` per row through Arrow: it must be composed only of
-/// nodes the Arrow translation handles that yield a groupable scalar -- field references to
-/// (non-sequence) scalar columns, literals, `at`, `isoWeek`, `concat` and type casts. This
-/// deliberately excludes anything sequence- or decompression-specific (those are grouped by the
-/// dedicated sequence-position path), so the rewrite only claims expressions the node can actually
-/// execute.
-// NOLINTNEXTLINE(misc-no-recursion)
-bool isEvaluableGroupableExpression(
-   const scalar_expressions::ScalarExpression& expression,
-   const schema::TableSchema& table_schema
-) {
-   using scalar_expressions::At;
-   using scalar_expressions::Cast;
-   using scalar_expressions::Concat;
-   using scalar_expressions::dynCast;
-   using scalar_expressions::FieldRef;
-   using scalar_expressions::IsoWeek;
-   using scalar_expressions::ScalarExpression;
-   switch (expression.kind()) {
-      case ScalarExpression::Kind::FIELD_REF: {
-         const auto* field_ref = dynCast<FieldRef>(&expression);
-         const auto column = table_schema.getColumn(field_ref->column.name);
-         return column.has_value() && isGroupableScalarType(column->type);
-      }
-      case ScalarExpression::Kind::INT32_LITERAL:
-      case ScalarExpression::Kind::INT64_LITERAL:
-      case ScalarExpression::Kind::FLOAT_LITERAL:
-      case ScalarExpression::Kind::STRING_LITERAL:
-      case ScalarExpression::Kind::BOOL_LITERAL:
-      case ScalarExpression::Kind::DATE_LITERAL:
-         return true;
-      case ScalarExpression::Kind::AT:
-         return isEvaluableGroupableExpression(*dynCast<At>(&expression)->input, table_schema);
-      case ScalarExpression::Kind::ISO_WEEK:
-         return isEvaluableGroupableExpression(*dynCast<IsoWeek>(&expression)->input, table_schema);
-      case ScalarExpression::Kind::CAST:
-         return isEvaluableGroupableExpression(*dynCast<Cast>(&expression)->input, table_schema);
-      case ScalarExpression::Kind::CONCAT: {
-         const auto* concat = dynCast<Concat>(&expression);
-         return isEvaluableGroupableExpression(*concat->left, table_schema) &&
-                isEvaluableGroupableExpression(*concat->right, table_schema);
-      }
-      default:
-         return false;
-   }
-}
-
-/// The dimension for `group_by_field` when the map computes it with a general scalar expression the
-/// grouper can evaluate (e.g. `week := date.isoWeek()`), or nullopt otherwise. This is the
-/// catch-all after the cheaper dedicated matchers: the grouper evaluates the expression over the
-/// rows and buckets by the (typed) result. Declines expressions that read no column -- there is
-/// nothing to materialize per row -- so a pure literal falls back to the generic path.
+/// The dimension for `group_by_field` when the map computes it with a general scalar expression
+/// (e.g. `week := date.isoWeek()`), or nullopt otherwise. This is the catch-all after the cheaper
+/// dedicated matchers: the grouper evaluates the expression through Arrow exactly as the map would,
+/// over the filtered rows, and buckets by the (typed) result. Declines expressions that read no
+/// column -- there is nothing to materialize per row -- so a pure literal falls back to the generic
+/// path.
 std::optional<operators::GroupingDimension> matchScalarExpressionDimension(
    const GroupBySource& source,
    const schema::ColumnIdentifier& group_by_field
@@ -257,10 +208,7 @@ std::optional<operators::GroupingDimension> matchScalarExpressionDimension(
       return std::nullopt;  // a plain scan column, not a map-computed expression
    }
    const auto& expression = *assignment->get().expression;
-   if (
-      expression.freeIUs().empty() || !isGroupableScalarType(expression.type()) ||
-      !isEvaluableGroupableExpression(expression, *source.scan.table->schema)
-   ) {
+   if (expression.freeIUs().empty() || !isGroupableScalarType(expression.type())) {
       return std::nullopt;
    }
    return operators::ScalarExpressionDimension{
