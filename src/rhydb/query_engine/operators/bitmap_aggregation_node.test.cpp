@@ -312,6 +312,19 @@ const QueryTestScenario MIXED_SEQUENCE_AND_ISO_WEEK = {
    ])"),
 };
 
+// Like MIXED_SEQUENCE_AND_ISO_WEEK, but with an expression that yields an int32.
+const QueryTestScenario MIXED_SEQUENCE_AND_EXTRACT_YEAR = {
+   .name = "MIXED_SEQUENCE_AND_EXTRACT_YEAR",
+   .query =
+      "data.map({s1 := segment1.at(1), year := date.extractYear()})"
+      ".group(by:={s1, year}, aggs:={count:=count()})",
+   .expected_query_result = nlohmann::json::parse(R"([
+      {"s1": "A", "year": 2021, "count": 2},
+      {"s1": "C", "year": 2021, "count": 1},
+      {"s1": "N", "year": 2021, "count": 1}
+   ])"),
+};
+
 // `group` also takes scalar expressions in `by` directly. They are computed by a map right below
 // the aggregate, so the result (and the bitmap rewrite) is the same as with an explicit map. The
 // output column is named after the expression's source text, keeping the `a[i]` sugar.
@@ -777,6 +790,7 @@ QUERY_TEST(
       MIXED_SEQUENCE_AND_FIELD_COLUMN_WITH_FILTER,
       MAP_ISO_WEEK_EXPRESSION,
       MIXED_SEQUENCE_AND_ISO_WEEK,
+      MIXED_SEQUENCE_AND_EXTRACT_YEAR,
       GROUP_BY_SEQUENCE_POSITION_EXPRESSIONS,
       GROUP_BY_EXPRESSION_AND_COLUMN_WITH_FILTER_ORDER_LIMIT,
       GROUP_BY_ISO_WEEK_EXPRESSION,

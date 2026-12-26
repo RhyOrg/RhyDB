@@ -55,6 +55,7 @@
 #include "rhydb/query_engine/scalar_expressions/concat.h"
 #include "rhydb/query_engine/scalar_expressions/date_between.h"
 #include "rhydb/query_engine/scalar_expressions/exact.h"
+#include "rhydb/query_engine/scalar_expressions/extract_year.h"
 #include "rhydb/query_engine/scalar_expressions/field_ref.h"
 #include "rhydb/query_engine/scalar_expressions/float_between.h"
 #include "rhydb/query_engine/scalar_expressions/has_mutation.h"
@@ -734,6 +735,23 @@ ScalarExpressionPtr handleIsoWeek(
       dataTypeToString(input->type())
    );
    return std::make_unique<scalar_expressions::IsoWeek>(std::move(input));
+}
+
+// NOLINTNEXTLINE(misc-no-recursion)
+ScalarExpressionPtr handleExtractYear(
+   const BoundArguments& args,
+   const std::vector<schema::ColumnIdentifier>& schema,
+   const QueryContext& context
+) {
+   const auto& input_ast = args.at("input");
+   auto input = convertToScalar(input_ast, schema, "extractYear() input", context);
+   CHECK_RHYDB_QUERY(
+      input->type()->getPlainType() == DataType::DATE32,
+      "extractYear(): the input {} must be a date, but is of type {}",
+      input_ast.toString(),
+      dataTypeToString(input->type())
+   );
+   return std::make_unique<scalar_expressions::ExtractYear>(std::move(input));
 }
 
 // NOLINTNEXTLINE(misc-no-recursion)
@@ -2318,6 +2336,7 @@ ScalarFunctionRegistry::ScalarFunctionRegistry() {
 
    registerFunction("at", {{pos("input"), pos("position")}}, handleAt);
    registerFunction("isoWeek", {{pos("input")}}, handleIsoWeek);
+   registerFunction("extractYear", {{pos("input")}}, handleExtractYear);
    registerFunction("concat", {{pos("left"), pos("right")}}, handleConcat);
    registerFunction("hash", {{pos("input")}}, handleHash);
    registerFunction("bitwiseXor", {{pos("left"), pos("right")}}, handleBitwiseXor);

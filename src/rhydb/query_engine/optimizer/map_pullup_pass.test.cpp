@@ -20,6 +20,7 @@
 #include "rhydb/query_engine/scalar_expressions/bitwise_xor.h"
 #include "rhydb/query_engine/scalar_expressions/coalesce.h"
 #include "rhydb/query_engine/scalar_expressions/comparison.h"
+#include "rhydb/query_engine/scalar_expressions/extract_year.h"
 #include "rhydb/query_engine/scalar_expressions/field_ref.h"
 #include "rhydb/query_engine/scalar_expressions/hash.h"
 #include "rhydb/query_engine/scalar_expressions/literal.h"
@@ -290,6 +291,41 @@ TEST(MapPullupPass, mergesHashOverMappedColumnIntoOneMap) {
    ASSERT_NE(hash_expression, nullptr);
    EXPECT_TRUE(
       scalar_expressions::isA<scalar_expressions::Int64Literal>(hash_expression->input.get())
+   );
+}
+
+// --- `extractYear` in the upper map is merged too: the lower column is inlined as its input. ---
+
+TEST(MapPullupPass, mergesExtractYearOverMappedColumnIntoOneMap) {
+   std::vector<operators::MapNode::Assignment> upper_assignments;
+   upper_assignments.push_back({
+      .output_column = {.name = "y", .type = DataType::INT32},
+      .expression = std::make_unique<scalar_expressions::ExtractYear>(
+         std::make_unique<scalar_expressions::FieldRef>(
+            ColumnIdentifier{.name = "x", .type = DataType::INT64}
+         )
+      ),
+   });
+   auto upper_map =
+      std::make_unique<operators::MapNode>(makeMap(makeScan()), std::move(upper_assignments));
+
+   auto result = MapPullupPass::run(std::move(upper_map));
+
+   ASSERT_EQ(result->kind(), operators::NodeKind::MAP);
+   auto* merged = dynamic_cast<operators::MapNode*>(result.get());
+   EXPECT_EQ(merged->child->kind(), operators::NodeKind::TABLE_SCAN);
+
+   const auto year_assignment =
+      std::ranges::find_if(merged->assignments, [](const auto& assignment) {
+         return assignment.output_column.name == "y";
+      });
+   ASSERT_NE(year_assignment, merged->assignments.end());
+   const auto* extract_year = scalar_expressions::dynCast<scalar_expressions::ExtractYear>(
+      year_assignment->expression.get()
+   );
+   ASSERT_NE(extract_year, nullptr);
+   EXPECT_TRUE(
+      scalar_expressions::isA<scalar_expressions::Int64Literal>(extract_year->input.get())
    );
 }
 
