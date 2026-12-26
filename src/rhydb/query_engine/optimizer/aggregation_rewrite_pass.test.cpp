@@ -341,17 +341,6 @@ TEST(AggregationRewritePass, declinesMapConcatExpressionAlone) {
    EXPECT_EQ(result->kind(), operators::NodeKind::AGGREGATE);
 }
 
-// A concat with a non-groupable child (a sequence column) cannot be evaluated by the grouper, so
-// the pass declines even next to an indexed column. This pins that BOTH children are checked.
-TEST(AggregationRewritePass, declinesMapConcatWithNonGroupableChild) {
-   auto map_child = makeMapWithConcat(makeScan(), "c", ID_COLUMN, NUC_COLUMN);
-   auto node = makeGroupByCount(std::move(map_child), {"c", "division"});
-
-   auto result = AggregationRewritePass::run(std::move(node));
-
-   EXPECT_EQ(result->kind(), operators::NodeKind::AGGREGATE);
-}
-
 // Grouping directly on a non-indexed string column (the primary key) has no inverted index to read,
 // so the pass declines and the generic pipeline handles it.
 TEST(AggregationRewritePass, declinesWhenGroupingOnNonIndexedColumn) {

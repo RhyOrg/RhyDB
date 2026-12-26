@@ -363,6 +363,34 @@ const QueryTestScenario GROUP_BY_CONCAT_EXPRESSION_AND_INDEXED_COLUMN = {
    ])"),
 };
 
+// The scalar-expression path evaluates any expression the map can, including ones reading an
+// indexed (dictionary-encoded) column.
+const QueryTestScenario MIXED_SEQUENCE_AND_CONCAT_OVER_INDEXED_COLUMN = {
+   .name = "MIXED_SEQUENCE_AND_CONCAT_OVER_INDEXED_COLUMN",
+   .query =
+      "data.map({s1 := segment1.at(1), c := concat(concat(region, '/'), country)})"
+      ".group(by:={s1, c}, aggs:={count:=count()})",
+   .expected_query_result = nlohmann::json::parse(R"([
+      {"s1": "A", "c": "Europe/France", "count": 1},
+      {"s1": "A", "c": "Europe/Germany", "count": 1},
+      {"s1": "C", "c": "Europe/Germany", "count": 1},
+      {"s1": "N", "c": "Asia/Japan", "count": 1}
+   ])"),
+};
+
+// ... and ones reading a whole sequence column: segment1[2] is T, T, N, A.
+const QueryTestScenario INDEXED_COLUMN_AND_CONCAT_OVER_SEQUENCE_POSITION = {
+   .name = "INDEXED_COLUMN_AND_CONCAT_OVER_SEQUENCE_POSITION",
+   .query =
+      "data.map({c := concat(segment1.at(2), '!')})"
+      ".group(by:={region, c}, aggs:={count:=count()})",
+   .expected_query_result = nlohmann::json::parse(R"([
+      {"region": "Asia", "c": "N!", "count": 1},
+      {"region": "Europe", "c": "A!", "count": 1},
+      {"region": "Europe", "c": "T!", "count": 2}
+   ])"),
+};
+
 // A sequence-less row carries no symbol at any position. The generic `at()`/group path emits a
 // null group key for such a row, so the rewritten bitmap aggregation node must do the same instead
 // of dropping the row or folding it into the missing symbol N/X. These scenarios pin that
@@ -780,7 +808,9 @@ QUERY_TEST(
       GROUP_BY_SEQUENCE_POSITION_EXPRESSIONS,
       GROUP_BY_EXPRESSION_AND_COLUMN_WITH_FILTER_ORDER_LIMIT,
       GROUP_BY_ISO_WEEK_EXPRESSION,
-      GROUP_BY_CONCAT_EXPRESSION_AND_INDEXED_COLUMN
+      GROUP_BY_CONCAT_EXPRESSION_AND_INDEXED_COLUMN,
+      MIXED_SEQUENCE_AND_CONCAT_OVER_INDEXED_COLUMN,
+      INDEXED_COLUMN_AND_CONCAT_OVER_SEQUENCE_POSITION
    )
 );
 
