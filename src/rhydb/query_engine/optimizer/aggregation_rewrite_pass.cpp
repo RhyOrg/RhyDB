@@ -31,16 +31,12 @@ bool isSequenceColumn(const schema::ColumnIdentifier& column) {
    return schema::isA<schema::SequenceType>(column.type);
 }
 
-/// The bare `count()` aggregate (a single count aggregate with no source column) is the only shape
-/// this rewrite recognizes.
 bool isBareCount(const operators::AggregateNode& node) {
    return node.aggregates.size() == 1 &&
           node.aggregates[0].function == operators::AggregateFunction::COUNT &&
           !node.aggregates[0].source_column.has_value();
 }
 
-/// The map assignment producing `field`, or nullopt if there is no map or none produces it (the key
-/// is then a passthrough column read straight from the scan).
 std::optional<std::reference_wrapper<const operators::MapNode::Assignment>> findAssignment(
    std::optional<std::reference_wrapper<const operators::MapNode>> map,
    const std::string& field
@@ -63,10 +59,8 @@ struct SequencePositionKey {
    uint32_t position;  // 1-indexed character position
 };
 
-/// Matches `at(pos, col)` or `at(pos, zstdDecompress(col))` with `col` a direct column reference,
-/// returning the column and position. The zstd-decompress is transparent here: the bitmap engine
-/// reads the sequence column's per-symbol bitmaps directly, so a decompressed input matches as a
-/// raw one does.
+/// Matches `at(pos, col)` or `at(pos, zstdDecompress(col))`; decompression is irrelevant to the
+/// bitmap engine.
 std::optional<SequencePositionKey> asSequencePositionKey(
    const operators::MapNode::Assignment& assignment
 ) {
@@ -87,19 +81,14 @@ std::optional<SequencePositionKey> asSequencePositionKey(
    return SequencePositionKey{.column = field_ref->column, .position = at_expression->position};
 }
 
-/// The plan beneath a candidate aggregate: the table scan the grouping reads from, and the single
-/// map computing the grouping keys if there is one.
 struct GroupBySource {
-   // Absent = no map, the aggregate reads straight from the scan. Only inspected, hence const.
    std::optional<std::reference_wrapper<const operators::MapNode>> map;
-   // Non-const: the rewrite moves the scan's `table` and `filter` out of it.
    operators::TableScanNode& scan;
 };
 
 std::optional<GroupBySource> groupBySource(operators::QueryNode& aggregate_child) {
    const auto* map = dynamic_cast<const operators::MapNode*>(&aggregate_child);
 
-   // The table scan sits below the map when there is one, otherwise directly below the aggregate.
    operators::QueryNode* scan_node = &aggregate_child;
    if (map != nullptr) {
       scan_node = map->child.get();
@@ -116,8 +105,7 @@ std::optional<GroupBySource> groupBySource(operators::QueryNode& aggregate_child
    return GroupBySource{.map = map_ref, .scan = *scan};
 }
 
-/// The dimension for `group_by_field` when the map produces it as a sequence-position lookup
-/// (`field := seq.at(pos)`), or nullopt otherwise.
+/// `field := seq.at(pos)`
 std::optional<operators::GroupingDimension> matchSequencePositionDimension(
    const GroupBySource& source,
    const schema::ColumnIdentifier& group_by_field
@@ -142,18 +130,11 @@ std::optional<operators::GroupingDimension> matchSequencePositionDimension(
    };
 }
 
-/// The dimension for `group_by_field` when it resolves to an indexed (dictionary-encoded) column
-/// whose inverted index can be reused directly. Either the group-by field is such a scan column,
-/// or the map produces it as a bare field reference (`x := some_dict_column`). Returns nullopt
-/// otherwise; a computed expression or a non-indexed column is left to the generic matcher.
+/// A dictionary-encoded scan column, or `x := dict_column`
 std::optional<operators::GroupingDimension> matchIndexedColumnDimension(
    const GroupBySource& source,
    const schema::ColumnIdentifier& group_by_field
 ) {
-   // Resolve the underlying scan column: the group-by field itself when it is a plain scan column,
-   // or the column a bare `x := column` map assignment references. A map assignment that is
-   // anything other than a bare field reference (at(), a function, ...) is left to the other
-   // matchers.
    std::string column_name = group_by_field.name;
    if (const auto assignment = findAssignment(source.map, group_by_field.name)) {
       const auto* field_ref = scalar_expressions::dynCast<scalar_expressions::FieldRef>(
@@ -171,9 +152,6 @@ std::optional<operators::GroupingDimension> matchIndexedColumnDimension(
    return operators::IndexedColumnDimension{column.value(), group_by_field.name};
 }
 
-/// A scalar output type the bitmap aggregation can group on (and emit): every value type its output
-/// materialization can build. Sequence / compressed columns are excluded -- they are not a single
-/// groupable value.
 bool isGroupableScalarType(const schema::DataTypePtr& type) {
    using Kind = schema::DataType::Kind;
    switch (type->getPlainType()->getKind()) {
@@ -189,19 +167,13 @@ bool isGroupableScalarType(const schema::DataTypePtr& type) {
       case Kind::NUCLEOTIDE_SEQUENCE:
       case Kind::ZSTD_COMPRESSED_STRING:
       case Kind::BINARY:
-      // The bitmap aggregation has no value traits for timestamps (see buildDimensionIndex)
+      // no value traits for timestamps (see buildDimensionIndex)
       case Kind::TIMESTAMP:
          return false;
    }
    return false;
 }
 
-/// Whether the grouper can evaluate `expression` per row through Arrow: it must be composed only of
-/// nodes the Arrow translation handles that yield a groupable scalar -- field references to
-/// (non-sequence) scalar columns, literals, `at`, `isoWeek`, `concat` and type casts. This
-/// deliberately excludes anything sequence- or decompression-specific (those are grouped by the
-/// dedicated sequence-position path), so the rewrite only claims expressions the node can actually
-/// execute.
 // NOLINTNEXTLINE(misc-no-recursion)
 bool isEvaluableGroupableExpression(
    const scalar_expressions::ScalarExpression& expression,
@@ -243,18 +215,14 @@ bool isEvaluableGroupableExpression(
    }
 }
 
-/// The dimension for `group_by_field` when the map computes it with a general scalar expression the
-/// grouper can evaluate (e.g. `week := date.isoWeek()`), or nullopt otherwise. This is the
-/// catch-all after the cheaper dedicated matchers: the grouper evaluates the expression over the
-/// rows and buckets by the (typed) result. Declines expressions that read no column -- there is
-/// nothing to materialize per row -- so a pure literal falls back to the generic path.
+/// e.g. `week := date.isoWeek()`
 std::optional<operators::GroupingDimension> matchScalarExpressionDimension(
    const GroupBySource& source,
    const schema::ColumnIdentifier& group_by_field
 ) {
    const auto assignment = findAssignment(source.map, group_by_field.name);
    if (!assignment.has_value()) {
-      return std::nullopt;  // a plain scan column, not a map-computed expression
+      return std::nullopt;
    }
    const auto& expression = *assignment->get().expression;
    if (
@@ -270,8 +238,6 @@ std::optional<operators::GroupingDimension> matchScalarExpressionDimension(
    };
 }
 
-/// Resolves one grouping key to its bitmap dimension, or nullopt if no supported dimension matches
-/// (which makes the whole rewrite decline). Add a matcher and one `if` to support another shape.
 std::optional<operators::GroupingDimension> resolveDimension(
    const GroupBySource& source,
    const schema::ColumnIdentifier& group_by_field
@@ -302,17 +268,12 @@ operators::QueryNodePtr AggregationRewritePass::operator()(operators::AggregateN
       return nullptr;
    }
 
-   // Whenever the plan is not a shape this rewrite can resolve, decline (nullptr) and leave the
-   // generic map/group pipeline to handle it rather than erroring.
    auto source = groupBySource(*node.child);
    if (!source.has_value()) {
       return nullptr;
    }
 
-   // A full `count(*)` with no grouping keys is the filter's cardinality: read it straight off the
-   // scan's filter bitmap. The map (if any) only decompresses columns nobody reads here and does
-   // not change the row count, so it is dropped. This is the fast path for
-   // `data.group(aggs:={n := count()}, by:={})`.
+   // The map does not change the row count, so it can be dropped
    if (node.group_by_fields.empty()) {
       return std::make_unique<operators::CountFilterNode>(
          std::move(source->scan.table),
@@ -331,7 +292,6 @@ operators::QueryNodePtr AggregationRewritePass::operator()(operators::AggregateN
       dimensions.push_back(std::move(dimension.value()));
    }
 
-   // don't apply optimization if no group-by dimension is bitmap-backed
    if (std::ranges::none_of(dimensions, isBitmapBacked)) {
       return nullptr;
    }
