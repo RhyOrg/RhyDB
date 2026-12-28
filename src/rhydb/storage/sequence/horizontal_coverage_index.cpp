@@ -10,10 +10,7 @@
 #include <fmt/format.h>
 #include <roaring/roaring.hh>
 
-// AVX-512 is x86-only; the project also targets Apple-Silicon macOS and wasm, where <immintrin.h>,
-// the `target` attribute and `__builtin_cpu_supports` do not exist. Everything AVX-512 lives behind
-// this guard, with a scalar fallback used everywhere else.
-// RHYDB_HAS_X86_SIMD is defined by horizontal_coverage_index.h, which the tests also see.
+// RHYDB_HAS_X86_SIMD is defined by rhydb/common/cpu_features.h, which the header includes.
 #ifdef RHYDB_HAS_X86_SIMD
 #include <immintrin.h>
 #endif
@@ -86,16 +83,6 @@ __attribute__((target("avx512f,avx512bw"))) uint32_t coverageScanAvx512(
 }
 
 #endif
-
-bool cpuHasAvx512() {
-#ifdef RHYDB_HAS_X86_SIMD
-   static const bool supported =
-      __builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512bw");
-   return supported;
-#else
-   return false;
-#endif
-}
 
 }  // namespace detail
 
@@ -171,7 +158,7 @@ uint32_t coverageScan(
    detail::RowBitset bitset
 ) {
 #ifdef RHYDB_HAS_X86_SIMD
-   if (detail::cpuHasAvx512()) {
+   if (common::cpuHasAvx512()) {
       return detail::coverageScanAvx512(starts, ends, position, bitset);
    }
 #endif

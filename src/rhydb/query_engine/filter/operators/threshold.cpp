@@ -1,6 +1,9 @@
 #include "rhydb/query_engine/filter/operators/threshold.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -12,6 +15,7 @@
 #include "rhydb/query_engine/filter/operators/operator.h"
 #include "rhydb/query_engine/query_compilation_exception.h"
 #include "rhydb/roaring_util/roaring_container.h"
+#include "rhydb/roaring_util/value_counts.h"
 
 namespace rhydb::query_engine::filter::operators {
 
@@ -176,6 +180,41 @@ class MatchCounts {
    [[nodiscard]] CopyOnWriteContainer& atLeast(uint32_t count) { return entries[count - 1]; }
 };
 
+/// The width up to which `MatchCounts` is used: it updates up to this many entries per child,
+/// while `ValueCounts` adds every child once, at a cost that does not depend on the number of
+/// matchers. `MatchCounts` stays faster for small widths on dense children.
+constexpr size_t MAX_MATCH_COUNTS_WIDTH = 8;
+
+/// Counts the children that match each row of the chunk in a counter per row, and selects the rows
+/// whose count is (at least) `number_of_matchers`. The counters start at the number of negated
+/// children, from which each negated child subtracts its rows, so they never leave
+/// `[0, child_count]`.
+template <typename Count>
+CopyOnWriteContainer countMatches(
+   const OperatorVector& non_negated_children,
+   const OperatorVector& negated_children,
+   uint32_t number_of_matchers,
+   bool match_exactly,
+   uint16_t chunk_id,
+   uint32_t chunk_size
+) {
+   roaring_util::ValueCounts<Count> counts(static_cast<Count>(negated_children.size()));
+   for (const auto& child : non_negated_children) {
+      counts.add(child->evaluateChunk(chunk_id).view());
+   }
+   for (const auto& child : negated_children) {
+      counts.subtract(child->evaluateChunk(chunk_id).view());
+   }
+   return CopyOnWriteContainer{
+      counts.select(
+         static_cast<Count>(number_of_matchers),
+         match_exactly ? roaring_util::CountComparison::EQUAL
+                       : roaring_util::CountComparison::AT_LEAST,
+         chunk_size
+      ),
+   };
+}
+
 }  // namespace
 
 roaring_util::CopyOnWriteContainer Threshold::evaluateChunk(uint16_t chunk_id) const {
@@ -184,6 +223,31 @@ roaring_util::CopyOnWriteContainer Threshold::evaluateChunk(uint16_t chunk_id) c
    // When matching exactly, we need to keep track of the ones that matched too many
    const size_t table_size = match_exactly ? number_of_matchers + 1 : number_of_matchers;
    const size_t child_count = non_negated_children.size() + negated_children.size();
+
+   // `MatchCounts` updates the entries that are reached and can still affect the result, at most
+   // `table_size` and `child_count - number_of_matchers + 1` many
+   const size_t match_counts_width = std::min(table_size, child_count - number_of_matchers + 1);
+   if (match_counts_width > MAX_MATCH_COUNTS_WIDTH) {
+      // Every count is at most `child_count`, which is also above `number_of_matchers` here
+      if (child_count <= std::numeric_limits<uint16_t>::max()) {
+         return countMatches<uint16_t>(
+            non_negated_children,
+            negated_children,
+            number_of_matchers,
+            match_exactly,
+            chunk_id,
+            chunk_size
+         );
+      }
+      return countMatches<uint32_t>(
+         non_negated_children,
+         negated_children,
+         number_of_matchers,
+         match_exactly,
+         chunk_id,
+         chunk_size
+      );
+   }
 
    CopyOnWriteContainer first_child_rows;
    if (non_negated_children.empty()) {

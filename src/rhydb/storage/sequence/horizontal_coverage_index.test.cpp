@@ -471,7 +471,7 @@ TEST(HorizontalCoverageIndexScan, avx512MatchesSpecification) {
 #ifndef RHYDB_HAS_X86_SIMD
    GTEST_SKIP() << "this build has no x86 SIMD path, so there is no AVX-512 kernel to compare";
 #else
-   if (!detail::cpuHasAvx512()) {
+   if (!common::cpuHasAvx512()) {
       GTEST_SKIP() << "CPU lacks avx512f/avx512bw, so coverageScanAvx512 cannot be executed here";
    }
    expectKernelMatchesSpecification(detail::coverageScanAvx512);

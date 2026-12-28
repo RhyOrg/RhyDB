@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <random>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -418,6 +419,66 @@ TEST(OperatorThreshold, matchesCountingEveryRowForSparseAndEmptyChildren) {
                     << (match_exactly ? " exactly" : " or more");
                }
             }
+         }
+      }
+   }
+}
+
+// With many children and a number of matchers far from 0 and from the number of children, the
+// evaluation counts the matches in binary instead of with the dynamic program. Compare both
+// against counting every row.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST(OperatorThreshold, matchesCountingEveryRowForManyChildren) {
+   // A chunk large enough that dense containers are bitsets, and a small one
+   const auto row_layout = RowLayout::of(20000, 1000);
+   // NOLINTNEXTLINE(bugprone-random-generator-seed)
+   std::mt19937 random{7};
+   for (const double density : {0.001, 0.3, 0.5, 0.9}) {
+      constexpr size_t NON_NEGATED_COUNT = 30;
+      constexpr size_t NEGATED_COUNT = 10;
+      std::vector<roaring::Roaring> non_negated;
+      non_negated.reserve(NON_NEGATED_COUNT);
+      std::vector<roaring::Roaring> negated;
+      negated.reserve(NEGATED_COUNT);
+      for (size_t idx = 0; idx < NON_NEGATED_COUNT; ++idx) {
+         non_negated.push_back(
+            idx == 3 ? roaring::Roaring{} : randomRows(row_layout, density, random)
+         );
+      }
+      for (size_t idx = 0; idx < NEGATED_COUNT; ++idx) {
+         negated.push_back(idx == 3 ? roaring::Roaring{} : randomRows(row_layout, density, random));
+      }
+      // The number of matched children of every row
+      std::vector<std::pair<uint32_t, uint32_t>> row_counts;
+      for (const auto row_id : row_layout) {
+         const uint32_t row = row_id.toGlobal();
+         uint32_t count = 0;
+         for (const auto& rows : non_negated) {
+            count += rows.contains(row) ? 1 : 0;
+         }
+         for (const auto& rows : negated) {
+            count += rows.contains(row) ? 0 : 1;
+         }
+         row_counts.emplace_back(row, count);
+      }
+      for (const uint32_t number_of_matchers : {1U, 2U, 9U, 10U, 12U, 16U, 20U, 31U, 33U, 39U}) {
+         for (const bool match_exactly : {false, true}) {
+            roaring::Roaring expected;
+            for (const auto& [row, count] : row_counts) {
+               if (match_exactly ? count == number_of_matchers : count >= number_of_matchers) {
+                  expected.add(row);
+               }
+            }
+            const Threshold under_test(
+               generateTestInput(non_negated, row_layout),
+               generateTestInput(negated, row_layout),
+               number_of_matchers,
+               match_exactly,
+               row_layout
+            );
+            EXPECT_EQ(under_test.evaluate().toRoaring(), expected)
+               << "density " << density << ", " << number_of_matchers
+               << (match_exactly ? " exactly" : " or more");
          }
       }
    }
