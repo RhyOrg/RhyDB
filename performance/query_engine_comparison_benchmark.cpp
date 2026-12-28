@@ -2,11 +2,11 @@
 // database.
 //
 // It only uses APIs that the Arrow Acero engine (main), the pull-based and the push-based engine
-// all provide (Database::createTable / appendData, Planner::planSaneqlQuery,
-// QueryPlan::executeAndWrite with an NdjsonSink), so the same file can be copied into a checkout
-// of each and the numbers compared directly. Each query is timed from planning to the last byte
-// written to the sink, whose NDJSON goes to a discarding stream that counts the rows and hashes
-// them order-independently, so results can be compared across engines.
+// all provide (Database::createTable / appendData, Planner::planRhyQlQuery,
+// QueryPlan::executeAndWrite with an NdjsonSink), so this file and `benchmark_utils.h` can be
+// copied into a checkout of each and the numbers compared directly. Each query is timed from
+// planning to its complete NDJSON result. The rows of an untimed warm-up run are counted and
+// hashed order-independently, so results can be compared across engines.
 //
 // Environment variables:
 //   RHYDB_BENCH_SCALE        factor on all table sizes (default 1.0)
@@ -20,17 +20,14 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstdint>
 #include <cstdlib>
-#include <cstring>
 #include <exception>
 #include <fstream>
 #include <functional>
 #include <memory>
 #include <random>
 #include <sstream>
-#include <streambuf>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -39,20 +36,15 @@
 #include <gtest/gtest.h>
 #include <spdlog/spdlog.h>
 
-#include "rhydb/common/phylo_tree.h"
-#include "rhydb/config/database_config.h"
+#include "benchmark_utils.h"
 #include "rhydb/config/runtime_config.h"
 #include "rhydb/database.h"
-#include "rhydb/initialize/initializer.h"
-#include "rhydb/query_engine/exec_node/ndjson_sink.h"
-#include "rhydb/query_engine/planner.h"
 #include "rhydb/storage/reference_genomes.h"
 #include "sequence_generator.h"
 
 namespace {
 
 using rhydb::Database;
-using rhydb::query_engine::Planner;
 using rhydb::schema::TableName;
 
 constexpr size_t BASE_DATA_ROWS = 2'000'000;
@@ -66,70 +58,25 @@ constexpr size_t MAX_N_RUN = 300;
 // Positions where the sequences vary a lot, so that grouping by / filtering on them is meaningful
 constexpr std::array<size_t, 3> VARIANT_SITES{1000, 15000, 29000};
 constexpr size_t FULL_SEQUENCE_OUTPUT_ROWS = 2'000;
+constexpr uint64_t TIMEOUT_IN_SECONDS = 600;
 
 std::string envOr(const char* name, std::string_view fallback) {
    const char* value = std::getenv(name);  // NOLINT(concurrency-mt-unsafe)
    return value == nullptr ? std::string{fallback} : std::string{value};
 }
 
-/// A discarding stream buffer that counts the NDJSON lines written to it and sums their hashes,
-/// which makes the hash independent of the row order.
-class HashingNullBuffer : public std::streambuf {
-   std::string current_line;
-   uint64_t rows = 0;
+/// The sum of the hashes of the lines of the NDJSON `ndjson`, which is independent of the row
+/// order. Empty lines are skipped, as in `countRows`.
+uint64_t hashRows(const std::string& ndjson) {
    uint64_t hash_sum = 0;
-
-   void finishLine() {
-      hash_sum += std::hash<std::string_view>{}(current_line);
-      ++rows;
-      current_line.clear();
-   }
-
-  protected:
-   int_type overflow(int_type character) override {
-      if (character == traits_type::eof()) {
-         return traits_type::not_eof(character);
+   std::stringstream stream{ndjson};
+   std::string line;
+   while (std::getline(stream, line)) {
+      if (!line.empty()) {
+         hash_sum += std::hash<std::string_view>{}(line);
       }
-      if (character == '\n') {
-         finishLine();
-      } else {
-         current_line.push_back(static_cast<char>(character));
-      }
-      return character;
    }
-
-   std::streamsize xsputn(const char* data, std::streamsize count) override {
-      std::string_view remaining{data, static_cast<size_t>(count)};
-      while (!remaining.empty()) {
-         const size_t newline = remaining.find('\n');
-         if (newline == std::string_view::npos) {
-            current_line.append(remaining);
-            break;
-         }
-         current_line.append(remaining.substr(0, newline));
-         finishLine();
-         remaining.remove_prefix(newline + 1);
-      }
-      return count;
-   }
-
-  public:
-   [[nodiscard]] uint64_t getRows() const { return rows; }
-   [[nodiscard]] uint64_t getHash() const { return hash_sum; }
-};
-
-std::shared_ptr<rhydb::schema::TableSchema> makeSchema(
-   const std::string& yaml,
-   rhydb::ReferenceGenomes reference_genomes
-) {
-   auto database_config = rhydb::config::DatabaseConfig::getValidatedConfig(yaml);
-   return rhydb::initialize::Initializer::createSchemaFromConfigFiles(
-      database_config,
-      std::move(reference_genomes),
-      // NOLINTNEXTLINE(readability-trailing-comma): false positive on empty brace, llvm#223646
-      rhydb::common::PhyloTree{},
-      /*without_unaligned_sequences=*/true
-   );
+   return hash_sum;
 }
 
 std::string maybeNull(bool is_null, const std::string& json_value) {
@@ -238,11 +185,8 @@ void appendSequenceTable(Database& database, const std::string& reference, size_
 }
 
 std::shared_ptr<Database> setupDatabase(const std::string& reference, double scale) {
-   auto database = std::make_shared<Database>();
-   database->createTable(
-      TableName::getDefault(),
-      makeSchema(
-         R"(
+   auto database = createDatabase(
+      R"(
 schema:
   instanceName: bench
   metadata:
@@ -261,12 +205,11 @@ schema:
       type: date
   primaryKey: key
 )",
-         rhydb::ReferenceGenomes{{}, {}}
-      )
+      rhydb::ReferenceGenomes{{}, {}}
    );
    database->createTable(
       TableName{"other"},
-      makeSchema(
+      createTableSchema(
          R"(
 schema:
   instanceName: bench
@@ -284,7 +227,7 @@ schema:
    );
    database->createTable(
       TableName{"seqs"},
-      makeSchema(
+      createTableSchema(
          R"(
 schema:
   instanceName: bench
@@ -452,32 +395,6 @@ void setParallelism(Options& options, size_t parallelism) {
    }
 }
 
-struct RunResult {
-   double ms;
-   uint64_t rows;
-   uint64_t hash;
-};
-
-RunResult runQuery(
-   const std::shared_ptr<Database>& database,
-   const std::string& query,
-   const rhydb::config::QueryOptions& query_options
-) {
-   HashingNullBuffer buffer;
-   std::ostream output{&buffer};
-   const auto start = std::chrono::steady_clock::now();
-   auto query_plan = Planner::planSaneqlQuery(query, database->tables, query_options, "bench");
-   rhydb::query_engine::exec_node::NdjsonSink sink{&output, query_plan.results_schema};
-   query_plan.executeAndWrite(sink, /*timeout_in_seconds=*/600);
-   output.flush();
-   const auto end = std::chrono::steady_clock::now();
-   return {
-      .ms = std::chrono::duration<double, std::milli>(end - start).count(),
-      .rows = buffer.getRows(),
-      .hash = buffer.getHash(),
-   };
-}
-
 }  // namespace
 
 TEST(QueryEngineComparison, syntheticQueries) {
@@ -495,13 +412,9 @@ TEST(QueryEngineComparison, syntheticQueries) {
    }
 
    const std::string reference = readReferenceFromFile();
-   const auto setup_start = std::chrono::steady_clock::now();
-   const auto database = setupDatabase(reference, scale);
-   SPDLOG_INFO(
-      "Database setup (scale {}) in {:.1f} s",
-      scale,
-      std::chrono::duration<double>(std::chrono::steady_clock::now() - setup_start).count()
-   );
+   std::shared_ptr<Database> database;
+   const double setup_ms = elapsedMs([&] { database = setupDatabase(reference, scale); });
+   SPDLOG_INFO("Database setup (scale {}) in {:.1f} s", scale, setup_ms / 1000);
 
    std::ofstream out_file;
    if (!out_path.empty()) {
@@ -516,28 +429,19 @@ TEST(QueryEngineComparison, syntheticQueries) {
          }
          std::string line;
          try {
-            const RunResult warm_up = runQuery(database, query, query_options);
-            std::vector<double> times;
-            for (int i = 0; i < iterations; ++i) {
-               const RunResult result = runQuery(database, query, query_options);
-               times.push_back(result.ms);
-               if (result.rows != warm_up.rows) {
-                  SPDLOG_WARN("{}: row count differs between runs", name);
-               }
-            }
-            std::ranges::sort(times);
-            const double median =
-               times.size() % 2 == 1
-                  ? times[times.size() / 2]
-                  : (times[(times.size() / 2) - 1] + times[times.size() / 2]) / 2;
+            const std::string warm_up =
+               executeQuery(*database, query, TIMEOUT_IN_SECONDS, query_options);
+            const Timing timing = measure(iterations, [&] {
+               executeQuery(*database, query, TIMEOUT_IN_SECONDS, query_options);
+            });
             line = fmt::format(
                "RESULT\tp={}\t{}\t{:.2f}\t{:.2f}\t{}\t{:016x}",
                parallelism,
                name,
-               median,
-               times.front(),
-               warm_up.rows,
-               warm_up.hash
+               timing.avg_ms,
+               timing.min_ms,
+               countRows(warm_up),
+               hashRows(warm_up)
             );
          } catch (const std::exception& exception) {
             line = fmt::format(

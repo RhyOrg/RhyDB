@@ -124,11 +124,12 @@ mode (the download runs `performance/BenchmarkData.cmake` as a script).
 
 `query_engine_comparison_benchmark` times a fixed set of queries (scans, filters, aggregations,
 joins, sorts, limits, sequence output, `at()`, `withMutation()`) on one synthetic in-memory database,
-from planning to the last byte written to an NDJSON sink. The rows are hashed order-independently,
-so the results of two query engines can be checked to be equal. It needs no test data.
+from planning to the complete NDJSON result, and prints the average and minimum time. The rows are
+hashed order-independently, so the results of two query engines can be checked to be equal. It
+needs no test data.
 
-It only uses APIs that are stable across query engine implementations, so the same file can be
-copied into another checkout to compare the numbers directly. Environment variables pick the scale
+It only uses APIs that are stable across query engine implementations, so the same file and
+`benchmark_utils.h` can be copied into another checkout to compare the numbers directly. Environment variables pick the scale
 (`RHYDB_BENCH_SCALE`), the number of timed runs (`RHYDB_BENCH_ITERATIONS`), the parallelism
 (`RHYDB_BENCH_PARALLELISM`, ignored by engines without that option), a query name filter
 (`RHYDB_BENCH_FILTER`) and a TSV output file (`RHYDB_BENCH_OUT`):

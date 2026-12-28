@@ -21,6 +21,20 @@
 #include "rhydb/schema/database_schema.h"
 #include "rhydb/storage/reference_genomes.h"
 
+/// The schema of a table described by `config_yaml`, for `Database::createTable`.
+inline std::shared_ptr<rhydb::schema::TableSchema> createTableSchema(
+   const std::string& config_yaml,
+   rhydb::ReferenceGenomes reference_genomes
+) {
+   return rhydb::initialize::Initializer::createSchemaFromConfigFiles(
+      rhydb::config::DatabaseConfig::getValidatedConfig(config_yaml),
+      std::move(reference_genomes),
+      // NOLINTNEXTLINE(readability-trailing-comma): false positive on empty brace, llvm#223646
+      rhydb::common::PhyloTree{},
+      /*without_unaligned_sequences=*/true
+   );
+}
+
 /// Creates a database with the default table described by `config_yaml`, and without any data.
 inline std::shared_ptr<rhydb::Database> createDatabase(
    const std::string& config_yaml,
@@ -29,13 +43,7 @@ inline std::shared_ptr<rhydb::Database> createDatabase(
    auto database = std::make_shared<rhydb::Database>();
    database->createTable(
       rhydb::schema::TableName::getDefault(),
-      rhydb::initialize::Initializer::createSchemaFromConfigFiles(
-         rhydb::config::DatabaseConfig::getValidatedConfig(config_yaml),
-         std::move(reference_genomes),
-         // NOLINTNEXTLINE(readability-trailing-comma): false positive on empty brace, llvm#223646
-         rhydb::common::PhyloTree{},
-         /*without_unaligned_sequences=*/true
-      )
+      createTableSchema(config_yaml, std::move(reference_genomes))
    );
    return database;
 }
