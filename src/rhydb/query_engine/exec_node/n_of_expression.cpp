@@ -179,7 +179,11 @@ arrow::Status nOfKernel(
    if (input.num_values() < 1) {
       return arrow::Status::Invalid("Expected at least 1 input, got ", input.num_values());
    }
-   ARROW_ASSIGN_OR_RAISE(const int64_t number_of_matchers, numberOfMatchers(input.values[0]));
+   ARROW_ASSIGN_OR_RAISE(const int64_t requested_matchers, numberOfMatchers(input.values[0]));
+   // Thresholds below 0 select the same rows as -1 and those above the number of children the same
+   // as one more than it. Clamping them keeps `n + 1` and `n - scalars` from overflowing.
+   const auto child_count = static_cast<int64_t>(input.values.size()) - 1;
+   const int64_t number_of_matchers = std::clamp<int64_t>(requested_matchers, -1, child_count + 1);
    Children children;
    for (size_t index = 1; index < input.values.size(); ++index) {
       const arrow::compute::ExecValue& value = input.values[index];

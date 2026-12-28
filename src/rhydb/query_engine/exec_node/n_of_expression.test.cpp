@@ -96,6 +96,10 @@ std::shared_ptr<arrow::Array> evaluate(
    return result.make_array();
 }
 
+std::optional<bool> valueAt(const arrow::BooleanArray& array, int64_t row) {
+   return array.IsNull(row) ? std::nullopt : std::optional<bool>{array.Value(row)};
+}
+
 /// The rows of `result` that differ from counting the children per row. The children are
 /// `columns` plus scalars, of which `scalar_true_count` are true and `scalar_null_count` null.
 int64_t countMismatches(
@@ -116,9 +120,7 @@ int64_t countMismatches(
          true_count += value.value_or(false) ? 1 : 0;
       }
       const auto expected = expectedNOf(true_count, null_count, number_of_matchers, exactly);
-      const auto actual =
-         result.IsNull(row) ? std::nullopt : std::optional<bool>{result.Value(row)};
-      mismatches += actual == expected ? 0 : 1;
+      mismatches += valueAt(result, row) == expected ? 0 : 1;
    }
    return mismatches;
 }
@@ -184,6 +186,72 @@ INSTANTIATE_TEST_SUITE_P(
    NOfExpressionTest,
    ::testing::Values(std::numeric_limits<int64_t>::max(), 1'000)
 );
+
+/// One boolean column `a` that is true, false and null in its three rows
+std::shared_ptr<arrow::RecordBatch> trueFalseAndNullRows() {
+   return arrow::RecordBatch::Make(
+      arrow::schema({arrow::field("a", arrow::boolean())}),
+      3,
+      {toSlicedArray({true, false, std::nullopt})}
+   );
+}
+
+/// Evaluates n-of over `child_count` references to the column of `trueFalseAndNullRows`, so that in
+/// each row all children are true, false or null, and compares the rows with counting them
+void expectNOfOfRepeatedColumn(int64_t child_count, int64_t number_of_matchers, bool exactly) {
+   SCOPED_TRACE(
+      ::testing::Message() << child_count << " children, n = " << number_of_matchers
+                           << ", exactly = " << exactly
+   );
+   const std::vector<arrow::compute::Expression> children(
+      static_cast<size_t>(child_count), arrow::compute::field_ref("a")
+   );
+   const auto result = std::static_pointer_cast<arrow::BooleanArray>(evaluate(
+      NOfExpression::make(children, number_of_matchers, exactly),
+      trueFalseAndNullRows(),
+      std::numeric_limits<int64_t>::max()
+   ));
+   ASSERT_EQ(result->length(), 3);
+   EXPECT_EQ(valueAt(*result, 0), expectedNOf(child_count, 0, number_of_matchers, exactly));
+   EXPECT_EQ(valueAt(*result, 1), expectedNOf(0, 0, number_of_matchers, exactly));
+   EXPECT_EQ(valueAt(*result, 2), expectedNOf(0, child_count, number_of_matchers, exactly));
+}
+
+TEST(NOfExpression, matchesCountingAtTheCounterWidthBoundary) {
+   // From 65535 children that are not scalars on, the counters are 32 instead of 16 bits wide.
+   // At least n children compares with the largest count, n itself. Exactly n also compares with
+   // n + 1, one above the number of children, which must not overflow the counters either.
+   for (const int64_t child_count : {int64_t{65'534}, int64_t{65'535}}) {
+      expectNOfOfRepeatedColumn(child_count, child_count, /*exactly=*/false);
+      expectNOfOfRepeatedColumn(child_count, child_count, /*exactly=*/true);
+   }
+}
+
+TEST(NOfExpression, extremeThresholdsDoNotOverflow) {
+   // With a true scalar next to an array child, `n - 1` and `n + 1` would overflow at the limits
+   // of int64
+   const auto batch = trueFalseAndNullRows();
+   const std::vector<arrow::compute::Expression> children = {
+      arrow::compute::field_ref("a"),
+      arrow::compute::literal(true),
+   };
+   const auto evaluate_n_of = [&](int64_t number_of_matchers, bool exactly) {
+      return std::static_pointer_cast<arrow::BooleanArray>(evaluate(
+         NOfExpression::make(children, number_of_matchers, exactly),
+         batch,
+         std::numeric_limits<int64_t>::max()
+      ));
+   };
+   const int64_t min = std::numeric_limits<int64_t>::min();
+   const int64_t max = std::numeric_limits<int64_t>::max();
+   for (int64_t row = 0; row < 3; ++row) {
+      SCOPED_TRACE(::testing::Message() << "row " << row);
+      EXPECT_EQ(valueAt(*evaluate_n_of(min, false), row), true);
+      EXPECT_EQ(valueAt(*evaluate_n_of(min, true), row), false);
+      EXPECT_EQ(valueAt(*evaluate_n_of(max, false), row), false);
+      EXPECT_EQ(valueAt(*evaluate_n_of(max, true), row), false);
+   }
+}
 
 TEST(NOfExpression, nestingIsLinear) {
    // Expanding exactly-n into two thresholds would evaluate the innermost child 4^40 times
