@@ -492,7 +492,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
 
       - name: Download wheels
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: wheel-linux-amd64
           path: wheelhouse
