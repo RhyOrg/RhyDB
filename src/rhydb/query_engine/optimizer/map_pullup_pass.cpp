@@ -18,6 +18,7 @@
 #include "rhydb/query_engine/scalar_expressions/cast.h"
 #include "rhydb/query_engine/scalar_expressions/coalesce.h"
 #include "rhydb/query_engine/scalar_expressions/concat.h"
+#include "rhydb/query_engine/scalar_expressions/extract_year.h"
 #include "rhydb/query_engine/scalar_expressions/field_ref.h"
 #include "rhydb/query_engine/scalar_expressions/hash.h"
 #include "rhydb/query_engine/scalar_expressions/iso_week.h"
@@ -33,6 +34,7 @@ using scalar_expressions::BitwiseXor;
 using scalar_expressions::Cast;
 using scalar_expressions::Coalesce;
 using scalar_expressions::Concat;
+using scalar_expressions::ExtractYear;
 using scalar_expressions::FieldRef;
 using scalar_expressions::Hash;
 using scalar_expressions::IsoWeek;
@@ -92,6 +94,11 @@ std::unique_ptr<ScalarExpression> substituteColumns(
          const auto& iso_week = static_cast<const IsoWeek&>(expression);
          auto input = substituteColumns(*iso_week.input, produced);
          return input == nullptr ? nullptr : std::make_unique<IsoWeek>(std::move(input));
+      }
+      case Kind::EXTRACT_YEAR: {
+         const auto& extract_year = static_cast<const ExtractYear&>(expression);
+         auto input = substituteColumns(*extract_year.input, produced);
+         return input == nullptr ? nullptr : std::make_unique<ExtractYear>(std::move(input));
       }
       case Kind::HASH: {
          const auto& hash = static_cast<const Hash&>(expression);
