@@ -7,6 +7,8 @@ on:
   pull_request:
 
 env:
+  # Pull requests from forks get a read-only GITHUB_TOKEN, so they cannot push images.
+  CAN_PUSH_IMAGES: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
   DOCKER_DEPENDENCY_IMAGE_NAME: ghcr.io/rhyorg/rhydb-dependencies
   DOCKER_IMAGE_NAME: ghcr.io/rhyorg/rhydb
 
@@ -95,6 +97,11 @@ jobs:
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-22.04-arm' || 'ubuntu-latest' }}
     permissions:
       packages: write
+    # The image is addressed by the hash of its input files, so later jobs can use it without
+    # re-tagging it (which a pull request from a fork has no permission to do).
+    # Both matrix legs write the same value; append "-<arch>" to get the image of one architecture.
+    outputs:
+      image: ${{ env.DOCKER_DEPENDENCY_IMAGE_NAME }}:filehash-${{ steps.hash.outputs.dir_hash }}
     steps:
       - uses: actions/checkout@v7
 
@@ -108,18 +115,12 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
-      - name: Determine HEAD_SHA
-        run: |
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            echo "HEAD_SHA=${{ github.event.pull_request.head.sha }}" >> $GITHUB_ENV
-          else
-            echo "HEAD_SHA=${{ github.sha }}" >> $GITHUB_ENV
-          fi
-
       - name: Generate dependency files hash
+        id: hash
         run: |
           DIR_HASH=$(echo -n ${{ hashFiles('conanfile.py', 'conan.lock', 'buildScripts/install-dependencies', 'buildScripts/create-conanprofile', './Dockerfile_dependencies') }})
           echo "DIR_HASH=$DIR_HASH" >> $GITHUB_ENV
+          echo "dir_hash=$DIR_HASH" >> $GITHUB_OUTPUT
 
       - name: Check if dependency image exists
         run: |
@@ -127,6 +128,15 @@ jobs:
             ${{ env.DOCKER_DEPENDENCY_IMAGE_NAME }}:filehash-${{ env.DIR_HASH }}-${{ matrix.arch }} > /dev/null 2>&1 &&
             echo "true" || echo "false")
           echo "CACHE_HIT=$EXISTS" >> $GITHUB_ENV
+
+      - name: Fail if a pull request from a fork needs a new dependency image
+        if: >-
+          env.CACHE_HIT == 'false'
+          && github.event_name == 'pull_request'
+          && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo "::error::The dependency files changed, but a pull request from a fork cannot push the new dependency image. A maintainer has to push this branch to ${{ github.repository }} so that CI builds the image."
+          exit 1
 
       # ASan-instrumented programs are run while building the Debug dependencies (e.g. configure
       # checks). See the unitTests job for why the runner's mmap ASLR entropy has to be lowered.
@@ -144,12 +154,6 @@ jobs:
           cache-from: type=gha,ref=dependency-image-cache-${{ matrix.arch }}-${{ hashFiles('conanfile.py', 'conan.lock', 'Dockerfile_dependencies') }}
           cache-to: type=gha,mode=min,ref=dependency-image-cache-${{ matrix.arch }}-${{ hashFiles('conanfile.py', 'conan.lock', 'Dockerfile_dependencies') }}
 
-      - name: Tag dependency image with commit hash
-        run: |
-          docker buildx imagetools create \
-            --tag ${{ env.DOCKER_DEPENDENCY_IMAGE_NAME }}:commit-${{ env.HEAD_SHA }}-${{ matrix.arch }} \
-            ${{ env.DOCKER_DEPENDENCY_IMAGE_NAME }}:filehash-${{ env.DIR_HASH }}-${{ matrix.arch }}
-
   formatting:
     name: Formatting Check
     needs: dependencyImage
@@ -157,20 +161,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Determine HEAD_SHA
-        run: |
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            echo "HEAD_SHA=${{ github.event.pull_request.head.sha }}" >> $GITHUB_ENV
-          else
-            echo "HEAD_SHA=${{ github.sha }}" >> $GITHUB_ENV
-          fi
-
       - name: Check formatting
         run: |
           docker run --rm \
             -v ${{ github.workspace }}:/workspace \
             -w /workspace \
-            ${{ env.DOCKER_DEPENDENCY_IMAGE_NAME }}:commit-${{ env.HEAD_SHA }}-amd64 \
+            ${{ needs.dependencyImage.outputs.image }}-amd64 \
             bash --login -c "make check-format"
 
   dockerImage:
@@ -231,7 +227,7 @@ jobs:
           cache-from: type=gha,ref=image-cache-${{ github.ref_name }}-${{ matrix.arch }}
           cache-to: type=gha,mode=min,ref=image-cache-${{ github.ref_name }}-${{ matrix.arch }}
           build-args: |
-            DEPENDENCY_IMAGE=${{ env.DOCKER_DEPENDENCY_IMAGE_NAME }}:commit-${{ env.HEAD_SHA }}-${{ matrix.arch }}
+            DEPENDENCY_IMAGE=${{ needs.dependencyImage.outputs.image }}-${{ matrix.arch }}
 
       - name: Run unit tests
         run: |
@@ -246,16 +242,32 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          push: true
+          push: ${{ env.CAN_PUSH_IMAGES == 'true' }}
+          load: ${{ matrix.arch == 'amd64' }}
           cache-from: type=gha,ref=image-cache-${{ github.ref_name }}-${{ matrix.arch }}
           cache-to: type=gha,mode=min,ref=image-cache-${{ github.ref_name }}-${{ matrix.arch }}
           tags: ${{ env.DOCKER_IMAGE_NAME }}:commit-${{ env.HEAD_SHA }}-${{ matrix.arch }}
           build-args: |
-            DEPENDENCY_IMAGE=${{ env.DOCKER_DEPENDENCY_IMAGE_NAME }}:commit-${{ env.HEAD_SHA }}-${{ matrix.arch }}
+            DEPENDENCY_IMAGE=${{ needs.dependencyImage.outputs.image }}-${{ matrix.arch }}
+
+      # The end to end tests get the image as an artifact, so they also run for pull requests from forks.
+      - name: Save production image
+        if: matrix.arch == 'amd64'
+        run: docker save ${{ env.DOCKER_IMAGE_NAME }}:commit-${{ env.HEAD_SHA }}-amd64 | gzip > rhydb-image.tar.gz
+
+      - name: Upload production image
+        if: matrix.arch == 'amd64'
+        uses: actions/upload-artifact@v7
+        with:
+          name: rhydb-image-amd64
+          path: rhydb-image.tar.gz
+          retention-days: 1
 
   multiPlatformImages:
     name: Create multi-platform images
     needs: dockerImage
+    # Same condition as CAN_PUSH_IMAGES, which a job-level "if" cannot read.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       packages: write
@@ -398,6 +410,14 @@ jobs:
       - name: npm install
         run: cd endToEndTests && npm ci
 
+      - name: Download production image
+        uses: actions/download-artifact@v7
+        with:
+          name: rhydb-image-amd64
+
+      - name: Load production image
+        run: gunzip -c rhydb-image.tar.gz | docker load
+
       - name: Start Docker Container and preprocess data
         run: docker compose -f endToEndTests/docker-compose-for-tests-preprocessing-from-ndjson.yml up
         env:
@@ -422,16 +442,8 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Determine HEAD_SHA
-        run: |
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            echo "HEAD_SHA=${{ github.event.pull_request.head.sha }}" >> $GITHUB_ENV
-          else
-            echo "HEAD_SHA=${{ github.sha }}" >> $GITHUB_ENV
-          fi
-
       - name: Run linter script
-        run: buildScripts/lint-changes ${{ env.DOCKER_DEPENDENCY_IMAGE_NAME }}:commit-${{ env.HEAD_SHA }}-amd64
+        run: buildScripts/lint-changes ${{ needs.dependencyImage.outputs.image }}-amd64
 
   linterAll:
     name: Build/Run linter on all files
@@ -443,30 +455,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Determine HEAD_SHA
-        run: |
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            echo "HEAD_SHA=${{ github.event.pull_request.head.sha }}" >> $GITHUB_ENV
-          else
-            echo "HEAD_SHA=${{ github.sha }}" >> $GITHUB_ENV
-          fi
-
       - name: Run clang-tidy on all files
-        run: buildScripts/lint-all ${{ env.DOCKER_DEPENDENCY_IMAGE_NAME }}:commit-${{ env.HEAD_SHA }}-amd64
+        run: buildScripts/lint-all ${{ needs.dependencyImage.outputs.image }}-amd64
 
   unitTests:
     needs: dependencyImage
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-
-      - name: Determine HEAD_SHA
-        run: |
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            echo "HEAD_SHA=${{ github.event.pull_request.head.sha }}" >> $GITHUB_ENV
-          else
-            echo "HEAD_SHA=${{ github.sha }}" >> $GITHUB_ENV
-          fi
 
       # The runner kernel uses more mmap ASLR entropy (vm.mmap_rnd_bits=32) than the ASan runtime of
       # the image's GCC supports, so the tests die with an endless "AddressSanitizer:DEADLYSIGNAL".
@@ -479,7 +475,7 @@ jobs:
           docker run --rm \
             -v ${{ github.workspace }}:/workspace \
             -w /workspace \
-            ${{ env.DOCKER_DEPENDENCY_IMAGE_NAME }}:commit-${{ env.HEAD_SHA }}-amd64 \
+            ${{ needs.dependencyImage.outputs.image }}-amd64 \
             bash --login -c "mv /src/conanprofile . && make test"
 
   pythonTests:
@@ -533,20 +529,12 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Determine HEAD_SHA
-        run: |
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            echo "HEAD_SHA=${{ github.event.pull_request.head.sha }}" >> $GITHUB_ENV
-          else
-            echo "HEAD_SHA=${{ github.sha }}" >> $GITHUB_ENV
-          fi
-
       - name: Build wheels in Docker
         run: |
           docker run --rm \
             -v ${{ github.workspace }}:/workspace \
             -w /workspace \
-            ${{ env.DOCKER_DEPENDENCY_IMAGE_NAME }}:commit-${{ env.HEAD_SHA }}-${{ matrix.arch }} \
+            ${{ needs.dependencyImage.outputs.image }}-${{ matrix.arch }} \
             bash --login -c "
               set -euo pipefail
               mv /src/conanprofile .
