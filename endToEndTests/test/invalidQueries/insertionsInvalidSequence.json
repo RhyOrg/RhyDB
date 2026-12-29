@@ -1,5 +1,5 @@
 {
-  "testCaseName": "The insertions action with an invalid sequence",
+  "testCaseName": "insertions with an invalid sequence",
   "query": "data.insertions(sequenceNames:={notAValidSequence})",
   "expectedError": {
     "error": "Bad request",

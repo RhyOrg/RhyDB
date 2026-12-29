@@ -1,5 +1,5 @@
 {
-  "testCaseName": "amino acid insertions action only one sequence",
+  "testCaseName": "aminoAcidInsertions only one sequence",
   "query": "data.aminoAcidInsertions(sequenceNames:={S}).order(by:={insertedSymbols, position})",
   "expectedQueryResult": [
     {

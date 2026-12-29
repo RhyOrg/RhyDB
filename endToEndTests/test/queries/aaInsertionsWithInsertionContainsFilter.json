@@ -1,5 +1,5 @@
 {
-  "testCaseName": "amino acid insertions action and insertion contains filter",
+  "testCaseName": "aminoAcidInsertions with insertion contains filter",
   "query": "data.filter(aminoAcidInsertionContains(position:=214, value:='.*PE', sequenceName:='S')).aminoAcidInsertions().order(by:={insertedSymbols, position})",
   "expectedQueryResult": [
     {

@@ -1,5 +1,5 @@
 {
-  "testCaseName": "The insertions action",
+  "testCaseName": "insertions",
   "query": "data.insertions().order(by:={sequenceName, position, insertedSymbols})",
   "expectedQueryResult": [
     {

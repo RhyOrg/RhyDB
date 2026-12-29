@@ -1,5 +1,5 @@
 {
-  "testCaseName": "An invalid orderByField for the Aggregated Action",
+  "testCaseName": "An invalid order field after group",
   "query": "data.group(by:={pango_lineage},aggs:={count:=count()}).order(by:={age})",
   "expectedError": {
     "error": "Bad request",

@@ -1,5 +1,5 @@
 {
-  "testCaseName": "Mutations action without sequence and empty result",
+  "testCaseName": "mutations without sequence and empty result",
   "query": "data.filter(false).mutations(minProportion:=1)",
   "expectedQueryResult": []
 }

@@ -117,17 +117,13 @@ built-in `lineage_definitions` table.
 
 ### `POST /query`
 
-Executes a query against the database. The query is written in RhyQL; see [query_documentation.md](query_documentation.md) for the full filter and action reference.
+Executes a query against the database. The request body is a plain-text RhyQL query; see
+[query_documentation.md](query_documentation.md) for the language reference.
 
-**Request** (`application/json`):
-```json
-{
-  "filterExpression": { "type": "True" },
-  "action": { "type": "Aggregated" }
-}
+**Request** (`text/plain`):
 ```
-
-Both `filterExpression` and `action` are required.
+data.filter(country = 'Switzerland').group(by:={}, aggs:={count:=count()})
+```
 
 **Errors** (400, `application/json`):
 ```json
@@ -203,7 +199,7 @@ Example with `curl` and Python:
 ```bash
 curl -X POST \
   -H "Accept: application/vnd.apache.arrow.stream" \
-  -d '{"action":{"type":"Aggregated"},"filterExpression":{"type":"True"}}' \
+  --data "data.group(by:={}, aggs:={count:=count()})" \
   http://localhost:8081/query --output result.arrow
 ```
 
@@ -299,7 +295,7 @@ All error responses are JSON, regardless of the `Accept` header.
 
 | Status | Meaning |
 |--------|---------|
-| 400 | Bad request — malformed JSON, invalid query, unknown filter/action type |
+| 400 | Bad request — invalid query, e.g. a syntax error or an unknown function or column |
 | 404 | Unknown endpoint |
 | 405 | HTTP method not allowed on this endpoint |
 | 500 | Internal server error |

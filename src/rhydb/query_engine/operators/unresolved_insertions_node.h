@@ -13,7 +13,7 @@
 
 namespace rhydb::query_engine::operators {
 
-/// Placeholder for insertions action, resolved during pushdown.
+/// Placeholder for the insertions operator, resolved during pushdown.
 template <typename SymbolType>
 class UnresolvedInsertionsNode final : public QueryNode {
   public:

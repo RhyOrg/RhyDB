@@ -1,5 +1,5 @@
 {
-  "testCaseName": "query with invalid minProportions in Mutations action",
+  "testCaseName": "query with invalid minProportion in mutations",
   "query": "data.filter(true).mutations(minProportion:=-0.5)",
   "expectedError": {
     "error": "Bad request",

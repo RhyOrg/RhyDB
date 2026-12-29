@@ -1,8 +1,8 @@
 {
-  "testCaseName": "MostRecentCommonAncestor action on column not labelled as isPhyloTreeField",
+  "testCaseName": "mostRecentCommonAncestor on column not labelled as isPhyloTreeField",
   "query": "data.filter(country = 'Switzerland').mostRecentCommonAncestor('country', printNodesNotInTree:=true)",
   "expectedError": {
     "error": "Bad request",
-    "message": "MostRecentCommonAncestor action cannot be called on Column 'country' as it does not have a phylogenetic tree associated with it"
+    "message": "mostRecentCommonAncestor cannot be called on Column 'country' as it does not have a phylogenetic tree associated with it"
   }
 }

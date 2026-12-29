@@ -9,7 +9,7 @@
 
 namespace rhydb::query_engine::operators {
 
-/// Placeholder for phyloSubtree action, resolved during pushdown.
+/// Placeholder for the phyloSubtree operator, resolved during pushdown.
 class UnresolvedPhyloSubtreeNode final : public QueryNode {
   public:
    QueryNodePtr child;

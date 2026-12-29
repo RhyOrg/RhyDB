@@ -38,16 +38,7 @@ and RhyDB queries in the form of:
 
 ```
 curl -X POST http://localhost:8091/query \
-  -H "Content-Type: application/json" \
-  -d '{
-      "action": {
-        "type": "Fasta",
-        "sequenceNames": ["unaligned_main"]
-      },
-      "filterExpression": {
-        "type": "True"
-      }
-  }'
+  --data "data.project({accessionVersion, unaligned_main})"
 ```
 
 To test thread-related issues it makes sense to limit the number of requests that can be handled by RhyDB using `--api-threads-for-http-connections` when running the RhyDB api.

@@ -1,5 +1,5 @@
 {
-  "testCaseName": "Details action ordered by division descending with limit 10",
+  "testCaseName": "ordered by division descending with limit 10",
   "query": "data.project(division).order(by:={division.desc()}).limit(10)",
   "expectedQueryResult": [
     {
