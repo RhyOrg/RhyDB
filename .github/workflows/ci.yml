@@ -435,7 +435,7 @@ jobs:
         run: cd endToEndTests && npm ci
 
       - name: Download production image
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: rhydb-image-amd64
 
