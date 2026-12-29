@@ -12,7 +12,7 @@
 
 namespace rhydb::query_engine::operators {
 
-/// Placeholder for mutations action, resolved during pushdown.
+/// Placeholder for the mutations operator, resolved during pushdown.
 template <typename SymbolType>
 class UnresolvedMutationsNode final : public QueryNode {
   public:

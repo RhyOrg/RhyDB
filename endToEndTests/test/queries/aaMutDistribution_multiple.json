@@ -1,5 +1,5 @@
 {
-  "testCaseName": "The distribution of Amino Acid Mutations action for multiple sequences",
+  "testCaseName": "aminoAcidMutations for multiple sequences",
   "query": "data.aminoAcidMutations(minProportion:=0.3, sequenceNames:={S, N})",
   "expectedQueryResult": [
     {

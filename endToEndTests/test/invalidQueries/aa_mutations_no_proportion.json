@@ -1,5 +1,5 @@
 {
-  "testCaseName": "AminoAcidMutations action without minProportion",
+  "testCaseName": "aminoAcidMutations without minProportion",
   "query": "data.filter(false).aminoAcidMutations()",
   "expectedError": {
     "error": "Bad request",

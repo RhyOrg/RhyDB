@@ -1,8 +1,8 @@
 {
-  "testCaseName": "PhyloSubtree action on column not labelled as isPhyloTreeField",
+  "testCaseName": "phyloSubtree on column not labelled as isPhyloTreeField",
   "query": "data.filter(country = 'Switzerland').phyloSubtree('country', printNodesNotInTree:=true)",
   "expectedError": {
     "error": "Bad request",
-    "message": "PhyloSubtree action cannot be called on Column 'country' as it does not have a phylogenetic tree associated with it"
+    "message": "phyloSubtree cannot be called on Column 'country' as it does not have a phylogenetic tree associated with it"
   }
 }

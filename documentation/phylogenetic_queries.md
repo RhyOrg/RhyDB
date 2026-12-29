@@ -10,37 +10,29 @@ By default RhyDB does not support phylogeny-based queries. In order to enable th
 
 We allow users to specify a tree phylogeny using two standard formats: [newick](https://en.wikipedia.org/wiki/Newick_format) and [auspice.json (v2)](https://docs.nextstrain.org/projects/auspice/en/stable/releases/v2.html#new-dataset-json-format). We do not currently support ancestral reassortment graphs. Unlike the standard format we additionally require that **all nodes (internal and leaves) of the tree should be uniquely labelled**.
 
-## Phylogenetic Filters
+## Phylogenetic Queries
 
-As described in [Query Documentation](query_documentation.md) queries consist of a filter (can be thought of as an sql `WHERE` clause) and an action (specifies the return type of a query and if additional operations should be performed on the filtered data).
+The functions below are part of RhyQL, see [Query Documentation](query_documentation.md). In the
+examples, `COLUMN_NAME` must be the name of a STRING column with `isPhyloTreeField` and a
+corresponding tree.
 
-### PhyloDescendantOf
+### phyloDescendantOf
 
-Filters sequences to the subset of all sequences that are a child of an internal node in the tree. `COLUMN_NAME` must correspond to the name of a STRING column with the `isPhyloTreeField` and a corresponding tree. `INTERNAL_NODE_NAME` must correspond to a node that exists in the linked tree.
+Filters sequences to the subset of all sequences that are a child of an internal node in the tree. `INTERNAL_NODE_NAME` must correspond to a node that exists in the linked tree.
 
-```json
-"filterExpression": {
-  "type": "PhyloDescendantOf",
-  "column": "COLUMN_NAME",
-  "internalNode": "INTERNAL_NODE_NAME"
-}
+```
+data.filter(COLUMN_NAME.phyloDescendantOf('INTERNAL_NODE_NAME'))
 ```
 
-## Phylogenetic Actions
+### mostRecentCommonAncestor
 
-### MostRecentCommonAncestor
-
-```json
-"action": {
-  "type": "MostRecentCommonAncestor",
-  "columnName": "COLUMN_NAME",
-  "printNodesNotInTree": true
-}
+```
+data.mostRecentCommonAncestor('COLUMN_NAME', printNodesNotInTree:=true)
 ```
 
-Returns the most recent common ancestor of all sequences in the filter it is applied to. If sequences included in the filter do not exist in the phylogenetic tree they are ignored and the count of such missing sequences is added as a field `missingNodeCount`. Additionally, if desired, a list of all missing nodes can be returned as a comma-separated list by setting `printNodesNotInTree` to true (default is false). Note in the query shown above `COLUMN_NAME` must correspond to the name of a STRING column with the `isPhyloTreeField` and a corresponding tree.
+Returns the most recent common ancestor of all sequences of the input table, which can be filtered with a preceding `filter`. If any of these sequences do not exist in the phylogenetic tree they are ignored and the count of such missing sequences is added as a field `missingNodeCount`. Additionally, if desired, a list of all missing nodes can be returned as a comma-separated list by setting `printNodesNotInTree` to true (default is false).
 
-The result of such a query is a ndjson with a single row, where `missingFromTree` is only added if `printNodesNotInTree` is set to true:
+The result of such a query is a single row, where `missingFromTree` is only added if `printNodesNotInTree` is set to true:
 
 ```json
 {
@@ -52,22 +44,17 @@ The result of such a query is a ndjson with a single row, where `missingFromTree
 }
 ```
 
-### PhyloSubtree
+### phyloSubtree
 
-```json
-"action": {
-  "type": "PhyloSubtree",
-  "columnName": "COLUMN_NAME",
-  "printNodesNotInTree": true,
-  "contractUnaryNodes": true
-}
+```
+data.phyloSubtree('COLUMN_NAME', printNodesNotInTree:=true, contractUnaryNodes:=true)
 ```
 
-Returns a subtree of all sequences in the filter it is applied to in newick format (`.nwk`). The subtree is produced from the phylogenetic tree, leaf nodes are only shown in the newick if they were included in the filter. Internal nodes are included if they are part of the subtree created from the leaves in the filter, where the root is the most recent common ancestor that includes all nodes. By default unary nodes are contracted, to not contract unary nodes (i.e. to better preserve the structure of the subtree) set `contractUnaryNodes` to false.
+Returns a subtree of all sequences of the input table in newick format (`.nwk`). The subtree is produced from the phylogenetic tree, leaf nodes are only shown in the newick if they are part of the input. Internal nodes are included if they are part of the subtree created from these leaves, where the root is the most recent common ancestor that includes all nodes. By default unary nodes are contracted, to not contract unary nodes (i.e. to better preserve the structure of the subtree) set `contractUnaryNodes` to false.
 
-If sequences included in the filter do not exist in the phylogenetic tree they are ignored and the count of such missing sequences is added as a field `missingNodeCount`. Additionally, if desired, a list of all missing nodes can be returned as a comma-separated list by setting `printNodesNotInTree` to true (default is false). Note in the query shown above `COLUMN_NAME` must correspond to the name of a STRING column with the `isPhyloTreeField` and a corresponding tree.
+If any of the sequences do not exist in the phylogenetic tree they are ignored and the count of such missing sequences is added as a field `missingNodeCount`. Additionally, if desired, a list of all missing nodes can be returned as a comma-separated list by setting `printNodesNotInTree` to true (default is false).
 
-The result of such a query is a ndjson with a single row. `subtreeNewick` is a valid nwk string, `missingFromTree` is only added if `printNodesNotInTree` is set to true:
+The result of such a query is a single row. `subtreeNewick` is a valid nwk string, `missingFromTree` is only added if `printNodesNotInTree` is set to true:
 
 ```json
 {

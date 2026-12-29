@@ -8,7 +8,7 @@
 
 namespace rhydb::query_engine::operators {
 
-/// Placeholder for mostRecentCommonAncestor action, resolved during pushdown.
+/// Placeholder for the mostRecentCommonAncestor operator, resolved during pushdown.
 class UnresolvedMostRecentCommonAncestorNode final : public QueryNode {
   public:
    QueryNodePtr child;

@@ -1,5 +1,5 @@
 {
-  "testCaseName": "MostRecentCommonAncestor action with invalid printNodesNotInTree value ",
+  "testCaseName": "mostRecentCommonAncestor with invalid printNodesNotInTree value",
   "query": "data.filter(country = 'Switzerland').mostRecentCommonAncestor('primary_key', printNodesNotInTree:='T').order(by:={mrcaNode})",
   "expectedError": {
     "error": "Bad request",

@@ -1,5 +1,5 @@
 {
-  "testCaseName": "FastaAligned action with multiple sequences",
+  "testCaseName": "project multiple aligned sequences",
   "query": "data.filter(age <= 30).project({primary_key, testSecondSequence, S}).order(by:={primary_key})",
   "expectedQueryResult": [
     {

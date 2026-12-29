@@ -1,5 +1,5 @@
 {
-  "testCaseName": "The insertions action with an amino acid sequence name",
+  "testCaseName": "insertions with an amino acid sequence name",
   "query": "data.insertions(sequenceNames:={S})",
   "expectedError": {
     "error": "Bad request",

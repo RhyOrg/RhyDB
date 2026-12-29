@@ -1,5 +1,5 @@
 {
-  "testCaseName": "Details action with negative offset",
+  "testCaseName": "negative offset",
   "query": "data.filter((country = 'Switzerland') && (pango_lineage.lineage('B.1.1.7', includeSublineages:=true))).order(by:={primary_key}).offset(-1231)",
   "expectedError": {
     "error": "Bad request",

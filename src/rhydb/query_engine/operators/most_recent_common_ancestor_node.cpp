@@ -102,7 +102,7 @@ arrow::Result<arrow::acero::ExecNode*> MostRecentCommonAncestorNode::addToExecPl
    );
    CHECK_RHYDB_QUERY(
       table->schema->getColumn(column_name).value().type == schema::DataType::STRING,
-      "MostRecentCommonAncestor action cannot be called on column '{}' as it is not a column "
+      "mostRecentCommonAncestor cannot be called on column '{}' as it is not a column "
       "of type STRING",
       column_name
    );
@@ -111,7 +111,7 @@ arrow::Result<arrow::acero::ExecNode*> MostRecentCommonAncestorNode::addToExecPl
    CHECK_RHYDB_QUERY(
       optional_table_metadata.has_value() &&
          optional_table_metadata.value()->phylo_tree.has_value(),
-      "MostRecentCommonAncestor action cannot be called on Column '{}' as it does not have a "
+      "mostRecentCommonAncestor cannot be called on Column '{}' as it does not have a "
       "phylogenetic tree associated with it",
       column_name
    );

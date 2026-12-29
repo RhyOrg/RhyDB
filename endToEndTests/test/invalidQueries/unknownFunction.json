@@ -1,5 +1,5 @@
 {
-  "testCaseName": "query with invalid action",
+  "testCaseName": "query with unknown function",
   "query": "data.filter(true).invalidAction()",
   "expectedError": {
     "error": "Bad request",

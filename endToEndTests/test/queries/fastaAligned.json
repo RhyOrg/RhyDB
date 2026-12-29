@@ -1,5 +1,5 @@
 {
-  "testCaseName": "FastaAligned action with one sequence",
+  "testCaseName": "project one aligned sequence",
   "query": "data.project({primary_key, testSecondSequence}).order(by:={primary_key})",
   "expectedQueryResult": [
     {
