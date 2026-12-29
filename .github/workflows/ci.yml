@@ -118,7 +118,7 @@ jobs:
       - name: Generate dependency files hash
         id: hash
         run: |
-          DIR_HASH=$(echo -n ${{ hashFiles('conanfile.py', 'conan.lock', 'buildScripts/install-dependencies', 'buildScripts/create-conanprofile', './Dockerfile_dependencies') }})
+          DIR_HASH=$(buildScripts/dependency-image-hash)
           echo "DIR_HASH=$DIR_HASH" >> $GITHUB_ENV
           echo "dir_hash=$DIR_HASH" >> $GITHUB_OUTPUT
 
@@ -151,8 +151,32 @@ jobs:
           file: Dockerfile_dependencies
           push: true
           tags: ${{ env.DOCKER_DEPENDENCY_IMAGE_NAME }}:filehash-${{ env.DIR_HASH }}-${{ matrix.arch }}
-          cache-from: type=gha,ref=dependency-image-cache-${{ matrix.arch }}-${{ hashFiles('conanfile.py', 'conan.lock', 'Dockerfile_dependencies') }}
-          cache-to: type=gha,mode=min,ref=dependency-image-cache-${{ matrix.arch }}-${{ hashFiles('conanfile.py', 'conan.lock', 'Dockerfile_dependencies') }}
+          cache-from: type=gha,ref=dependency-image-cache-${{ matrix.arch }}-${{ env.DIR_HASH }}
+          cache-to: type=gha,mode=min,ref=dependency-image-cache-${{ matrix.arch }}-${{ env.DIR_HASH }}
+
+  dependencyImageLatest:
+    name: Tag latest dependency image
+    needs: dependencyImage
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Tag multi-platform image as latest
+        run: |
+          docker buildx imagetools create --tag ${{ env.DOCKER_DEPENDENCY_IMAGE_NAME }}:latest \
+            "${{ needs.dependencyImage.outputs.image }}-arm64" \
+            "${{ needs.dependencyImage.outputs.image }}-amd64"
 
   formatting:
     name: Formatting Check
