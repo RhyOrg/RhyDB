@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+
+# Prints the hash that the dependency image is tagged with (rhydb-dependencies:filehash-<hash>-<arch>).
+# It covers Dockerfile_dependencies and every file that its COPY instructions take from the build
+# context, so the image is rebuilt exactly when one of them changes.
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+# Increase to rebuild the dependency image without changing its inputs, e.g. to get a fixed
+# package from the apt repositories that Dockerfile_dependencies installs from.
+REBUILD_COUNTER=1
+
+DOCKERFILE=Dockerfile_dependencies
+
+# The sources of each COPY instruction: all arguments except flags and the destination.
+# Joins lines that end with a backslash first.
+# (Not a process substitution, so that a failure stops the script.)
+sources=$(
+  sed -e ':a' -e '/\\$/N; s/\\\n//; ta' "$DOCKERFILE" |
+    awk 'toupper($1) == "COPY" {
+      n = 0
+      for (i = 2; i <= NF; i++) {
+        if ($i ~ /^--from/ || $i ~ /^\[/) {
+          print "unsupported COPY instruction: " $0 > "/dev/stderr"
+          exit 1
+        }
+        if ($i !~ /^--/) args[++n] = $i
+      }
+      for (i = 1; i < n; i++) print args[i]
+    }'
+)
+mapfile -t sources <<<"$sources"
+
+# --error-unmatch fails if a COPY source does not exist
+files=$(git ls-files --error-unmatch -- "$DOCKERFILE" "${sources[@]}")
+mapfile -t files <<<"$files"
+
+{
+  echo "rebuild counter $REBUILD_COUNTER"
+  sha256sum -- "${files[@]}"
+} | sha256sum | cut -d ' ' -f 1

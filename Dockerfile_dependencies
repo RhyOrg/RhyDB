@@ -1,4 +1,4 @@
-FROM debian:oldstable
+FROM debian:oldstable@sha256:48f4e0819b5b74502f016a50a89ef86c25099cb2175a1a5019c5641756d64980
 
 ARG TARGETPLATFORM
 
@@ -22,7 +22,8 @@ RUN python3 -m pipx install uv==0.13.1
 
 WORKDIR /src
 COPY conanfile.py conan.lock ./
-COPY buildScripts/ ./buildScripts/
+COPY buildScripts/create-conanprofile buildScripts/ensure-uv buildScripts/install-dependencies \
+     buildScripts/pyproject.toml buildScripts/uv.lock ./buildScripts/
 
 RUN bash buildScripts/create-conanprofile
 # Conan keeps every dependency's source and build folders in its cache (~3.6 GB). Only the package
