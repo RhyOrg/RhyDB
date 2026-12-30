@@ -50,6 +50,14 @@ db.query("delete(sequences, where := country.isNull())")
 db.save_checkpoint("/path/to/save/directory")
 ```
 
+# Affiliation and Funding
+
+RhyDB is developed by the [cEvo group](https://bsse.ethz.ch/cevo) at [ETH Zurich](https://ethz.ch/en.html) and the [SIB Swiss Institute of Bioinformatics](https://www.sib.swiss/), together with contributors from other institutions.
+
+We received funding from ETH Zurich, the US CDC's [Office of Advanced Molecular Detection (OAMD)](https://www.cdc.gov/advanced-molecular-detection/index.html), and the NIH through the [Pathogen Data Network](https://pathogendatanetwork.org/).
+
+This resource is supported as a whole or in part by the National Institute Of Allergy And Infectious Diseases of the National Institutes of Health under grant n°[U24AI183840](https://reporter.nih.gov/search/JHbtQB-XeUu8wvs3vUlFFw/project-details/10913643), awarded to the SIB Swiss Institute of Bioinformatics. The content is solely the responsibility of the authors and does not necessarily represent the official views of the National Institutes of Health.
+
 # Acknowledgments
 
 Original genome indexing logic with roaring bitmaps by Prof. Neumann: https://db.in.tum.de/~neumann/gi/
