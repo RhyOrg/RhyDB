@@ -172,6 +172,14 @@ After the first named argument is given, no more positional arguments are accept
 
 A query may be nested at most 100 levels deep.
 
+### Operand Limit
+
+Where a filter is not applied directly to a table, e.g. after `limit` or `group`, and in `map`, a
+disjunction (`||` or `in`), a conjunction (`&&`) or an `nOf` may have at most 1,000 operands,
+counting those of nested disjunctions and conjunctions. Directly on a table there is no such limit:
+`data.filter(accession.in({...})).limit(10)` accepts any number of values, while
+`data.limit(10).filter(accession.in({...}))` accepts at most 1,000.
+
 ### Function Definitions
 
 A query may start with definitions of its own functions, using `let` as in SaneQL. A definition is a

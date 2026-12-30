@@ -14,6 +14,7 @@
 #include "rhydb/query_engine/filter/operators/operator.h"
 #include "rhydb/query_engine/filter/operators/union.h"
 #include "rhydb/query_engine/illegal_query_exception.h"
+#include "rhydb/query_engine/scalar_expressions/arrow_operand_limit.h"
 #include "rhydb/query_engine/scalar_expressions/literal.h"
 #include "rhydb/query_engine/scalar_expressions/scalar_expression.h"
 #include "rhydb/query_engine/scalar_expressions/string_in_set.h"
@@ -44,6 +45,8 @@ std::vector<schema::ColumnIdentifier> Or::freeIUs() const {
 }
 
 arrow::Result<arrow::compute::Expression> Or::toArrowExpression() const {
+   // Arrow merges nested `or`s into one chain, so the nested operands count too
+   checkArrowOperandCount(collectChildren(children).size(), "A disjunction (|| or in)");
    std::vector<arrow::compute::Expression> child_expressions;
    child_expressions.reserve(children.size());
    for (const auto& child : children) {
