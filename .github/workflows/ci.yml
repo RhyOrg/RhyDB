@@ -494,13 +494,59 @@ jobs:
       - name: Reduce mmap ASLR entropy for ASan
         run: sudo sysctl vm.mmap_rnd_bits=28
 
-      - name: Run tests in Docker
+      # A static ccache binary, mounted into the dependency image, so that adding it doesn't
+      # require rebuilding that image.
+      - name: Install ccache
+        env:
+          CCACHE_VERSION: 4.14.4
+          CCACHE_SHA256: fd8e69ccb112308b60e4d2af96dab4f862f92118d115a10510bd6bfd8f52285b
+        run: |
+          name="ccache-${CCACHE_VERSION}-linux-x86_64-musl-static"
+          curl -fsSL -o "$RUNNER_TEMP/ccache.tar.xz" \
+            "https://github.com/ccache/ccache/releases/download/v${CCACHE_VERSION}/${name}.tar.xz"
+          echo "${CCACHE_SHA256}  $RUNNER_TEMP/ccache.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/ccache.tar.xz" -C "$RUNNER_TEMP"
+          mv "$RUNNER_TEMP/${name}/ccache" "$RUNNER_TEMP/ccache"
+
+      # Only runs on main save the cache. Pull requests restore main's latest cache, so their
+      # entries never evict main's from the repository's cache storage.
+      - name: Restore ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-unit-tests-${{ github.sha }}
+          restore-keys: ccache-unit-tests-
+
+      - name: Build and run tests in Docker
         run: |
           docker run --rm \
             -v ${{ github.workspace }}:/workspace \
             -w /workspace \
+            -v "$RUNNER_TEMP/ccache:/usr/local/bin/ccache:ro" \
+            -e CMAKE_C_COMPILER_LAUNCHER=ccache \
+            -e CMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -e CCACHE_DIR=/workspace/.ccache \
+            -e CCACHE_BASEDIR=/workspace \
+            -e CCACHE_NOHASHDIR=true \
+            -e CCACHE_COMPILERCHECK=content \
+            -e CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,time_macros \
+            -e CCACHE_MAXSIZE=2G \
             ${{ needs.dependencyImage.outputs.image }}-amd64 \
-            bash --login -c "mv /src/conanprofile . && make test"
+            bash --login -c "
+              set -euo pipefail
+              mv /src/conanprofile .
+              ccache --zero-stats
+              make build/Debug/src/rhydb_test build/Debug/rhydb_app_test
+              ccache --show-stats --verbose
+              make test
+            "
+
+      - name: Save ccache
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ccache-unit-tests-${{ github.sha }}
 
   pythonTests:
     # Tests the wheels from buildWheelsLinux instead of compiling RhyDB again.
