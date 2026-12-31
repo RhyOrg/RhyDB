@@ -19,6 +19,7 @@
 #include "rhydb/common/nucleotide_symbols.h"
 #include "rhydb/common/panic.h"
 #include "rhydb/storage/column/row_compaction.h"
+#include "rhydb/storage/sequence/sequence_chunk_algorithms.h"
 
 namespace rhydb::storage::sequence {
 
@@ -44,11 +45,13 @@ std::vector<typename SymbolType::Symbol> symbolsOf(std::string_view text) {
    return symbols;
 }
 
+/// Diffs `sequence` against `reference`, whose text is `reference_text`
 template <typename SymbolType>
 CoverageAndMutations<SymbolType> diffAgainst(
    std::string_view sequence,
    uint32_t offset,
-   const SequenceReference<SymbolType>& reference
+   const SequenceReference<SymbolType>& reference,
+   std::string_view reference_text
 ) {
    // Compared without adding, which could overflow with a 32-bit `size_t` (wasm32).
    if (offset > reference.length() || sequence.size() > reference.length() - offset) {
@@ -62,7 +65,7 @@ CoverageAndMutations<SymbolType> diffAgainst(
       );
    }
    auto result = extractCoverageAndMutationsFromSequence<SymbolType>(
-      sequence, offset, reference.text(), reference.containsMissingSymbol()
+      sequence, offset, reference_text, reference.containsMissingSymbol()
    );
    if (!result.has_value()) {
       throw std::invalid_argument(result.error());
@@ -81,26 +84,132 @@ std::shared_ptr<const common::Buffer> share(common::Buffer buffer) {
 }  // namespace
 
 template <typename SymbolType>
-SequenceReference<SymbolType>::SequenceReference(std::string text)
-    : text_(std::move(text)),
-      symbols_(symbolsOf<SymbolType>(text_)) {
+SequenceReference<SymbolType>::SequenceReference(std::string text) {
+   auto new_base = std::make_shared<Base>();
+   new_base->text = std::move(text);
+   new_base->symbols = symbolsOf<SymbolType>(new_base->text);
    // Spell every symbol as it is written back (e.g. 'a' and 'U' as 'A' and 'T'), so that texts
    // reconstructed from the reference agree with its symbols
-   for (size_t position = 0; position < symbols_.size(); ++position) {
-      text_[position] = SymbolType::symbolToChar(symbols_[position]);
+   for (size_t position = 0; position < new_base->symbols.size(); ++position) {
+      new_base->text[position] = SymbolType::symbolToChar(new_base->symbols[position]);
    }
-   contains_missing_symbol =
-      std::ranges::find(symbols_, SymbolType::SYMBOL_MISSING) != symbols_.end();
+   new_base->num_missing =
+      static_cast<size_t>(std::ranges::count(new_base->symbols, SymbolType::SYMBOL_MISSING));
+   contains_missing_symbol = new_base->num_missing > 0;
+   base = std::move(new_base);
 }
 
 template <typename SymbolType>
-std::shared_ptr<const SequenceReference<SymbolType>> SequenceReference<SymbolType>::
-   withSymbolsReplaced(std::span<const std::pair<uint32_t, Symbol>> replacements) const {
-   std::string text = text_;
-   for (const auto& [position, symbol] : replacements) {
-      text.at(position) = SymbolType::symbolToChar(symbol);
+std::string SequenceReference<SymbolType>::text() const {
+   std::string result(length(), ' ');
+   writeText(result.data());
+   return result;
+}
+
+template <typename SymbolType>
+void SequenceReference<SymbolType>::writeText(char* out) const {
+   std::copy_n(base->text.data(), base->text.size(), out);
+   for (const auto& [position, symbol] : differences) {
+      out[position] = SymbolType::symbolToChar(symbol);
    }
-   return create(std::move(text));
+}
+
+template <typename SymbolType>
+std::vector<typename SymbolType::Symbol> SequenceReference<SymbolType>::symbols() const {
+   std::vector<Symbol> result = base->symbols;
+   for (const auto& [position, symbol] : differences) {
+      result[position] = symbol;
+   }
+   return result;
+}
+
+template <typename SymbolType>
+SymbolType::Symbol SequenceReference<SymbolType>::symbolAtWithDifferences(uint32_t position) const {
+   const auto found = std::ranges::lower_bound(differences, position, {}, &SymbolAt::first);
+   if (found != differences.end() && found->first == position) {
+      return found->second;
+   }
+   return base->symbols[position];
+}
+
+template <typename SymbolType>
+std::shared_ptr<const SequenceReference<SymbolType>> SequenceReference<
+   SymbolType>::withSymbolsReplaced(std::span<const SymbolAt> replacements) const {
+   // Merges the replacements (ascending) into the differences (ascending), dropping the positions
+   // that come to carry the base symbol again
+   std::vector<SymbolAt> merged;
+   merged.reserve(differences.size() + replacements.size());
+   auto difference = differences.begin();
+   for (const auto& [position, symbol] : replacements) {
+      RHYDB_ASSERT_LT(position, length());
+      for (; difference != differences.end() && difference->first < position; ++difference) {
+         merged.push_back(*difference);
+      }
+      if (difference != differences.end() && difference->first == position) {
+         ++difference;
+      }
+      RHYDB_ASSERT(merged.empty() || merged.back().first < position);
+      if (symbol != base->symbols[position]) {
+         merged.emplace_back(position, symbol);
+      }
+   }
+   merged.insert(merged.end(), difference, differences.end());
+   auto result = std::make_shared<SequenceReference>(*this);
+   result->contains_missing_symbol = hasMissingSymbolWith(merged);
+   result->differences = std::move(merged);
+   return result;
+}
+
+template <typename SymbolType>
+bool SequenceReference<SymbolType>::hasMissingSymbolWith(
+   std::span<const SymbolAt> differences_from_base
+) const {
+   size_t num_missing = base->num_missing;
+   for (const auto& [position, symbol] : differences_from_base) {
+      num_missing -= base->symbols[position] == SymbolType::SYMBOL_MISSING ? 1 : 0;
+      num_missing += symbol == SymbolType::SYMBOL_MISSING ? 1 : 0;
+   }
+   return num_missing > 0;
+}
+
+template <typename SymbolType>
+std::vector<typename SequenceReference<SymbolType>::SymbolAt> SequenceReference<
+   SymbolType>::differencesFrom(const SequenceReference& other) const {
+   RHYDB_ASSERT_EQ(length(), other.length());
+   std::vector<SymbolAt> result;
+   if (base == other.base) {
+      // Only the positions where either differs from the shared base can differ
+      std::vector<uint32_t> positions;
+      positions.reserve(differences.size() + other.differences.size());
+      for (const auto& [position, symbol] : differences) {
+         positions.push_back(position);
+      }
+      for (const auto& [position, symbol] : other.differences) {
+         positions.push_back(position);
+      }
+      std::ranges::sort(positions);
+      const auto [first, last] = std::ranges::unique(positions);
+      positions.erase(first, last);
+      for (const uint32_t position : positions) {
+         if (symbolAt(position) != other.symbolAt(position)) {
+            result.emplace_back(position, symbolAt(position));
+         }
+      }
+      return result;
+   }
+   const auto own_symbols = symbols();
+   const auto other_symbols = other.symbols();
+   for (uint32_t position = 0; position < own_symbols.size(); ++position) {
+      if (own_symbols[position] != other_symbols[position]) {
+         result.emplace_back(position, own_symbols[position]);
+      }
+   }
+   return result;
+}
+
+template <typename SymbolType>
+bool SequenceReference<SymbolType>::operator==(const SequenceReference& other) const {
+   return length() == other.length() && differencesFrom(other).empty();
 }
 
 template <typename SymbolType>
@@ -228,12 +337,9 @@ SequenceChunk<SymbolType> SequenceChunk<SymbolType>::rebasedOnto(
    std::vector<VerticalSequenceIndex::PositionReplacement> replacements;
    // Owns the containers the replacements view
    std::deque<roaring_util::RoaringContainer> old_reference_rows;
-   for (uint32_t position = 0; position < reference->length(); ++position) {
+   for (const auto& [position, new_reference_symbol] : reference->differencesFrom(*reference_)) {
       const uint8_t old_symbol = symbolId<SymbolType>(reference_->symbolAt(position));
-      const uint8_t new_symbol = symbolId<SymbolType>(reference->symbolAt(position));
-      if (old_symbol == new_symbol) {
-         continue;
-      }
+      const uint8_t new_symbol = symbolId<SymbolType>(new_reference_symbol);
       const auto entries = mutations.entriesAtPosition(position);
       std::vector<roaring_util::RoaringContainerView> stored;
       bool stores_new_symbol = false;
@@ -380,7 +486,10 @@ void SequenceChunkBuilder<SymbolType>::addMutations(
 
 template <typename SymbolType>
 void SequenceChunkBuilder<SymbolType>::addText(std::string_view sequence, uint32_t offset) {
-   const auto diff = diffAgainst(sequence, offset, *reference);
+   if (reference_text.empty()) {
+      reference_text = reference->text();
+   }
+   const auto diff = diffAgainst(sequence, offset, *reference, reference_text);
    addRow(diff.coverage, diff.mutations.mutations);
 }
 
@@ -421,11 +530,64 @@ SequenceChunk<SymbolType> SequenceChunkBuilder<SymbolType>::finish() && {
    };
 }
 
+template <typename SymbolType>
+SequenceChunk<SymbolType> SequenceChunkBuilder<SymbolType>::finishWithLocalReference(
+   std::span<const std::shared_ptr<const SequenceReference<SymbolType>>> known_references
+) && {
+   SequenceChunk<SymbolType> chunk = std::move(*this).finish();
+   const auto replacements = mostCommonSymbols(chunk);
+   if (replacements.empty()) {
+      return chunk;
+   }
+   auto local_reference = chunk.reference().withSymbolsReplaced(replacements);
+   const auto known = std::ranges::find_if(known_references, [&](const auto& reference) {
+      return *reference == *local_reference;
+   });
+   if (known != known_references.end()) {
+      local_reference = *known;
+   }
+   return chunk.rebasedOnto(std::move(local_reference));
+}
+
+template <typename SymbolType>
+std::vector<typename SequenceReference<SymbolType>::SymbolAt> mostCommonSymbols(
+   const SequenceChunk<SymbolType>& chunk
+) {
+   using Symbol = SymbolType::Symbol;
+   const SequenceReference<SymbolType>& reference = chunk.reference();
+   SymbolCounts<SymbolType> counts{reference.length()};
+   addSymbolCounts(chunk, counts);
+
+   const auto reference_symbols = reference.symbols();
+   std::vector<typename SequenceReference<SymbolType>::SymbolAt> replacements;
+   for (uint32_t position = 0; position < reference.length(); ++position) {
+      const Symbol current_symbol = reference_symbols[position];
+      Symbol best_symbol = current_symbol;
+      uint32_t best_count = counts.at(current_symbol, position);
+      for (const Symbol symbol : SymbolType::SYMBOLS) {
+         if (counts.at(symbol, position) > best_count) {
+            best_symbol = symbol;
+            best_count = counts.at(symbol, position);
+         }
+      }
+      if (best_symbol != current_symbol) {
+         replacements.emplace_back(position, best_symbol);
+      }
+   }
+   return replacements;
+}
+
 template class SequenceReference<Nucleotide>;
 template class SequenceReference<AminoAcid>;
 template class SequenceChunk<Nucleotide>;
 template class SequenceChunk<AminoAcid>;
 template class SequenceChunkBuilder<Nucleotide>;
 template class SequenceChunkBuilder<AminoAcid>;
+template std::vector<SequenceReference<Nucleotide>::SymbolAt> mostCommonSymbols(
+   const SequenceChunk<Nucleotide>& chunk
+);
+template std::vector<SequenceReference<AminoAcid>::SymbolAt> mostCommonSymbols(
+   const SequenceChunk<AminoAcid>& chunk
+);
 
 }  // namespace rhydb::storage::sequence
