@@ -1,10 +1,16 @@
 name: RhyDB
 
+# Jobs run in two groups:
+# - every push to a pull request: the checks needed for quick feedback;
+# - the merge queue (merge_group) and pushes to main: additionally the slow jobs (WebAssembly,
+#   macOS wheels, linter on all files). A pull request can opt into each of them with a label.
+# The "CI result" job summarizes all jobs and is the status check the merge queue requires.
 on:
   push:
     branches:
       - main
   pull_request:
+  merge_group:
 
 env:
   # Pull requests from forks get a read-only GITHUB_TOKEN, so they cannot push images.
@@ -473,8 +479,8 @@ jobs:
     name: Build/Run linter on all files
     needs: dependencyImage
     if: >-
-      github.event_name == 'push' ||
-      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'trigger-linter'))
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'trigger-linter')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -652,8 +658,8 @@ jobs:
     # macOS runners are the slowest part of CI, so only build on main (which
     # includes releases) or when a PR is labeled with 'trigger-macos'.
     if: >-
-      github.event_name == 'push' ||
-      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'trigger-macos'))
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'trigger-macos')
     strategy:
       matrix:
         include:
@@ -762,6 +768,9 @@ jobs:
 
   wasmBuild:
     name: Build WebAssembly
+    if: >-
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'trigger-wasm')
     runs-on: ubuntu-latest
     permissions:
       id-token: write # Required for OIDC to NPM - https://docs.npmjs.com/trusted-publishers#supported-cicd-providers
@@ -859,3 +868,34 @@ jobs:
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # The single status check that the merge queue requires. Skipped jobs (e.g. the slow jobs on
+  # pull requests) count as passed, so this works for pull requests and the merge queue alike.
+  ciResult:
+    name: CI result
+    if: always()
+    needs:
+      - dependencyImage
+      - formatting
+      - dockerImage
+      - multiPlatformImages
+      - endToEndTests
+      - linterChanges
+      - linterAll
+      - unitTests
+      - pythonTests
+      - buildWheelsLinux
+      - buildWheelsMacos
+      - wasmBuild
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check results of all jobs
+        env:
+          RESULTS: ${{ toJson(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          failed=$(echo "$RESULTS" | jq -r '[to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key] | join(", ")')
+          if [ -n "$failed" ]; then
+            echo "::error::Failed or cancelled jobs: $failed"
+            exit 1
+          fi
