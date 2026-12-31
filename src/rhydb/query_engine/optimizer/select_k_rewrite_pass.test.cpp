@@ -10,6 +10,7 @@
 #include "rhydb/query_engine/operators/fetch_node.h"
 #include "rhydb/query_engine/operators/order_by_node.h"
 #include "rhydb/query_engine/operators/order_by_with_limit_node.h"
+#include "rhydb/query_engine/operators/project_node.h"
 #include "rhydb/query_engine/operators/table_scan_node.h"
 #include "rhydb/query_engine/operators/with_ordinality_node.h"
 #include "rhydb/query_engine/order_by_field.h"
@@ -49,8 +50,12 @@ operators::QueryNodePtr makeScan() {
    );
 }
 
+ColumnIdentifier idColumn() {
+   return {.name = "id", .type = DataType::STRING};
+}
+
 std::vector<OrderByField> idAscending() {
-   return {OrderByField{.field = {.name = "id", .type = DataType::STRING}, .ascending = true}};
+   return {OrderByField{.field = idColumn(), .ascending = true}};
 }
 
 operators::QueryNodePtr makeOrderBy(std::vector<OrderByField> fields) {
@@ -143,4 +148,55 @@ TEST(SelectKRewritePass, doesNotPushFetchWithOffsetBelowWithOrdinality) {
    ASSERT_EQ(result->kind(), operators::NodeKind::FETCH);
    auto* outer_fetch = dynamic_cast<operators::FetchNode*>(result.get());
    EXPECT_EQ(outer_fetch->child->kind(), operators::NodeKind::WITH_ORDINALITY);
+}
+
+// A projection keeps every row in place, so Fetch(Project(OrderBy)) becomes
+// Project(OrderByWithLimit), also with an offset.
+TEST(SelectKRewritePass, pushesFetchBelowProjectAndCombines) {
+   auto project =
+      std::make_unique<operators::ProjectNode>(makeOrderBy(idAscending()), std::vector{idColumn()});
+   auto fetch = std::make_unique<operators::FetchNode>(std::move(project), 5, 2);
+
+   auto result = SelectKRewritePass::run(std::move(fetch));
+
+   ASSERT_EQ(result->kind(), operators::NodeKind::PROJECT);
+   auto* outer_project = dynamic_cast<operators::ProjectNode*>(result.get());
+   ASSERT_NE(outer_project, nullptr);
+   EXPECT_EQ(outer_project->fields, std::vector{idColumn()});
+   ASSERT_EQ(outer_project->child->kind(), operators::NodeKind::ORDER_BY_WITH_LIMIT);
+   auto* combined = dynamic_cast<operators::OrderByWithLimitNode*>(outer_project->child.get());
+   EXPECT_EQ(combined->limit, 5);
+   EXPECT_EQ(combined->offset, 2);
+}
+
+TEST(SelectKRewritePass, pushesFetchBelowNestedProjects) {
+   auto inner_project =
+      std::make_unique<operators::ProjectNode>(makeOrderBy(idAscending()), std::vector{idColumn()});
+   auto outer_project =
+      std::make_unique<operators::ProjectNode>(std::move(inner_project), std::vector{idColumn()});
+   auto fetch = std::make_unique<operators::FetchNode>(std::move(outer_project), 5, std::nullopt);
+
+   auto result = SelectKRewritePass::run(std::move(fetch));
+
+   ASSERT_EQ(result->kind(), operators::NodeKind::PROJECT);
+   auto* outer = dynamic_cast<operators::ProjectNode*>(result.get());
+   ASSERT_EQ(outer->child->kind(), operators::NodeKind::PROJECT);
+   auto* inner = dynamic_cast<operators::ProjectNode*>(outer->child.get());
+   EXPECT_EQ(inner->child->kind(), operators::NodeKind::ORDER_BY_WITH_LIMIT);
+}
+
+// Without an order-by below, the fetch still moves below the projection, but stays a fetch.
+TEST(SelectKRewritePass, pushesFetchBelowProjectWithoutOrderBy) {
+   auto project = std::make_unique<operators::ProjectNode>(makeScan(), std::vector{idColumn()});
+   auto fetch = std::make_unique<operators::FetchNode>(std::move(project), std::nullopt, 3);
+
+   auto result = SelectKRewritePass::run(std::move(fetch));
+
+   ASSERT_EQ(result->kind(), operators::NodeKind::PROJECT);
+   auto* outer_project = dynamic_cast<operators::ProjectNode*>(result.get());
+   ASSERT_EQ(outer_project->child->kind(), operators::NodeKind::FETCH);
+   auto* inner_fetch = dynamic_cast<operators::FetchNode*>(outer_project->child.get());
+   EXPECT_EQ(inner_fetch->count, std::nullopt);
+   EXPECT_EQ(inner_fetch->offset, 3);
+   EXPECT_EQ(inner_fetch->child->kind(), operators::NodeKind::TABLE_SCAN);
 }

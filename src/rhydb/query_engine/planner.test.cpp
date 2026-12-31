@@ -139,4 +139,39 @@ TEST(PlannerOptimize, projectLimitDecompressesAfterTheLimit) {
    EXPECT_EQ(map.child->kind(), operators::NodeKind::FETCH);
 }
 
+std::map<rhydb::schema::TableName, std::shared_ptr<rhydb::storage::Table>>
+tablesWithTwoStringColumns() {
+   using rhydb::schema::ColumnIdentifier;
+   using rhydb::schema::DataType;
+   using rhydb::storage::column::ColumnMetadata;
+   using rhydb::storage::column::StringColumnMetadata;
+
+   const ColumnIdentifier primary_key{.name = "id", .type = DataType::STRING};
+   const ColumnIdentifier country{.name = "country", .type = DataType::STRING};
+   std::map<ColumnIdentifier, std::shared_ptr<ColumnMetadata>> col_meta{
+      {primary_key, std::make_shared<StringColumnMetadata>(primary_key.name)},
+      {country, std::make_shared<StringColumnMetadata>(country.name)},
+   };
+   auto schema = std::make_shared<rhydb::schema::TableSchema>(std::move(col_meta), primary_key);
+   std::map<rhydb::schema::TableName, std::shared_ptr<rhydb::storage::Table>> tables;
+   tables[rhydb::schema::TableName::getDefault()] =
+      std::make_shared<rhydb::storage::Table>(rhydb::schema::TableName::getDefault(), schema);
+   return tables;
+}
+
+// A projection between the sort and the limit must not prevent the top-k rewrite.
+TEST(PlannerOptimize, orderByProjectLimitBecomesTopK) {
+   auto tables = tablesWithTwoStringColumns();
+   auto node = rhydb::query_engine::saneql::parseAndConvertToQueryTree(
+      "data.order(by:={country}).project({id}).limit(5)",
+      QueryContext{.catalog = Catalog::fromTables(tables)}
+   );
+
+   auto optimized = Planner::optimize(std::move(node), "test");
+
+   ASSERT_EQ(optimized->kind(), operators::NodeKind::PROJECT);
+   const auto& project = dynamic_cast<const operators::ProjectNode&>(*optimized);
+   EXPECT_EQ(project.child->kind(), operators::NodeKind::ORDER_BY_WITH_LIMIT);
+}
+
 }  // namespace

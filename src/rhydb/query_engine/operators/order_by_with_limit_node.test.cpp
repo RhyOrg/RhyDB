@@ -132,6 +132,17 @@ const QueryTestScenario MULTI_BATCH_SCENARIO = {
    .query_options = rhydb::config::QueryOptions{.materialization_cutoff = 2},
 };
 
+// A projection between the sort and the limit still yields the top rows of the sort.
+const QueryTestScenario PROJECT_BETWEEN_ORDER_AND_LIMIT_SCENARIO = {
+   .name = "PROJECT_BETWEEN_ORDER_AND_LIMIT",
+   .query =
+      "data.order(by:={int_value.desc(), date.desc()}).project({primaryKey}).limit(3).offset(1)",
+   .expected_query_result = nlohmann::json({
+      {{"primaryKey", "id_4"}},
+      {{"primaryKey", "id_3"}},
+   }),
+};
+
 // An empty input must not crash the sort+limit path (See
 // https://github.com/apache/arrow/issues/51210)
 const QueryTestScenario EMPTY_INPUT_SCENARIO = {
@@ -155,6 +166,7 @@ QUERY_TEST(
       FILTER_ABOVE_LIMIT_SCENARIO,
       FILTER_ABOVE_PLAIN_LIMIT_SCENARIO,
       MULTI_BATCH_SCENARIO,
+      PROJECT_BETWEEN_ORDER_AND_LIMIT_SCENARIO,
       EMPTY_INPUT_SCENARIO
    )
 );
