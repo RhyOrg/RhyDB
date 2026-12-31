@@ -402,15 +402,10 @@ jobs:
 
       - name: Upload binaries to GitHub Release
         if: env.SILO_VERSION != ''
-        uses: softprops/action-gh-release@v3
-        with:
-          files: |
-            artifacts/*.tar.gz
-            artifacts/*.sha256sum
-          tag_name: v${{ env.SILO_VERSION }}
-          fail_on_unmatched_files: true
+        # An unmatched glob stays literal, so gh fails instead of uploading nothing.
+        run: gh release upload "v${SILO_VERSION}" artifacts/*.tar.gz artifacts/*.sha256sum --clobber --repo "$GITHUB_REPOSITORY"
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
 
   endToEndTests:
     name: Run End To End Tests
@@ -645,12 +640,10 @@ jobs:
 
       - name: Upload wheel to GitHub release
         if: env.SILO_VERSION != ''
-        uses: softprops/action-gh-release@v3
-        with:
-          files: wheelhouse/*.whl
-          tag_name: v${{ env.SILO_VERSION }}
+        # An unmatched glob stays literal, so gh fails instead of uploading nothing.
+        run: gh release upload "v${SILO_VERSION}" wheelhouse/*.whl --clobber --repo "$GITHUB_REPOSITORY"
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
 
   buildWheelsMacos:
     name: Build wheel (macos-${{ matrix.arch }})
@@ -747,24 +740,17 @@ jobs:
 
       - name: Upload wheel to GitHub release
         if: env.SILO_VERSION != ''
-        uses: softprops/action-gh-release@v3
-        with:
-          files: wheelhouse/*.whl
-          tag_name: v${{ env.SILO_VERSION }}
+        # An unmatched glob stays literal, so gh fails instead of uploading nothing.
+        run: gh release upload "v${SILO_VERSION}" wheelhouse/*.whl --clobber --repo "$GITHUB_REPOSITORY"
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
 
       - name: Upload rhydb binary to GitHub release
         if: env.SILO_VERSION != ''
-        uses: softprops/action-gh-release@v3
-        with:
-          files: |
-            artifacts/*.tar.gz
-            artifacts/*.sha256sum
-          tag_name: v${{ env.SILO_VERSION }}
-          fail_on_unmatched_files: true
+        # An unmatched glob stays literal, so gh fails instead of uploading nothing.
+        run: gh release upload "v${SILO_VERSION}" artifacts/*.tar.gz artifacts/*.sha256sum --clobber --repo "$GITHUB_REPOSITORY"
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
 
   wasmBuild:
     name: Build WebAssembly
@@ -859,15 +845,10 @@ jobs:
 
       - name: Upload WASM artifacts to GitHub release
         if: env.SILO_VERSION != ''
-        uses: softprops/action-gh-release@v3
-        with:
-          files: |
-            artifacts/*.tar.gz
-            artifacts/*.sha256sum
-          tag_name: v${{ env.SILO_VERSION }}
-          fail_on_unmatched_files: true
+        # An unmatched glob stays literal, so gh fails instead of uploading nothing.
+        run: gh release upload "v${SILO_VERSION}" artifacts/*.tar.gz artifacts/*.sha256sum --clobber --repo "$GITHUB_REPOSITORY"
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
 
   # The single status check that the merge queue requires. Skipped jobs (e.g. the slow jobs on
   # pull requests) count as passed, so this works for pull requests and the merge queue alike.
