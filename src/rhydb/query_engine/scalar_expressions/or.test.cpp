@@ -1,9 +1,15 @@
 #include "rhydb/query_engine/scalar_expressions/or.h"
 
+#include <string>
+#include <vector>
+
+#include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
 #include "rhydb/common/nucleotide_symbols.h"
+#include "rhydb/query_engine/scalar_expressions/arrow_operand_limit.h"
 #include "rhydb/query_engine/scalar_expressions/comparison.h"
 #include "rhydb/query_engine/scalar_expressions/field_ref.h"
 #include "rhydb/query_engine/scalar_expressions/literal.h"
@@ -441,6 +447,7 @@ TEST(OrToString, shouldHandleObufscatedNestedStringEquals) {
 namespace {
 
 using rhydb::ReferenceGenomes;
+using rhydb::query_engine::scalar_expressions::MAX_ARROW_EXPRESSION_OPERANDS;
 using rhydb::test::QueryTestData;
 using rhydb::test::QueryTestScenario;
 
@@ -608,6 +615,116 @@ const QueryTestScenario OR_EMPTY_CHILDREN = {
    .expected_query_result = nlohmann::json::parse(R"([])"),
 };
 
+// `count` terms `<column> <comparator> 'value_<i>'` joined with `separator`, the first one matching
+// id_2 if `first_matches`
+std::string comparisons(
+   size_t count,
+   const std::string& comparator,
+   const std::string& separator,
+   bool first_matches
+) {
+   std::vector<std::string> terms;
+   terms.reserve(count);
+   for (size_t i = 0; i < count; ++i) {
+      terms.push_back(
+         first_matches && i == 0 ? fmt::format("primaryKey {} 'id_2'", comparator)
+                                 : fmt::format("primaryKey {} 'value_{}'", comparator, i)
+      );
+   }
+   return fmt::format("{}", fmt::join(terms, separator));
+}
+
+// `count` string literals for an `in`, the first one being id_2
+std::string inValues(size_t count) {
+   std::vector<std::string> values{"'id_2'"};
+   values.reserve(count);
+   for (size_t i = 1; i < count; ++i) {
+      values.push_back(fmt::format("'value_{}'", i));
+   }
+   return fmt::format("{}", fmt::join(values, ", "));
+}
+
+std::string operandLimitError(const std::string& expression_name, size_t operand_count) {
+   return fmt::format(
+      "{} has {} operands, but at most {} are supported where it is not applied directly to a "
+      "table, e.g. in a filter after limit or group, or in map",
+      expression_name,
+      operand_count,
+      MAX_ARROW_EXPRESSION_OPERANDS
+   );
+}
+
+// After `limit`, filters are evaluated by Arrow, which overflowed the stack on a few thousand
+// operands (#1990)
+const QueryTestScenario ARROW_OR_AT_OPERAND_LIMIT = {
+   .name = "ARROW_OR_AT_OPERAND_LIMIT",
+   .query = fmt::format(
+      "data.limit(100).filter({}).project({{primaryKey}})",
+      comparisons(MAX_ARROW_EXPRESSION_OPERANDS, "=", " || ", true)
+   ),
+   .expected_query_result = nlohmann::json::parse(R"([{"primaryKey":"id_2"}])"),
+};
+
+const QueryTestScenario ARROW_OR_ABOVE_OPERAND_LIMIT = {
+   .name = "ARROW_OR_ABOVE_OPERAND_LIMIT",
+   .query = fmt::format(
+      "data.limit(100).filter({}).project({{primaryKey}})",
+      comparisons(MAX_ARROW_EXPRESSION_OPERANDS + 1, "=", " || ", true)
+   ),
+   .expected_error_message =
+      operandLimitError("A disjunction (|| or in)", MAX_ARROW_EXPRESSION_OPERANDS + 1),
+};
+
+const QueryTestScenario ARROW_NESTED_OR_ABOVE_OPERAND_LIMIT = {
+   .name = "ARROW_NESTED_OR_ABOVE_OPERAND_LIMIT",
+   .query = fmt::format(
+      "data.limit(100).filter(({}) || ({})).project({{primaryKey}})",
+      comparisons(600, "=", " || ", true),
+      comparisons(MAX_ARROW_EXPRESSION_OPERANDS - 599, "=", " || ", false)
+   ),
+   .expected_error_message =
+      operandLimitError("A disjunction (|| or in)", MAX_ARROW_EXPRESSION_OPERANDS + 1),
+};
+
+const QueryTestScenario ARROW_IN_ABOVE_OPERAND_LIMIT = {
+   .name = "ARROW_IN_ABOVE_OPERAND_LIMIT",
+   .query = fmt::format(
+      "data.limit(100).filter(primaryKey.in({{{}}})).project({{primaryKey}})",
+      inValues(MAX_ARROW_EXPRESSION_OPERANDS + 1)
+   ),
+   .expected_error_message =
+      operandLimitError("A disjunction (|| or in)", MAX_ARROW_EXPRESSION_OPERANDS + 1),
+};
+
+const QueryTestScenario ARROW_AND_ABOVE_OPERAND_LIMIT = {
+   .name = "ARROW_AND_ABOVE_OPERAND_LIMIT",
+   .query = fmt::format(
+      "data.limit(100).filter({}).project({{primaryKey}})",
+      comparisons(MAX_ARROW_EXPRESSION_OPERANDS + 1, "<>", " && ", false)
+   ),
+   .expected_error_message =
+      operandLimitError("A conjunction (&&)", MAX_ARROW_EXPRESSION_OPERANDS + 1),
+};
+
+const QueryTestScenario ARROW_NOF_ABOVE_OPERAND_LIMIT = {
+   .name = "ARROW_NOF_ABOVE_OPERAND_LIMIT",
+   .query = fmt::format(
+      "data.limit(100).filter(nOf(1, {{{}}})).project({{primaryKey}})",
+      comparisons(MAX_ARROW_EXPRESSION_OPERANDS + 1, "=", ", ", true)
+   ),
+   .expected_error_message = operandLimitError("nOf", MAX_ARROW_EXPRESSION_OPERANDS + 1),
+};
+
+// Directly on a table, filters are evaluated with bitmaps and are not limited
+const QueryTestScenario TABLE_IN_ABOVE_ARROW_OPERAND_LIMIT = {
+   .name = "TABLE_IN_ABOVE_ARROW_OPERAND_LIMIT",
+   .query = fmt::format(
+      "data.filter(primaryKey.in({{{}}})).project({{primaryKey}})",
+      inValues(2 * MAX_ARROW_EXPRESSION_OPERANDS)
+   ),
+   .expected_query_result = nlohmann::json::parse(R"([{"primaryKey":"id_2"}])"),
+};
+
 }  // namespace
 
 QUERY_TEST(
@@ -622,5 +739,19 @@ QUERY_TEST(
       OR_WITH_AND,
       OR_LONG_CHAIN,
       OR_EMPTY_CHILDREN
+   )
+);
+
+QUERY_TEST(
+   ArrowOperandLimit,
+   TEST_DATA,
+   ::testing::Values(
+      ARROW_OR_AT_OPERAND_LIMIT,
+      ARROW_OR_ABOVE_OPERAND_LIMIT,
+      ARROW_NESTED_OR_ABOVE_OPERAND_LIMIT,
+      ARROW_IN_ABOVE_OPERAND_LIMIT,
+      ARROW_AND_ABOVE_OPERAND_LIMIT,
+      ARROW_NOF_ABOVE_OPERAND_LIMIT,
+      TABLE_IN_ABOVE_ARROW_OPERAND_LIMIT
    )
 );

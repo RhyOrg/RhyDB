@@ -1,6 +1,7 @@
 #include "rhydb/query_engine/scalar_expressions/and.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <utility>
@@ -17,6 +18,7 @@
 #include "rhydb/query_engine/filter/operators/intersection.h"
 #include "rhydb/query_engine/filter/operators/operator.h"
 #include "rhydb/query_engine/filter/operators/selection.h"
+#include "rhydb/query_engine/scalar_expressions/arrow_operand_limit.h"
 #include "rhydb/query_engine/scalar_expressions/scalar_expression.h"
 
 namespace rhydb::query_engine::scalar_expressions {
@@ -46,6 +48,24 @@ std::vector<schema::ColumnIdentifier> And::freeIUs() const {
 }
 
 arrow::Result<arrow::compute::Expression> And::toArrowExpression() const {
+   // Arrow merges nested `and`s into one chain, so the operands of nested `and`s count too
+   size_t operand_count = 0;
+   std::vector<const ScalarExpression*> pending;
+   for (const auto& child : children) {
+      pending.push_back(child.get());
+   }
+   while (!pending.empty()) {
+      const auto* current = pending.back();
+      pending.pop_back();
+      if (const auto* and_child = dynCast<And>(current)) {
+         for (const auto& child : and_child->children) {
+            pending.push_back(child.get());
+         }
+      } else {
+         ++operand_count;
+      }
+   }
+   checkArrowOperandCount(operand_count, "A conjunction (&&)");
    std::vector<arrow::compute::Expression> child_expressions;
    child_expressions.reserve(children.size());
    for (const auto& child : children) {
