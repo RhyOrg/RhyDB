@@ -24,6 +24,10 @@ jobs:
       group: lapis-silo-release-please-${{ github.ref }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
+    outputs:
+      # Set when a release tag points at this commit, i.e. when this run builds a release.
+      # The single source of the release version for all other jobs.
+      version: ${{ steps.version.outputs.version }}
     permissions:
       contents: write
       pull-requests: write
@@ -36,6 +40,17 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           target-branch: main
+
+      # Looks the tag up remotely instead of using release-please's outputs, so that re-running the
+      # workflow of a release commit still publishes it.
+      - name: Determine release version
+        id: version
+        run: |
+          tag=$(git ls-remote --tags "https://github.com/${GITHUB_REPOSITORY}" \
+            | awk -v sha="$GITHUB_SHA" '$1 == sha {sub("refs/tags/", "", $2); sub(/\^\{\}$/, "", $2); print $2}' \
+            | grep -E '^v[0-9]' | head -n1 || true)
+          echo "Release version: '${tag#v}'"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
 
       - name: Inspect Release Outputs
         if: github.event_name == 'push'
@@ -230,22 +245,9 @@ jobs:
           fi
 
       - name: Write release_version.txt
-        run: |
-          git fetch origin 'refs/tags/*:refs/tags/*'
-
-          echo "Available tags:"
-          git tag -l
-
-          if git describe --tags --exact-match >/dev/null 2>&1; then
-            echo "Using release version from git tag"
-            VERSION=$(git describe --tags --exact-match | sed 's/^v//')
-          else
-            echo "Using release version from commit hash"
-            VERSION="${{ env.HEAD_SHA }}"
-          fi
-
-          echo "Using release version: $VERSION"
-          echo "$VERSION" > release_version.txt
+        run: echo "${RELEASE_VERSION:-$HEAD_SHA}" > release_version.txt
+        env:
+          RELEASE_VERSION: ${{ needs.release-please.outputs.version }}
 
       - name: Build unit test image
         uses: docker/build-push-action@v7
@@ -295,13 +297,14 @@ jobs:
 
   multiPlatformImages:
     name: Create multi-platform images
-    needs: dockerImage
+    needs: [dockerImage, release-please]
     # Same condition as CAN_PUSH_IMAGES, which a job-level "if" cannot read.
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       packages: write
-      contents: write
+    env:
+      SILO_VERSION: ${{ needs.release-please.outputs.version }}
     steps:
       - uses: actions/checkout@v7
 
@@ -321,19 +324,6 @@ jobs:
             echo "HEAD_SHA=${{ github.event.pull_request.head.sha }}" >> $GITHUB_ENV
           else
             echo "HEAD_SHA=${{ github.sha }}" >> $GITHUB_ENV
-          fi
-
-      - name: Determine whether to use a release version
-        run: |
-          git fetch origin 'refs/tags/*:refs/tags/*'
-
-          echo "Available tags:"
-          git tag -l
-
-          if git describe --tags --exact-match >/dev/null 2>&1; then
-            echo "Using release version from git tag"
-            VERSION=$(git describe --tags --exact-match | sed 's/^v//')
-            echo "SILO_VERSION=${VERSION}" >> $GITHUB_ENV
           fi
 
       - name: Docker metadata
@@ -357,55 +347,6 @@ jobs:
               "${{ env.DOCKER_IMAGE_NAME }}:commit-${{ env.HEAD_SHA }}-arm64" \
               "${{ env.DOCKER_IMAGE_NAME }}:commit-${{ env.HEAD_SHA }}-amd64"
           done
-
-      - name: Extract binaries for release
-        if: env.SILO_VERSION != ''
-        run: |
-          echo "Extracting binaries for version ${{ env.SILO_VERSION }}"
-          mkdir -p artifacts
-          cd artifacts
-
-          for arch in amd64 arm64; do
-            IMAGE="${{ env.DOCKER_IMAGE_NAME }}:commit-${{ env.HEAD_SHA }}-$arch"
-            PLATFORM="linux/$arch"
-            echo "Extracting from $IMAGE ($PLATFORM)"
-
-            binary="rhydb-linux-$arch"
-
-            docker create --platform $PLATFORM --name extract-$arch $IMAGE
-            docker cp extract-$arch:/app/rhydb "./$binary"
-            docker rm extract-$arch
-
-            chmod +x "./$binary"
-
-            # Deprecation compatibility: the released binary was renamed silo -> rhydb.
-            # Keep publishing an identical silo-named copy during the deprecation
-            # period so existing consumers that download `silo-linux-<arch>` do not
-            # break. Remove this once the deprecation period ends.
-            legacy_binary="silo-linux-$arch"
-            cp "./$binary" "./$legacy_binary"
-
-            for b in "$binary" "$legacy_binary"; do
-              echo "Verifying $b ..."
-              [ -x "$b" ] || { echo "  ✗ FAILED: File does not exist or is not executable"; exit 1; }
-              file "$b" | grep -q ELF || { echo "  ✗ FAILED: File is not an ELF binary"; exit 1; }
-              echo "✓ Verified: $b"
-
-              sha256sum "$b" > "$b.sha256sum"
-              # Create tar archive so that the file is executable when downloaded from GitHub Releases
-              tar -czf "$b.tar.gz" "$b"
-            done
-          done
-
-          echo "Files in artifacts/ after extraction:"
-          ls -alh .
-
-      - name: Upload binaries to GitHub Release
-        if: env.SILO_VERSION != ''
-        # An unmatched glob stays literal, so gh fails instead of uploading nothing.
-        run: gh release upload "v${SILO_VERSION}" artifacts/*.tar.gz artifacts/*.sha256sum --clobber --repo "$GITHUB_REPOSITORY"
-        env:
-          GH_TOKEN: ${{ github.token }}
 
   endToEndTests:
     name: Run End To End Tests
@@ -588,7 +529,7 @@ jobs:
         arch: ["amd64", "arm64"]
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-22.04-arm' || 'ubuntu-latest' }}
     permissions:
-      contents: write
+      contents: read
       packages: read
     steps:
       - uses: actions/checkout@v7
@@ -630,21 +571,6 @@ jobs:
           name: wheel-linux-${{ matrix.arch }}
           path: wheelhouse/*.whl
 
-      - name: Determine release version
-        run: |
-          git fetch origin 'refs/tags/*:refs/tags/*'
-          if git describe --tags --exact-match >/dev/null 2>&1; then
-            VERSION=$(git describe --tags --exact-match | sed 's/^v//')
-            echo "SILO_VERSION=${VERSION}" >> $GITHUB_ENV
-          fi
-
-      - name: Upload wheel to GitHub release
-        if: env.SILO_VERSION != ''
-        # An unmatched glob stays literal, so gh fails instead of uploading nothing.
-        run: gh release upload "v${SILO_VERSION}" wheelhouse/*.whl --clobber --repo "$GITHUB_REPOSITORY"
-        env:
-          GH_TOKEN: ${{ github.token }}
-
   buildWheelsMacos:
     name: Build wheel (macos-${{ matrix.arch }})
     needs: release-please
@@ -662,7 +588,7 @@ jobs:
             arch: x86_64
     runs-on: ${{ matrix.runner }}
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v7
 
@@ -730,28 +656,6 @@ jobs:
             artifacts/*.tar.gz
             artifacts/*.sha256sum
 
-      - name: Determine release version
-        run: |
-          git fetch origin 'refs/tags/*:refs/tags/*'
-          if git describe --tags --exact-match >/dev/null 2>&1; then
-            VERSION=$(git describe --tags --exact-match | sed 's/^v//')
-            echo "SILO_VERSION=${VERSION}" >> $GITHUB_ENV
-          fi
-
-      - name: Upload wheel to GitHub release
-        if: env.SILO_VERSION != ''
-        # An unmatched glob stays literal, so gh fails instead of uploading nothing.
-        run: gh release upload "v${SILO_VERSION}" wheelhouse/*.whl --clobber --repo "$GITHUB_REPOSITORY"
-        env:
-          GH_TOKEN: ${{ github.token }}
-
-      - name: Upload rhydb binary to GitHub release
-        if: env.SILO_VERSION != ''
-        # An unmatched glob stays literal, so gh fails instead of uploading nothing.
-        run: gh release upload "v${SILO_VERSION}" artifacts/*.tar.gz artifacts/*.sha256sum --clobber --repo "$GITHUB_REPOSITORY"
-        env:
-          GH_TOKEN: ${{ github.token }}
-
   wasmBuild:
     name: Build WebAssembly
     if: >-
@@ -759,8 +663,7 @@ jobs:
       contains(github.event.pull_request.labels.*.name, 'trigger-wasm')
     runs-on: ubuntu-latest
     permissions:
-      id-token: write # Required for OIDC to NPM - https://docs.npmjs.com/trusted-publishers#supported-cicd-providers
-      contents: write # Upload artifacts to GitHub Releases
+      contents: read
     steps:
       - uses: actions/checkout@v7
 
@@ -815,40 +718,122 @@ jobs:
           name: rhydb-wasm
           path: wasm/dist/*
 
-      - name: Determine release version
+  # Everything a release publishes, in one job: only this job can write releases and publish to
+  # npm. It runs only for a release, and only if every build job succeeded.
+  publishRelease:
+    name: Publish release
+    needs:
+      [
+        release-please,
+        dockerImage,
+        buildWheelsLinux,
+        buildWheelsMacos,
+        wasmBuild,
+      ]
+    if: needs.release-please.outputs.version != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # upload release assets
+      packages: read # pull the images the Linux binaries are extracted from
+      id-token: write # npm trusted publishing (OIDC) - https://docs.npmjs.com/trusted-publishers#supported-cicd-providers
+    env:
+      SILO_VERSION: ${{ needs.release-please.outputs.version }}
+      HEAD_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download wheels
+        uses: actions/download-artifact@v7
+        with:
+          pattern: wheel-*
+          path: wheelhouse
+          merge-multiple: true
+
+      - name: Download macOS binaries
+        uses: actions/download-artifact@v7
+        with:
+          pattern: binary-macos-*
+          path: artifacts
+          merge-multiple: true
+
+      - name: Download WASM build
+        uses: actions/download-artifact@v7
+        with:
+          name: rhydb-wasm
+          path: wasm/dist
+
+      - name: Extract binaries for release
         run: |
-          git fetch origin 'refs/tags/*:refs/tags/*'
-          if git describe --tags --exact-match >/dev/null 2>&1; then
-            VERSION=$(git describe --tags --exact-match | sed 's/^v//')
-            echo "SILO_VERSION=${VERSION}" >> $GITHUB_ENV
-          fi
+          echo "Extracting binaries for version ${{ env.SILO_VERSION }}"
+          mkdir -p artifacts
+          cd artifacts
+
+          for arch in amd64 arm64; do
+            IMAGE="${{ env.DOCKER_IMAGE_NAME }}:commit-${{ env.HEAD_SHA }}-$arch"
+            PLATFORM="linux/$arch"
+            echo "Extracting from $IMAGE ($PLATFORM)"
+
+            binary="rhydb-linux-$arch"
+
+            docker create --platform $PLATFORM --name extract-$arch $IMAGE
+            docker cp extract-$arch:/app/rhydb "./$binary"
+            docker rm extract-$arch
+
+            chmod +x "./$binary"
+
+            # Deprecation compatibility: the released binary was renamed silo -> rhydb.
+            # Keep publishing an identical silo-named copy during the deprecation
+            # period so existing consumers that download `silo-linux-<arch>` do not
+            # break. Remove this once the deprecation period ends.
+            legacy_binary="silo-linux-$arch"
+            cp "./$binary" "./$legacy_binary"
+
+            for b in "$binary" "$legacy_binary"; do
+              echo "Verifying $b ..."
+              [ -x "$b" ] || { echo "  ✗ FAILED: File does not exist or is not executable"; exit 1; }
+              file "$b" | grep -q ELF || { echo "  ✗ FAILED: File is not an ELF binary"; exit 1; }
+              echo "✓ Verified: $b"
+
+              sha256sum "$b" > "$b.sha256sum"
+              # Create tar archive so that the file is executable when downloaded from GitHub Releases
+              tar -czf "$b.tar.gz" "$b"
+            done
+          done
+
+          echo "Files in artifacts/ after extraction:"
+          ls -alh .
+
+      - name: Package WASM artifacts for release
+        run: |
+          archive="rhydb-wasm-${SILO_VERSION}.tar.gz"
+          tar -czf "artifacts/${archive}" -C wasm/dist .
+          (cd artifacts && sha256sum "${archive}" > "${archive}.sha256sum")
+
+      - name: Upload assets to GitHub release
+        # An unmatched glob stays literal, so gh fails instead of uploading nothing.
+        run: |
+          ls -alh wheelhouse artifacts
+          gh release upload "v${SILO_VERSION}" wheelhouse/*.whl artifacts/*.tar.gz artifacts/*.sha256sum \
+            --clobber --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       - name: Set up Node.js for NPM publish
-        if: env.SILO_VERSION != ''
         uses: actions/setup-node@v7.0.0
         with:
           node-version: latest
           registry-url: "https://registry.npmjs.org"
 
       - name: Publish WASM package to NPM
-        if: env.SILO_VERSION != ''
         working-directory: wasm
         run: npm publish
-
-      - name: Package WASM artifacts for release
-        if: env.SILO_VERSION != ''
-        run: |
-          mkdir -p artifacts
-          archive="rhydb-wasm-${SILO_VERSION}.tar.gz"
-          tar -czf "artifacts/${archive}" -C wasm/dist .
-          (cd artifacts && sha256sum "${archive}" > "${archive}.sha256sum")
-
-      - name: Upload WASM artifacts to GitHub release
-        if: env.SILO_VERSION != ''
-        # An unmatched glob stays literal, so gh fails instead of uploading nothing.
-        run: gh release upload "v${SILO_VERSION}" artifacts/*.tar.gz artifacts/*.sha256sum --clobber --repo "$GITHUB_REPOSITORY"
-        env:
-          GH_TOKEN: ${{ github.token }}
 
   # The single status check that the merge queue requires. Skipped jobs (e.g. the slow jobs on
   # pull requests) count as passed, so this works for pull requests and the merge queue alike.
