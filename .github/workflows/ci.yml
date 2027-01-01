@@ -1,10 +1,16 @@
 name: RhyDB
 
+# Jobs run in two groups:
+# - every push to a pull request: the checks needed for quick feedback;
+# - the merge queue (merge_group) and pushes to main: additionally the slow jobs (WebAssembly,
+#   macOS wheels, linter on all files). A pull request can opt into each of them with a label.
+# The "CI result" job summarizes all jobs and is the status check the merge queue requires.
 on:
   push:
     branches:
       - main
   pull_request:
+  merge_group:
 
 env:
   # Pull requests from forks get a read-only GITHUB_TOKEN, so they cannot push images.
@@ -473,8 +479,8 @@ jobs:
     name: Build/Run linter on all files
     needs: dependencyImage
     if: >-
-      github.event_name == 'push' ||
-      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'trigger-linter'))
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'trigger-linter')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -494,13 +500,59 @@ jobs:
       - name: Reduce mmap ASLR entropy for ASan
         run: sudo sysctl vm.mmap_rnd_bits=28
 
-      - name: Run tests in Docker
+      # A static ccache binary, mounted into the dependency image, so that adding it doesn't
+      # require rebuilding that image.
+      - name: Install ccache
+        env:
+          CCACHE_VERSION: 4.14.4
+          CCACHE_SHA256: fd8e69ccb112308b60e4d2af96dab4f862f92118d115a10510bd6bfd8f52285b
+        run: |
+          name="ccache-${CCACHE_VERSION}-linux-x86_64-musl-static"
+          curl -fsSL -o "$RUNNER_TEMP/ccache.tar.xz" \
+            "https://github.com/ccache/ccache/releases/download/v${CCACHE_VERSION}/${name}.tar.xz"
+          echo "${CCACHE_SHA256}  $RUNNER_TEMP/ccache.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/ccache.tar.xz" -C "$RUNNER_TEMP"
+          mv "$RUNNER_TEMP/${name}/ccache" "$RUNNER_TEMP/ccache"
+
+      # Only runs on main save the cache. Pull requests restore main's latest cache, so their
+      # entries never evict main's from the repository's cache storage.
+      - name: Restore ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-unit-tests-${{ github.sha }}
+          restore-keys: ccache-unit-tests-
+
+      - name: Build and run tests in Docker
         run: |
           docker run --rm \
             -v ${{ github.workspace }}:/workspace \
             -w /workspace \
+            -v "$RUNNER_TEMP/ccache:/usr/local/bin/ccache:ro" \
+            -e CMAKE_C_COMPILER_LAUNCHER=ccache \
+            -e CMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -e CCACHE_DIR=/workspace/.ccache \
+            -e CCACHE_BASEDIR=/workspace \
+            -e CCACHE_NOHASHDIR=true \
+            -e CCACHE_COMPILERCHECK=content \
+            -e CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,time_macros \
+            -e CCACHE_MAXSIZE=2G \
             ${{ needs.dependencyImage.outputs.image }}-amd64 \
-            bash --login -c "mv /src/conanprofile . && make test"
+            bash --login -c "
+              set -euo pipefail
+              mv /src/conanprofile .
+              ccache --zero-stats
+              make build/Debug/src/rhydb_test build/Debug/rhydb_app_test
+              ccache --show-stats --verbose
+              make test
+            "
+
+      - name: Save ccache
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ccache-unit-tests-${{ github.sha }}
 
   pythonTests:
     # Tests the wheels from buildWheelsLinux instead of compiling RhyDB again.
@@ -606,8 +658,8 @@ jobs:
     # macOS runners are the slowest part of CI, so only build on main (which
     # includes releases) or when a PR is labeled with 'trigger-macos'.
     if: >-
-      github.event_name == 'push' ||
-      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'trigger-macos'))
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'trigger-macos')
     strategy:
       matrix:
         include:
@@ -716,6 +768,9 @@ jobs:
 
   wasmBuild:
     name: Build WebAssembly
+    if: >-
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'trigger-wasm')
     runs-on: ubuntu-latest
     permissions:
       id-token: write # Required for OIDC to NPM - https://docs.npmjs.com/trusted-publishers#supported-cicd-providers
@@ -813,3 +868,34 @@ jobs:
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # The single status check that the merge queue requires. Skipped jobs (e.g. the slow jobs on
+  # pull requests) count as passed, so this works for pull requests and the merge queue alike.
+  ciResult:
+    name: CI result
+    if: always()
+    needs:
+      - dependencyImage
+      - formatting
+      - dockerImage
+      - multiPlatformImages
+      - endToEndTests
+      - linterChanges
+      - linterAll
+      - unitTests
+      - pythonTests
+      - buildWheelsLinux
+      - buildWheelsMacos
+      - wasmBuild
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check results of all jobs
+        env:
+          RESULTS: ${{ toJson(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          failed=$(echo "$RESULTS" | jq -r '[to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key] | join(", ")')
+          if [ -n "$failed" ]; then
+            echo "::error::Failed or cancelled jobs: $failed"
+            exit 1
+          fi
