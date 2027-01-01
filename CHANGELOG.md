@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.18.1](https://github.com/RhyOrg/RhyDB/compare/v0.18.0...v0.18.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **query_engine:** fail the query instead of the server on exceptions in ([1c452a6](https://github.com/RhyOrg/RhyDB/commit/1c452a63f179183123f42f07bba6db2935499163))
+* **query_engine:** fail the query instead of the server on exceptions in acero callbacks ([#1806](https://github.com/RhyOrg/RhyDB/issues/1806)) ([1c452a6](https://github.com/RhyOrg/RhyDB/commit/1c452a63f179183123f42f07bba6db2935499163))
+
 ## [0.18.0](https://github.com/RhyOrg/RhyDB/compare/v0.17.7...v0.18.0) (2026-12-29)
 
 
