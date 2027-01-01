@@ -69,8 +69,15 @@ using WriteCommandPtr = std::unique_ptr<WriteCommand>;
 
 using Request = std::variant<operators::QueryNodePtr, WriteCommandPtr>;
 
-using WriteStatementHandler = std::function<
-   WriteCommandPtr(const rhyql::BoundArguments& args, const rhyql::QueryContext& context)>;
+/// Builds the command of a write statement from its arguments, which are bound to the statement
+/// after the expansion of all definitions. `statement` is the request text, for a statement that
+/// needs (part of) it before that expansion. It is a stopgap until a lossless syntax tree keeps
+/// the source of each argument (#1999).
+using WriteStatementHandler = std::function<WriteCommandPtr(
+   const rhyql::BoundArguments& args,
+   const rhyql::QueryContext& context,
+   std::string_view statement
+)>;
 
 class WriteStatementRegistry {
   public:
@@ -88,6 +95,9 @@ class WriteStatementRegistry {
    );
 
    [[nodiscard]] const Entry* findStatement(const std::string& name) const;
+
+   /// The statements, by name, for the tests that check the signatures
+   [[nodiscard]] const std::map<std::string, Entry>& entries() const { return entries_; }
 
    [[nodiscard]] static WriteStatementRegistry& instance();
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -17,7 +19,7 @@ namespace rhydb::query_engine::rhyql {
 
 using storage::Tables;
 
-/// The state of one query while it is converted: the catalog, i.e. the relations that the names of
+/// The state of one query while it is converted: the catalog, i.e. the tables that the names of
 /// the query (e.g. the input of a pipeline or a subquery) resolve against, and the time the query
 /// started. A handler that needs none of it ignores this.
 /// Create one context per request and pass it down, so that all parts of the request (e.g.
@@ -33,11 +35,28 @@ struct ParameterDefinition {
    bool required = true;
    /// If false, the parameter can only be filled via named argument syntax.
    bool positional = true;
+   /// Whether the argument is a relation (a table, a view or a pipeline), which the handler
+   /// converts with convertExpression. A name here refers to a table or view, not to a column, so
+   /// the definition expander expands a view named here (see expandFunctionDefinitions).
+   bool relation = false;
 };
 
 struct FunctionSignature {
    std::vector<ParameterDefinition> parameters;
+
+   /// The parameter that the argument at `position` (counting the positional arguments only) binds
+   /// to, as bindArguments() binds it, or null if there is none.
+   [[nodiscard]] const ParameterDefinition* positionalParameter(size_t position) const;
+
+   /// The parameter named `name`, or null if there is none.
+   [[nodiscard]] const ParameterDefinition* namedParameter(const std::string& name) const;
 };
+
+/// Looks up the signature of the builtin function `name`, or returns null if there is none. The
+/// definition expander consults it to find the relation parameters (ParameterDefinition::relation)
+/// and gets it from its callers, so that it does not depend on the registries, e.g.
+/// findBuiltinSignature (see ast_to_query.h).
+using SignatureLookup = const FunctionSignature* (*)(const std::string& name);
 
 /// Result of binding a FunctionCall's arguments against a FunctionSignature.
 class BoundArguments {
@@ -92,6 +111,9 @@ class FunctionRegistry {
 
    [[nodiscard]] const Entry* findFunction(const std::string& name) const;
 
+   /// The functions, by name, for the tests that check the signatures
+   [[nodiscard]] const std::map<std::string, Entry>& entries() const { return entries_; }
+
    [[nodiscard]] static FunctionRegistry& instance();
 
   private:
@@ -124,6 +146,9 @@ class ScalarFunctionRegistry {
    );
 
    [[nodiscard]] const Entry* findFunction(const std::string& name) const;
+
+   /// The functions, by name, for the tests that check the signatures
+   [[nodiscard]] const std::map<std::string, Entry>& entries() const { return entries_; }
 
    [[nodiscard]] static ScalarFunctionRegistry& instance();
 

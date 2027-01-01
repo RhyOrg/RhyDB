@@ -4,9 +4,11 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 
 #include "rhydb/query_engine/command/write_command.h"
 #include "rhydb/query_engine/exec_node/ndjson_sink.h"
+#include "rhydb/schema/builtin_tables.h"
 
 namespace rhydb::test {
 
@@ -37,6 +39,15 @@ nlohmann::json writeResultToJson(const std::shared_ptr<arrow::Table>& write_resu
       throw std::runtime_error(status.ToString());
    }
    return nlohmann::json::parse(buffer.str());
+}
+
+void appendViewDefinitionRows(Database& database, const std::string& rows) {
+   std::stringstream input{rows};
+   append::NdjsonLineReader reader{input};
+   std::ignore = append::appendDataToTable(
+      database.tables.at(schema::TableName{std::string{schema::VIEW_DEFINITIONS_TABLE_NAME}}),
+      reader
+   );
 }
 
 }  // namespace rhydb::test

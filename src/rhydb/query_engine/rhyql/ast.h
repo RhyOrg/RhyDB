@@ -17,6 +17,22 @@ struct Expression;
 
 using ExpressionPtr = std::unique_ptr<Expression>;
 
+/// Where an expanded node comes from: the body of a definition (`let`) or the query of a view that
+/// was expanded in place of a call or name, and, through `parent`, where that call or name was
+/// written in turn. Immutable and shared by all nodes of the same expansion, so that a chain costs
+/// one link per expansion, not one string per node.
+struct Origin {
+   /// What was expanded, as errors name it: `f(...)` for the definition `f`, `view 'v'` for the
+   /// view `v`
+   std::string text;
+   /// Where the call or name was written, which the nodes of the expansion take as their location
+   SourceLocation location;
+   /// The origin of the call or name, null if it was written in the query
+   std::shared_ptr<const Origin> parent;
+};
+
+using OriginPtr = std::shared_ptr<const Origin>;
+
 struct PositionalArgument {
    ExpressionPtr value;
    SourceLocation location;
@@ -137,9 +153,12 @@ struct Expression {
    /// The height of the expression tree, i.e. 1 for a leaf and otherwise 1 + the maximum depth of
    /// the children, computed by makeExpr
    uint32_t depth = 1;
-   /// The definition (`let`) whose body this node was expanded from, so that errors can name it;
-   /// empty if the node was written where it is (see expandFunctionDefinitions)
-   std::string expanded_from;
+   /// The expansion this node comes from, null if the node was written in the query (see
+   /// expandFunctionDefinitions and parseQuery). The node of an argument keeps the origin of where
+   /// the argument was written, the nodes of a body or a view's query extend the origin of the call
+   /// or name they replace. Errors name the whole chain, the outermost first, e.g.
+   /// `in view 'v' at 1:1: in f(...) at 1:1: ...` (see withOriginInErrors).
+   OriginPtr origin;
 
    /// The expression for messages, e.g. `filter(data, (x = 1))`. Use toSource() for source that
    /// parses back.

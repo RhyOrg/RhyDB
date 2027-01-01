@@ -84,6 +84,12 @@ nlohmann::json executeQueryToJsonArray(
 
 nlohmann::json writeResultToJson(const std::shared_ptr<arrow::Table>& write_result);
 
+/// Appends `rows`, NDJSON with the fields `name` and `query`, to the view definitions table of
+/// `database` with the low-level table API, bypassing createView and the protection of
+/// Database::appendData. This simulates a state that createView does not write, e.g. one written
+/// by an older version or broken by a change of the language.
+void appendViewDefinitionRows(Database& database, const std::string& rows);
+
 template <typename DataContainer>
 class QueryTestFixture : public ::testing::TestWithParam<QueryTestScenario> {
   public:

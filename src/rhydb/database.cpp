@@ -18,6 +18,7 @@
 #include <fmt/format.h>
 #include <spdlog/spdlog.h>
 
+#include "rhydb/append/append_exception.h"
 #include "rhydb/append/table_inserter.h"
 #include "rhydb/common/aa_symbols.h"
 #include "rhydb/common/data_version.h"
@@ -40,6 +41,7 @@
 #include "rhydb/query_engine/rhyql/ast_to_query.h"
 #include "rhydb/query_engine/rhyql/function_definitions.h"
 #include "rhydb/query_engine/scalar_expressions/literal.h"
+#include "rhydb/query_engine/view_definitions_table.h"
 #include "rhydb/schema/builtin_tables.h"
 #include "rhydb/schema/database_schema.h"
 #include "rhydb/storage/column/sequence_column.h"
@@ -68,6 +70,14 @@ const std::string DATA_VERSION_FILENAME = "data_version.silo";
 
 std::string tableDataFilename(std::string_view table_name) {
    return fmt::format("{}.silo", table_name);
+}
+
+/// Throws if data may not be appended to the table `table_name` of `tables` (see
+/// query_engine::whyNotWritable).
+void checkAppendable(const storage::Tables& tables, std::string_view table_name) {
+   if (auto reason = query_engine::whyNotWritable(tables, table_name)) {
+      throw append::AppendException("cannot append: {}", *reason);
+   }
 }
 
 }  // namespace
@@ -130,6 +140,7 @@ void Database::appendData(
    std::istream& input_stream,
    const append::ClusteredBufferingOptions& clustering_options
 ) {
+   checkAppendable(tables, table_name.getName());
    rhydb::append::NdjsonLineReader input_data{input_stream};
    RHYDB_ASSERT(tables.contains(table_name));
    auto& table = tables.at(table_name);
@@ -139,6 +150,7 @@ void Database::appendData(
 }
 
 void Database::appendDataFromFile(const std::string& table_name, const std::string& file_path) {
+   checkAppendable(tables, table_name);
    const auto input = InputStreamWrapper::openExactFile(file_path);
    rhydb::append::NdjsonLineReader input_data{input.getInputStream()};
    rhydb::append::appendDataToTable(tables.at(schema::TableName{table_name}), input_data);
@@ -146,6 +158,7 @@ void Database::appendDataFromFile(const std::string& table_name, const std::stri
 }
 
 void Database::appendDataFromString(const std::string& table_name, std::string json_string) {
+   checkAppendable(tables, table_name);
    std::stringstream input_stream(std::move(json_string));
    rhydb::append::NdjsonLineReader input_data{input_stream};
    rhydb::append::appendDataToTable(tables.at(schema::TableName{table_name}), input_data);
@@ -240,8 +253,9 @@ roaring::Roaring Database::getFilteredBitmap(
    }
    auto table = maybe_table->second;
 
-   auto ast = query_engine::rhyql::parseQuery(filter);
    const auto catalog = query_engine::Catalog::fromTables(tables);
+   auto ast =
+      query_engine::rhyql::parseFilter(filter, catalog, query_engine::rhyql::findBuiltinSignature);
    auto filter_expression = query_engine::rhyql::convertToFilter(
       *ast,
       table->schema->getColumnIdentifiers(),
@@ -393,6 +407,10 @@ Database Database::loadDatabaseState(const RhyDBDataSource& rhydb_data_source) {
    );
 
    SPDLOG_INFO("Database info after loading: {}", database.getDatabaseInfo());
+
+   for (const auto& warning : query_engine::viewLoadWarnings(database.tables)) {
+      SPDLOG_WARN("{}", warning);
+   }
 
    return database;
 }

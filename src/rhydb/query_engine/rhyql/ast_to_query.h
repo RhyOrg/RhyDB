@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -13,12 +14,22 @@
 
 namespace rhydb::query_engine::rhyql {
 
+/// Converts the query `ast` to a query tree. Names in place of a table are resolved against the
+/// tables of the catalog of `context`. Views are not resolved here: `ast` must have been expanded
+/// with that catalog (see parseQuery), which replaces the name of a view with its query.
 operators::QueryNodePtr convertToQueryTree(const ast::Expression& ast, const QueryContext& context);
 
+/// Parses the query `query_string`, expanding the definitions and the views of the catalog of
+/// `context` (see parseQuery), and converts it to a query tree.
 operators::QueryNodePtr parseAndConvertToQueryTree(
    std::string_view query_string,
    const QueryContext& context
 );
+
+/// The signature of the pipeline or scalar function `name` (see FunctionRegistry and
+/// ScalarFunctionRegistry), or null if there is none: the SignatureLookup of queries, with which
+/// they are expanded (see parseQuery).
+[[nodiscard]] const FunctionSignature* findBuiltinSignature(const std::string& name);
 
 operators::QueryNodePtr convertExpression(const ast::Expression& ast, const QueryContext& context);
 

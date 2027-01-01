@@ -232,6 +232,9 @@ columns of the rows of `table` matching `where`, like SQL's `UPDATE ... SET ... 
 - `delete(table: symbol, where?: expression)`. Removes the rows of `table` matching `where`, like
 SQL's `DELETE FROM ... WHERE ...`, e.g. `delete(data, where := primaryKey = 'key1')` — see
 [`delete`](query_documentation.md) for semantics.
+- `createView(view: symbol, query: expression, replace?: bool)` and `dropView(view: symbol)`. Store or
+remove a named query that every query, also through [`POST /query`](#post-query), can use like a
+table — see [views](query_documentation.md#views).
 
 The write goes through the [data directory](#runtime-configuration): the most recent state there is
 loaded into a database of its own, the statement is applied to that one, and the result is saved
@@ -268,6 +271,16 @@ For `update`, the number of rows updated:
 For `delete`, the number of rows deleted:
 ```json
 {"deletedRows": 2}
+```
+
+For `createView`, the name of the created or replaced view:
+```json
+{"createdView": "swiss"}
+```
+
+For `dropView`, the name of the dropped view:
+```json
+{"droppedView": "swiss"}
 ```
 
 A successful response carries the same headers as [`POST /query`](#response-headers): the

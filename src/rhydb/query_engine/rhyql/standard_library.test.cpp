@@ -138,7 +138,8 @@ TEST(StandardLibrary, errorsNameTheLibraryDefinition) {
    );
 }
 
-// An error names each definition from whose body an enclosing node was expanded, innermost last.
+// An error names the definitions that the failing node was expanded from, the outermost first:
+// `reference(n)` is called in the body of firstReference, and only passed to first.
 TEST(StandardLibrary, errorsNameTheEnclosingDefinitions) {
    const std::map<rhydb::schema::TableName, std::shared_ptr<rhydb::storage::Table>> no_tables;
    EXPECT_THAT(
@@ -151,8 +152,8 @@ TEST(StandardLibrary, errorsNameTheEnclosingDefinitions) {
          );
       },
       ThrowsMessage<IllegalQueryException>(
-         "in first(...) at 3:1: in reference(...) at 3:1: table 'reference_genomes' not found in "
-         "database"
+         "in firstReference(...) at 3:1: in reference(...) at 3:1: table 'reference_genomes' not "
+         "found in database"
       )
    );
 }

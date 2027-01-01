@@ -37,7 +37,8 @@ struct ColumnDefinition {
 /// `primaryKey` arguments.
 [[nodiscard]] WriteCommandPtr buildCreateTable(
    const rhyql::BoundArguments& args,
-   const rhyql::QueryContext& context
+   const rhyql::QueryContext& context,
+   std::string_view statement
 );
 
 /// `createTable(<table>, {<column> := <type>, ...}, primaryKey := <column>)`: creates a new, empty

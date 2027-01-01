@@ -64,6 +64,7 @@ const QueryTestScenario TABLES_SCENARIO = {
       {{"tableName", "data"}},
       {{"tableName", "lineage_definitions"}},
       {{"tableName", "reference_genomes"}},
+      {{"tableName", "view_definitions"}},
    }),
 };
 
@@ -123,6 +124,7 @@ TEST(TablesNodeMultiTableTest, listsAndFiltersMultipleTables) {
          {{"tableName", "lineage_definitions"}},
          {{"tableName", "reference_genomes"}},
          {{"tableName", "source"}},
+         {{"tableName", "view_definitions"}},
       })
    );
 
@@ -150,6 +152,7 @@ TEST(TablesNodeMultiTableTest, listsOnlyBuiltinTablesForNewDatabase) {
       nlohmann::json::array({
          {{"tableName", "lineage_definitions"}},
          {{"tableName", "reference_genomes"}},
+         {{"tableName", "view_definitions"}},
       })
    );
 }

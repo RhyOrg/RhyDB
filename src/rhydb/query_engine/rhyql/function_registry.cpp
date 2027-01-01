@@ -1,5 +1,7 @@
 #include "rhydb/query_engine/rhyql/function_registry.h"
 
+#include <algorithm>
+#include <cstddef>
 #include <set>
 
 #include "rhydb/query_engine/illegal_query_exception.h"
@@ -53,7 +55,25 @@ std::optional<uint32_t> BoundArguments::getOptionalUint32(const std::string& nam
    return std::nullopt;
 }
 
-// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+// --- FunctionSignature ---
+
+const ParameterDefinition* FunctionSignature::positionalParameter(size_t position) const {
+   for (const auto& parameter : parameters) {
+      if (parameter.positional) {
+         if (position == 0) {
+            return &parameter;
+         }
+         --position;
+      }
+   }
+   return nullptr;
+}
+
+const ParameterDefinition* FunctionSignature::namedParameter(const std::string& name) const {
+   const auto found = std::ranges::find(parameters, name, &ParameterDefinition::name);
+   return found == parameters.end() ? nullptr : &*found;
+}
+
 BoundArguments bindArguments(
    const std::string& function_name,
    const FunctionSignature& signature,
@@ -62,23 +82,12 @@ BoundArguments bindArguments(
 ) {
    std::map<std::string, const ast::Expression*> bound;
 
-   // Iterate through positional parameters in declaration order
-   size_t next_param = 0;
-   for (const auto& pos_arg : positional) {
-      // Find the next parameter that accepts positional binding
-      const ParameterDefinition* target = nullptr;
-      while (next_param < signature.parameters.size()) {
-         if (signature.parameters[next_param].positional) {
-            target = &signature.parameters[next_param];
-            ++next_param;
-            break;
-         }
-         ++next_param;
-      }
+   for (size_t position = 0; position < positional.size(); ++position) {
+      const auto* target = signature.positionalParameter(position);
       CHECK_RHYDB_QUERY(
          target != nullptr, "{}() received too many positional arguments", function_name
       );
-      bound[target->name] = pos_arg.value.get();
+      bound[target->name] = positional[position].value.get();
    }
 
    // Build set of valid parameter names for validation
